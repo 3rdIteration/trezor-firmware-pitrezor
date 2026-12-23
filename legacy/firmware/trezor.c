@@ -228,7 +228,7 @@ int main(void) {
   layoutHome();
   usbInit();
   for (;;) {
-#if EMULATOR && !PIZERO
+#if EMULATOR && !defined(PIZERO)
     waitAndProcessUSBRequests(10);
 #else
     usbPoll();

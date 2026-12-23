@@ -102,7 +102,7 @@ void fsm_msgDebugLinkFlashErase(const DebugLinkFlashErase *msg) {
 }
 
 void fsm_msgDebugLinkReseedRandom(const DebugLinkReseedRandom *msg) {
-#if EMULATOR && !PIZERO
+#if EMULATOR && !defined(PIZERO)
   RESP_INIT(Success);
   random_reseed(msg->value);
   msg_debug_write(MessageType_MessageType_Success, resp);
