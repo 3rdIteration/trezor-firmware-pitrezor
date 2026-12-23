@@ -88,7 +88,9 @@ OBJS += ../vendor/trezor-crypto/hmac_drbg.o
 OBJS += ../vendor/trezor-crypto/rfc6979.o
 OBJS += ../vendor/trezor-crypto/rand.o
 ifeq ($(EMULATOR),1)
+ifndef PIZERO
 OBJS += ../vendor/trezor-crypto/rand_insecure.o
+endif
 endif
 OBJS += ../vendor/trezor-crypto/memzero.o
 
