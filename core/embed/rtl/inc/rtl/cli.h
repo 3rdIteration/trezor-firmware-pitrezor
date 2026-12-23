@@ -38,16 +38,14 @@ typedef struct cli cli_t;
 /** Depth of the history buffer */
 #define CLI_HISTORY_DEPTH 5
 
-/** Error codes */
-#define CLI_ERROR "error" /**< unspecified error */
-#define CLI_ERROR_INVALID_CMD "invalid-cmd"
-#define CLI_ERROR_INVALID_ARG "invalid-arg"
-#define CLI_ERROR_ABORT "abort"
-#define CLI_ERROR_FATAL "fatal"
-#define CLI_ERROR_TIMEOUT "timeout"
-#define CLI_ERROR_LOCKED "locked"
-#define CLI_ERROR_NODATA "no-data"
-#define CLI_ERROR_INVALID_CRC "invalid-crc"
+/** Framework-level error codes used internally by the CLI engine.
+ *  Command handlers must use prodtest_error_t codes from
+ *  prodtest_error_codes.h instead of these. */
+#define CLI_ERROR_INVALID_CMD 10
+#define CLI_ERROR_INVALID_ARG 11
+#define CLI_ERROR_ABORT 12
+#define CLI_ERROR_FATAL 13
+#define CLI_ERROR_INVALID_CRC 14
 
 /** CLI command handler routine prototype */
 typedef void (*cli_cmd_handler_t)(cli_t* cli);
@@ -74,7 +72,6 @@ typedef struct {
 #ifdef TREZOR_EMULATOR
 #define PRODTEST_CLI_CMD(...) PRODTEST_CLI_CMD_IMPL(__COUNTER__, __VA_ARGS__)
 #define PRODTEST_CLI_CMD_IMPL(cnt, ...)                                     \
-  extern void register_cli_command(const cli_command_t* cmd);               \
   static const cli_command_t CONCAT(_cli_cmd_handler, cnt) = {__VA_ARGS__}; \
   __attribute__((constructor)) static void CONCAT(                          \
       __register, CONCAT(_cli_cmd_handler, cnt))(void) {                    \
@@ -114,6 +111,12 @@ struct cli {
   int hist_idx;
   /** prefix to search in the history */
   int hist_prefix;
+  /** previous character was a tab */
+  bool last_tab;
+  /** escape sequence parser: >0 inside a sequence, its length (capped at 3) */
+  int esc_len;
+  /** numeric code of the escape sequence being parsed, -1 if too large */
+  int esc_code;
 
   /** Command name (pointer to the line buffer) */
   const char* cmd_name;
@@ -157,6 +160,16 @@ bool cli_init(cli_t* cli, cli_read_cb_t read, cli_write_cb_t write,
 void cli_set_commands(cli_t* cli, const cli_command_t* cmd_array,
                       size_t cmd_count);
 
+/**
+ * Iterates over the registered commands in alphabetical order.
+ *
+ * Returns the command following `prev` whose name starts with `prefix`,
+ * or the first such command if `prev` is NULL. Hidden commands (names
+ * starting with '$') are skipped. Returns NULL if there are no more commands.
+ */
+const cli_command_t* cli_next_command(cli_t* cli, const char* prefix,
+                                      const cli_command_t* prev);
+
 /** Process the newly received characters from the console input */
 const cli_command_t* cli_process_io(cli_t* cli);
 
@@ -172,7 +185,7 @@ size_t cli_arg_count(cli_t* cli);
  * Indexing starts at 0, meaning the first argument is at index 0.
  * Returns an empty string if the argument is not present.
  */
-const char* cli_nth_arg(cli_t* cli, int n);
+const char* cli_nth_arg(cli_t* cli, size_t n);
 
 /**
  * Returns the argument with the given name from the command line.
@@ -182,7 +195,7 @@ const char* cli_nth_arg(cli_t* cli, int n);
 const char* cli_arg(cli_t* cli, const char* name);
 
 /** Returns true if the n-th argument is present. */
-bool cli_has_nth_arg(cli_t* cli, int n);
+bool cli_has_nth_arg(cli_t* cli, size_t n);
 
 /** Returns true if the argument with the given name is present. */
 bool cli_has_arg(cli_t* cli, const char* name);
@@ -232,7 +245,7 @@ void cli_progress(cli_t* cli, const char* format, ...);
  * automatically prefixed with the "ERROR" string and terminated with CR/LF
  * characters.
  */
-void cli_error(cli_t* cli, const char* code, const char* format, ...);
+void cli_error(cli_t* cli, int code, const char* format, ...);
 
 /**
  * Writes an invalid argument error message to the console
@@ -274,3 +287,7 @@ void cli_disable_crc(cli_t* cli);
  * Returns true if CRC check is enabled.
  */
 bool cli_crc_enabled(cli_t* cli);
+
+#ifdef TREZOR_EMULATOR
+void register_cli_command(const cli_command_t* cmd);
+#endif

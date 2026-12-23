@@ -54,16 +54,23 @@ void fsm_msgCipherKeyValue(const CipherKeyValue *msg) {
   }
 
   RESP_INIT(CipheredKeyValue);
+  bool ok = false;
   if (encrypt) {
     aes_encrypt_ctx ctx;
-    aes_encrypt_key256(data, &ctx);
-    aes_cbc_encrypt(msg->value.bytes, resp->value.bytes, msg->value.size,
-                    data + 32, &ctx);
+    ok = aes_encrypt_key256(data, &ctx) == EXIT_SUCCESS &&
+         aes_cbc_encrypt(msg->value.bytes, resp->value.bytes, msg->value.size,
+                         data + 32, &ctx) == EXIT_SUCCESS;
   } else {
     aes_decrypt_ctx ctx;
-    aes_decrypt_key256(data, &ctx);
-    aes_cbc_decrypt(msg->value.bytes, resp->value.bytes, msg->value.size,
-                    data + 32, &ctx);
+    ok = aes_decrypt_key256(data, &ctx) == EXIT_SUCCESS &&
+         aes_cbc_decrypt(msg->value.bytes, resp->value.bytes, msg->value.size,
+                         data + 32, &ctx) == EXIT_SUCCESS;
+  }
+  if (!ok) {
+    fsm_sendFailure(FailureType_Failure_ProcessError,
+                    _("Failed to cipher key value"));
+    layoutHome();
+    return;
   }
   resp->value.size = msg->value.size;
   msg_write(MessageType_MessageType_CipheredKeyValue, resp);
@@ -213,7 +220,7 @@ void fsm_msgGetECDHSessionKey(const GetECDHSessionKey *msg) {
   HDNode *node = fsm_getDerivedNode(curve, address_n, 5, NULL);
   if (!node) return;
 
-  int result_size = 0;
+  size_t result_size = 0;
   if (hdnode_get_shared_key(node, msg->peer_public_key.bytes,
                             resp->session_key.bytes, &result_size) == 0) {
     resp->session_key.size = result_size;

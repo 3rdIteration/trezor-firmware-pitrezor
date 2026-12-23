@@ -1,20 +1,19 @@
 #[cfg(feature = "haptic")]
-use crate::trezorhal::haptic::{self, HapticEffect};
-use crate::{
-    strutil::TString,
-    time::ShortDuration,
-    ui::{
-        component::{
-            Component, ComponentExt, Event, EventCtx, FixedHeightBar, MsgMap, Split, Timer,
-        },
-        display::{toif::Icon, Color, Font},
-        event::TouchEvent,
-        geometry::{Alignment2D, Insets, Offset, Point, Rect},
-        shape::{self, Renderer},
-    },
-};
+use io::haptic::{self, HapticEffect};
+use sys::time::ShortDuration;
 
 use super::theme;
+use crate::strutil::TString;
+use crate::ui::component::{
+    Component, ComponentExt, Event, EventCtx, FixedHeightBar, MsgMap, Split, Timer,
+};
+use crate::ui::constant;
+use crate::ui::display::toif::Icon;
+use crate::ui::display::{Color, Font};
+use crate::ui::event::TouchEvent;
+use crate::ui::geometry::{Alignment2D, Insets, Offset, Point, Rect};
+use crate::ui::shape::{self, Renderer};
+use crate::ui::util::split_two_lines;
 
 #[cfg_attr(feature = "debug", derive(ufmt::derive::uDebug))]
 pub enum ButtonMsg {
@@ -183,7 +182,7 @@ impl Button {
                 .with_bg(style.button_color)
                 .with_fg(style.border_color)
                 .with_thickness(style.border_width)
-                .with_radius(style.border_radius as i16)
+                .with_radius(i16::from(style.border_radius))
                 .render(target),
         }
     }
@@ -192,15 +191,26 @@ impl Button {
         match &self.content {
             ButtonContent::Empty => {}
             ButtonContent::Text(text) => {
-                let width = text.map(|c| style.font.text_width(c));
                 let height = style.font.text_height();
-                let start_of_baseline = self.area.center()
-                    + Offset::new(-width / 2, height / 2)
-                    + Offset::y(Self::BASELINE_OFFSET);
-                text.map(|text| {
-                    shape::Text::new(start_of_baseline, text, style.font)
+                let mut show_line = |line: &str, y_offset: i16| {
+                    let width = style.font.text_width(line);
+                    let start_of_baseline = self.area.center()
+                        + Offset::new(-width / 2, height / 2)
+                        + Offset::y(Self::BASELINE_OFFSET + y_offset);
+                    shape::Text::new(start_of_baseline, line, style.font)
                         .with_fg(style.text_color)
                         .render(target);
+                };
+                text.map(|text| {
+                    let (t1, t2) = split_two_lines(text, style.font, self.area.width());
+                    if t1.is_empty() || t2.is_empty() {
+                        // The text fits on a single line (or has no place to break).
+                        show_line(text, 0);
+                    } else {
+                        let half = (height + constant::LINE_SPACE) / 2;
+                        show_line(t1, -half);
+                        show_line(t2, half);
+                    }
                 });
             }
             ButtonContent::Icon(icon) => {
@@ -249,7 +259,7 @@ impl Component for Button {
                         if touch_area.contains(pos) {
                             #[cfg(feature = "haptic")]
                             if self.haptics {
-                                haptic::play(HapticEffect::ButtonPress);
+                                let _ = haptic::play(HapticEffect::ButtonPress);
                             }
                             self.set(ctx, State::Pressed);
                             if self.long_press != ShortDuration::ZERO {
@@ -293,7 +303,7 @@ impl Component for Button {
                 if matches!(self.state, State::Pressed) {
                     #[cfg(feature = "haptic")]
                     if self.haptics {
-                        haptic::play(HapticEffect::ButtonPress);
+                        let _ = haptic::play(HapticEffect::ButtonPress);
                     }
                     self.set(ctx, State::Initial);
                     return Some(ButtonMsg::LongPressed);
@@ -386,6 +396,19 @@ impl Button {
         ))
     }
 
+    /// Create a button bar with an up-arrow back button on the left and a
+    /// confirm button on the right. The back button is only shown when
+    /// `show_back` is set, otherwise the confirm button takes the full width.
+    pub fn back_confirm(right: Button, show_back: bool) -> FixedHeightBar<BackConfirm> {
+        theme::button_bar(BackConfirm {
+            left: Button::with_icon(theme::ICON_UP)
+                .map(|msg| (matches!(msg, ButtonMsg::Clicked)).then(|| BackConfirmMsg::Back)),
+            right: right
+                .map(|msg| (matches!(msg, ButtonMsg::Clicked)).then(|| BackConfirmMsg::Confirmed)),
+            show_back,
+        })
+    }
+
     pub fn cancel_confirm_text(
         left: Option<TString<'static>>,
         right: Option<TString<'static>>,
@@ -474,6 +497,63 @@ impl Button {
 pub enum CancelConfirmMsg {
     Cancelled,
     Confirmed,
+}
+
+#[cfg_attr(feature = "debug", derive(ufmt::derive::uDebug))]
+pub enum BackConfirmMsg {
+    Back,
+    Confirmed,
+}
+
+/// Button bar with an optional up-arrow back button on the left and a
+/// confirm button on the right. The confirm button takes the full width when
+/// the back button is not shown.
+pub struct BackConfirm {
+    left: MsgMap<Button, BackConfirmHandlerFn>,
+    right: MsgMap<Button, BackConfirmHandlerFn>,
+    show_back: bool,
+}
+
+type BackConfirmHandlerFn = fn(ButtonMsg) -> Option<BackConfirmMsg>;
+
+impl Component for BackConfirm {
+    type Msg = BackConfirmMsg;
+
+    fn place(&mut self, bounds: Rect) -> Rect {
+        let (left_area, right_area) = if self.show_back {
+            let (left, rest) = bounds.split_left(theme::BUTTON_WIDTH);
+            (left, rest.inset(Insets::left(theme::BUTTON_SPACING)))
+        } else {
+            (Rect::zero(), bounds)
+        };
+        self.left.place(left_area);
+        self.right.place(right_area);
+        bounds
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: Event) -> Option<Self::Msg> {
+        self.left
+            .event(ctx, event)
+            .or_else(|| self.right.event(ctx, event))
+    }
+
+    fn render<'s>(&'s self, target: &mut impl Renderer<'s>) {
+        if self.show_back {
+            self.left.render(target);
+        }
+        self.right.render(target);
+    }
+}
+
+#[cfg(feature = "ui_debug")]
+impl crate::trace::Trace for BackConfirm {
+    fn trace(&self, t: &mut dyn crate::trace::Tracer) {
+        t.component("BackConfirm");
+        if self.show_back {
+            t.child("left_button", &self.left);
+        }
+        t.child("right_button", &self.right);
+    }
 }
 
 type CancelInfoConfirm<F0, F1, F2> =

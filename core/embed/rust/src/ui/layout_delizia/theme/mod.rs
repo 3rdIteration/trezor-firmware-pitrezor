@@ -2,26 +2,17 @@ pub mod bootloader;
 
 pub mod backlight;
 
-use crate::{
-    time::ShortDuration,
-    ui::{
-        component::{
-            text::{
-                layout::Chunks, paragraphs::PARAGRAPH_BOTTOM_SPACE, LineBreaking, PageBreaking,
-                TextStyle,
-            },
-            FixedHeightBar,
-        },
-        display::Color,
-        geometry::{Insets, Offset},
-        util::include_icon,
-    },
-};
+use sys::time::ShortDuration;
 
-use super::{
-    component::{ButtonStyle, ButtonStyleSheet, LoaderStyle, LoaderStyleSheet, ResultStyle},
-    fonts,
-};
+use super::component::{ButtonStyle, ButtonStyleSheet, LoaderStyle, LoaderStyleSheet, ResultStyle};
+use super::fonts;
+use crate::ui::component::text::layout::Chunks;
+use crate::ui::component::text::paragraphs::PARAGRAPH_BOTTOM_SPACE;
+use crate::ui::component::text::{LineBreaking, PageBreaking, TextStyle};
+use crate::ui::component::FixedHeightBar;
+use crate::ui::display::Color;
+use crate::ui::geometry::Offset;
+use crate::ui::util::include_icon;
 
 pub const ERASE_HOLD_DURATION: ShortDuration = ShortDuration::from_millis(1500);
 
@@ -42,6 +33,7 @@ pub const GREEN_LIME: Color = Color::rgb(0x9B, 0xE8, 0x87);
 pub const ORANGE_DARK: Color = Color::rgb(0x18, 0x0C, 0x0A);
 pub const ORANGE_DIMMED: Color = Color::rgb(0x9E, 0x57, 0x42);
 pub const ORANGE_LIGHT: Color = Color::rgb(0xFF, 0x8D, 0x6A); // cancel button
+pub const YELLOW: Color = Color::rgb(0xFF, 0xE4, 0x58); // host_name and app_name emphasis
 
 pub const FATAL_ERROR_COLOR: Color = Color::rgb(0xE7, 0x0E, 0x0E);
 pub const FATAL_ERROR_HIGHLIGHT_COLOR: Color = Color::rgb(0xFF, 0x41, 0x41);
@@ -71,6 +63,7 @@ include_icon!(
 include_icon!(ICON_CHEVRON_UP, "layout_delizia/res/chevron_up24.toif");
 include_icon!(ICON_CHEVRON_DOWN, "layout_delizia/res/chevron_down24.toif");
 include_icon!(ICON_DOWNLOAD, "layout_delizia/res/download24.toif");
+include_icon!(ICON_EYE, "layout_delizia/res/eye24.toif");
 include_icon!(ICON_KEY, "layout_delizia/res/key20.toif");
 include_icon!(ICON_QR_CODE, "layout_delizia/res/qr_code24.toif");
 include_icon!(ICON_REBOOT, "layout_delizia/res/reboot24.toif");
@@ -400,7 +393,7 @@ pub const fn button_keyboard() -> ButtonStyleSheet {
             font: fonts::FONT_DEMIBOLD,
             text_color: GREY_DARK,
             button_color: BG, // so there is no "button" itself, just the text
-            icon_color: GREY_LIGHT,
+            icon_color: GREY_DARK,
             background_color: BG,
         },
     }
@@ -428,6 +421,33 @@ pub const fn button_keyboard_cancel() -> ButtonStyleSheet {
             text_color: FG,
             button_color: BG,
             icon_color: GREEN_LIGHT,
+            background_color: BG,
+        },
+    }
+}
+
+// used for ActionBar buttons, behaves like the keyboard buttons
+pub const fn button_actionbar() -> ButtonStyleSheet {
+    ButtonStyleSheet {
+        normal: &ButtonStyle {
+            font: fonts::FONT_DEMIBOLD,
+            text_color: GREY_LIGHT,
+            button_color: GREY_EXTRA_DARK,
+            icon_color: GREY_LIGHT,
+            background_color: GREY_EXTRA_DARK,
+        },
+        active: &ButtonStyle {
+            font: fonts::FONT_DEMIBOLD,
+            text_color: BG,
+            button_color: GREY_LIGHT,
+            icon_color: BG,
+            background_color: GREY_LIGHT,
+        },
+        disabled: &ButtonStyle {
+            font: fonts::FONT_DEMIBOLD,
+            text_color: GREY_DARK,
+            button_color: BG, // so there is no "button" itself, just the icon
+            icon_color: GREY_DARK,
             background_color: BG,
         },
     }
@@ -813,7 +833,7 @@ pub const DETAILS_SPACING: i16 = 8;
 
 // props settings
 pub const PROP_INNER_SPACING: i16 = PARAGRAPH_BOTTOM_SPACE;
-pub const PROPS_SPACING: i16 = PARAGRAPH_BOTTOM_SPACE;
+pub const PROPS_SPACING: i16 = 12;
 pub const PROPS_KEY_FONT: TextStyle = TEXT_SUB_GREY_LIGHT;
 pub const PROPS_VALUE_FONT: TextStyle = TEXT_MONO;
 pub const PROPS_VALUE_MONO_FONT: TextStyle = TEXT_MONO_DATA;
@@ -824,21 +844,6 @@ pub const CHECKLIST_DONE_OFFSET: Offset = Offset::y(-2);
 
 pub const fn button_bar<T>(inner: T) -> FixedHeightBar<T> {
     FixedHeightBar::bottom(inner, BUTTON_HEIGHT)
-}
-
-/// +----------+
-/// |     6    |
-/// |  +----+  |
-/// | 6|    | 6|
-/// |  +----+  |
-/// |     6    |
-/// +----------+
-pub const fn borders() -> Insets {
-    Insets::new(0, 0, 0, 0)
-}
-
-pub const fn borders_notification() -> Insets {
-    Insets::new(42, 0, 0, 0)
 }
 
 pub const RESULT_ERROR: ResultStyle =

@@ -32,6 +32,79 @@ class TestPaths(unittest.TestCase):
         self.assertFalse(path_is_hardened([0]))
         self.assertFalse(path_is_hardened([H_(44), H_(1), H_(0), H_(0), 0]))
 
+    def test_is_xpub_export_restricted(self):
+        restricted = [
+            [],
+            [2],
+            [H_(3)],
+            [H_(84)],
+            [H_(60)],
+            [1195487519],
+            [H_(4541509)],
+            [H_(10015), H_(0)],
+            [H_(10015), H_(0), 1, 2],
+            [H_(10016), 0],
+            [H_(10016), 0, 0, 0, 0],
+            [10015, 0],
+            [10016, H_(0), 1],
+            [83696968, 2, 0],
+            [H_(83696968)],
+            [H_(83696968), H_(2), H_(0)],
+            [H_(83696968), H_(39), H_(0), H_(12), H_(0)],
+        ]
+        allowed = [
+            [0],
+            [H_(0)],
+            [H_(0), 1],
+            [45],
+            [H_(45)],
+            [1],
+            [H_(1)],
+            [44],
+            [H_(44)],
+            [H_(48)],
+            [H_(18241)],
+            [1195487518],
+            [H_(1885434739)],
+            [H_(45), 0],
+            [H_(45), H_(5)],
+            [1, H_(1)],
+            [H_(84), H_(0)],
+            [H_(44), H_(60)],
+            [H_(3), H_(1)],
+            [4, 255],
+            [1195487518, 6],
+            [H_(4541509), H_(0)],
+            [H_(4541509), H_(1112098098)],
+            [H_(84), H_(0), H_(0)],
+            [H_(44), H_(60), H_(0), 0],
+            [H_(1852), H_(1815), H_(0)],
+            [H_(10025), H_(0), H_(0), H_(1)],
+        ]
+        for path in restricted:
+            self.assertTrue(
+                is_xpub_export_restricted(path),
+                f"Expected {address_n_to_str(path)} to be restricted",
+            )
+        for path in allowed:
+            self.assertFalse(
+                is_xpub_export_restricted(path),
+                f"Expected {address_n_to_str(path)} to be allowed",
+            )
+
+    def test_xpub_export_rule_invariants(self):
+        from apps.common.paths import (
+            _XPUB_EXPORT_ALLOWED_PURPOSES,
+            _XPUB_EXPORT_DENIED_PURPOSES,
+        )
+
+        # A purpose must not be both allowed and denied, otherwise the result
+        # would depend on which list is checked first.
+        self.assertEqual(
+            set(_XPUB_EXPORT_ALLOWED_PURPOSES) & set(_XPUB_EXPORT_DENIED_PURPOSES),
+            set(),
+        )
+
 
 class TestPathSchemas(unittest.TestCase):
     def assertMatch(self, schema, path):
@@ -56,6 +129,20 @@ class TestPathSchemas(unittest.TestCase):
             all(is_equal(a, b) for a, b in zip(schema_a.schema, schema_b.schema))
             and is_equal(schema_a.trailing_components, schema_b.trailing_components),
             f"Schemas differ:\nA = {repr(schema_a)}\nB = {repr(schema_b)}",
+        )
+
+    def test_address_n_to_str(self):
+        self.assertEqual(address_n_to_str([]), "m")
+        self.assertEqual(address_n_to_str([H_(44)]), "m/44'")
+        self.assertEqual(address_n_to_str([H_(44), H_(0)]), "m/44'/0'")
+        self.assertEqual(address_n_to_str([H_(44), H_(0), 0]), "m/44'/0'/0")
+        self.assertEqual(address_n_to_str([H_(44), H_(0), 1, 2]), "m/44'/0'/1/2")
+
+        self.assertEqual(address_n_to_str([], prefix="PREFIX"), "PREFIX")
+        self.assertEqual(address_n_to_str([H_(44)], prefix="PREFIX"), "PREFIX/44'")
+        self.assertEqual(
+            address_n_to_str([H_(44), H_(0), 0, 1], prefix="PREFIX"),
+            "PREFIX/44'/0'/0/1",
         )
 
     def test_always_never_matching(self):

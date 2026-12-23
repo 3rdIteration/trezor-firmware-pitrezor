@@ -4,11 +4,205 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [2.13.2] (16th December 2026)
+
+### Added
+- Ethereum: Clear signing THORChain (incl. Swapkit swaps in Trezor Suite), ENS, CoW Swap, and many other dApps.
+
+### Changed
+- Lowered the maximum auto-lock delay to 149 hours.  [#8304]
+- Show an eye icon in the passphrase input as a hint that holding it reveals the passphrase.  [#8311]
+
+### Removed
+- Remove NEM and EOS support.  [#7969]
+- Ethereum: MetaMask delegation contract removed from the EIP-7702 allowlist (experimental feature).  [#8205]
+- Remove Tezos support.  [#8292]
+- Remove Groestlcoin support.  [#8293]
+- Remove SmartCash support.  [#8295]
+
+### Fixed
+- Show the error screen instead of freezing when the firmware crashes inside an interrupt handler.  [#noissue]
+- Fix a crash when a USB host sends unexpected data in the status stage of a control transfer.  [#8166]
+- Fixed a crash on every boot after setting the auto-lock delay to its maximum value.  [#8304]
+- Solana: Accept sysvar accounts loaded from address lookup tables, except in Stake program instructions.  [#8364]
+- Solana, Ethereum, Stellar: Show a timestamp before year 1970 or after year 9999 as a note with the number instead of an incorrect date.
+
+### Security
+- Cardano: Issue the address MAC only for addresses fully controlled by the wallet.
+- Cardano: Reject network IDs that do not fit into the address header.
+- Disable multisig change detection for per-node derivation paths.
+- Disallow spending non-BTC coins from Bitcoin derivation paths.
+- Don't display XPUB with mismatched curve.
+- Fix parts of a text with a carriage return not being displayed.
+- Hardened USB endpoint reception handling.
+- Hardened handling of PINs passed to the kernel and secure monitor.
+- Hardened handling of output lengths returned by the kernel and secure monitor.
+- Hardened input checks in the graphics driver.
+- Hardened the secure monitor's peripheral configuration.
+- SLIP-24: Invalidate address MACs issued by earlier firmware versions.
+- Show the code point of characters that cannot be displayed.
+- Solana: Always show the allocated account in System Program Allocate instructions.
+- Solana: Show a path warning for non-standard derivation paths when safety checks are disabled.
+- Stricter verification of bootloader updates.
+
+## [2.13.1] (18th November 2026)
+
+### Added
+- Solana: Add support for v1 transactions.  [#8055]
+- Ethereum: Show names of well known addresses.  [#8089]
+
+### Removed
+- Remove Omni support.  [#7968]
+
+### Fixed
+- Cardano: Use CIP-0129 to encode DRep credentials.  [#6192]
+- Cardano: Support change outputs in SLIP-24 payment requests.  [#7216]
+
+### Security
+- Fix characters above U+FFFF being displayed as unrelated characters.
+- Solana: Fixed priority fee calculation for transactions without an explicit compute unit limit.
+- Solana: Reject instructions whose sysvar account slot holds a different account or a lookup-table reference.
+- Warn on xpub export for paths shorter than 2 levels and for SLIP-15, SLIP-16 and BIP-85 paths.
+
+## [2.13.0] (21st October 2026)
+
+### Added
+- Stellar: Support Protocol 27 delegated authentication.  [#7311]
+- Stellar: Support creating contracts.  [#7313]
+- Stellar: Added definitions for Centrifuge SEP-41 token contracts.  [#7869]
+- Ethereum: Improved clear signing support.  [#7984]
+- Solana: Confirm non-zero space allocation when creating an account.
+
+### Changed
+- Increase maximum passphrase length to 128 bytes.  [#4084]
+- Allow going back and changing previous selections during multishare backup creation, and remove the option to interrupt the flow from the checklist and number input screens.  [#7823]
+
+### Fixed
+- Ripple: Destination tag 0 no longer omitted in payment requests.  [#6969]
+- Don't warn about unknown derivation path when exporting valid xpubs.  [#7691]
+- Allow signing messages with multisig keys and exportable account nodes.  [#7717]
+- Check the correctness of thresholds in Advanced Shamir backup to prevent unfinished backup state.  [#7754]
+- Fix future timestamp formatting.  [#7850]
+
+### Security
+- Monero: Reject a payment ID that is not 8 or 32 bytes before displaying it.  [#97]
+- Monero: Always confirm the payment ID that will be included in the signed transaction.  [#97]
+- Cardano: Ask for the level of details when a simple transaction contains a script data hash.
+- Cardano: Ask for the level of details when an output of a simple transaction contains a datum or a reference script.
+- Solana: Always show the assigned account and new owner program in System Program Assign instructions.
+- Solana: Ask user for confirmation of optional instruction parameters that were previously hidden, e.g. when unsetting a token authority.
+- Solana: Confirm foreign base account when creating an account.
+- Solana: Fixed misleading account labels in Token program instructions.
+- Solana: Show trailing account references with their actual flags instead of presenting them as multisig signers.
+- Solana: Warn about a possible transfer hook in Token-2022 Transfer Checked instructions with trailing accounts.
+- Stellar: Fix the asset used as the price unit when confirming DEX offers.
+
+## [2.12.5] (16th September 2026)
+
+### Added
+- Tron: Support for Resource delegation.  [#7100]
+- Stellar: Show SEP-41 `transfer` and `approve` invocations of Stellar Asset Contracts as token operations.  [#7310]
+- Stellar: Show SEP-41 `transfer` and `approve` invocations of trusted token contracts as token operations.  [#7652]
+
+### Fixed
+- Show "not registered" message instead of a registration prompt when Firefox sends its dummy U2F register request.  [#3331]
+- Ethereum: Fix SLIP-24 payment request for ERC-20 tokens.  [#7140]
+- Don't fail FIDO interaction if keepalive message is blocked.  [#7487]
+- Monero: fix change address validation being skipped on sweep transactions.  [#7544]
+- Ethereum: Add derivation path to public key layout.  [#7582]
+- Show the group threshold and individual groups thresholds in Advanced Shamir backup.  [#7678]
+
+### Security
+- Ethereum: Native token transfer blocked for SLIP-24 swaps.
+- Ethereum: Native token transfer blocked for staking operations.
+- Solana: Ask user for confirmation of stake lockup settings, which were previously hidden.
+- Solana: Fixed token transfer showing the lookup-table address for ALT-referenced mint and owner accounts.
+- Stellar: allow viewing network in signing flows.
+- Stellar: display signer weight when confirming Set options operation.
+
+## [2.12.4] (19th August 2026)
+
+### Added
+- Ethereum: Add experimental support for EIP-7702 authorization/revocation.  [#6394]
+- Ethereum: Clear-sign WETH wrap (deposit) and unwrap (withdraw) transactions.  [#7252]
+- Solana: add support for off-chain message signing (OCMS) v1.  [#7053]
+- Stablecoin yielding: Add Trezor Steakhouse WETH Prime vault.  [#7083]
+- Stellar: Enable signing Soroban smart contract transactions (containing StellarInvokeHostFunctionOp).  [#3471]
+- Stellar: Support signing Soroban authorization entries.  [#7312]
+
+### Removed
+- Solana: remove support for off-chain message signing (OCMS) v0.  [#7053]
+
+### Fixed
+- Tron: add `chunkify` support to SignTx address confirmation.  [#6730]
+
+## [2.12.3] (24th July 2026)
+
+## [2.12.2] (22nd July 2026)
+
+### Added
+- Ethereum: Improved clear signing support.  [#6733]
+- Tron: Claim voting rewards.  [#7101]
+
+### Fixed
+- Solana: Allow chunkified addresses.  [#3446]
+- Avoid failing backup flow on I/O errors.  [#6348]
+- Return an explicit error when try to derive seed on Bitcoin-only firmware.  [#6941]
+- Solana: Show program id instead of 'unsupported program' label.  [#7065]
+
+### Security
+- Ask user for confirmation of some previously hidden Solana instruction parameters.
+- Solana: Fixed token transfer recipient for ALT addresses.
+- Fix external input misidentification in bitcoin signing.
+- Reject new external outputs in bitcoin replacement transactions.
+
+## [2.12.1] (17th June 2026)
+
+### Added
+- Added support for `AccountDelete` transaction in Ripple.  [#6370]
+- Support for Solana off-chain message signing (OCMS) v0.  [#6759]
+
+### Changed
+- Solana System Program's Transfer instruction now allows multisig.  [#6843]
+
+### Fixed
+- Hide written characters in passphrase keyboard.  [#6342]
+- Improved Tron TRX transfer flow.  [#6520]
+- Improve Stellar confirmations flows.  [#6709]
+
+### Security
+- Fix device locking if only SD card protection is enabled.
+
+## [2.12.0] (21st May 2026)
+
+### Added
+- Added UI flows for some ERC-4626 vault interactions.  [#6435]
+
+### Changed
+- Improved EVM address chunking.  [#6601]
+
+### Fixed
+- Updated translations in Cardano flow.  [#5723]
+- Re-introduced initial blob confirmation layout for Ethereum.  [#6597]
+- Fixed out-of-memory failure when confirming large input data.  [#6780]
+
+### Security
+- Cached confirmed EIP-712 domain.
+- Fixed Solana ALT recipient account parsing.
+- Fixed bug in Solana account type identification.
+
+## [2.11.1] (22nd April 2026)
+
+### Added
+- Add clear signing support for select swap functions from Uniswap.  [#69]
+- Support receive-side THP ACK piggybacking.  [#6202]
+- Support WebAuthn credentials' pagination.  [#6349]
+- Added support for `VoteWitnessContract` in Tron.  [#6524]
+
 ## [2.11.0] (18th March 2026)
 
 ### Added
 - Adding TRON support for TRX and other TRC-20 tokens, smart contracts, and Stake 2.0.  [#5358]
-- ETH: Add support for EIP-7702.  [#6394]
 
 ### Changed
 - Updated libtropic to version 3.0.0.  [#6247]
@@ -40,12 +234,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Security
 - Fixed side-channel vulnerability in BIP-39 mnemonic processing.
 
-## [2.9.6] (internal release)
+## [2.9.6] (10th December 2025)
 
 ### Fixed
 - Fixed Stellar Amount and Bitcoin lock time font.  [#6109]
 
-## [2.9.5] (internal release)
+## [2.9.5] (28th November 2025)
 
 ### Fixed
 - Fixed tamper RSOD not showing.  [#6165]
@@ -66,7 +260,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Removed "More info" menu item from screens that don't have more info.  [#6053]
 - Fixed touch issue causing stuck hold-to-confirm buttons.  [#6075]
 
-## [2.9.3] (internal release)
+## [2.9.3] (21st October 2025)
 
 ### Fixed
 - Fix incorrect chunkified address rendering.  [#5882]
@@ -81,7 +275,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Don't allocate tracebacks in optimized builds.  [#5526]
 - Allow backup check only when the backup exists.  [#5763]
 
-## [2.9.1] (17th Sep 2025)
+## [2.9.1] (17th September 2025)
 
 ### Added
 - Cardano: Add support for signing arbitrary messages.  [#3509]
@@ -153,7 +347,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fix wrong RSOD color on some older Model T devices.  [#4491]
 - Fixed a bug resulting in restarting the recovery flow when inputting 33-word mnemonic.  [#4537]
 
-## [2.8.7] (22th January 2025)
+## [2.8.7] (22nd January 2025)
 
 ### Added
 - Add benchmark application.  [#4101]
@@ -206,23 +400,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 - Improve precision of PIN timeout countdown.  [#4000]
 
-### Changed
-
 ### Fixed
 - Added a progress indicator for the formatting operation.  [#3035]
 - Solana: added support for deprecated AToken Create `rent_sysvar` argument.  [#3976]
 
 ## [2.8.0] (9th July 2024)
 
-### Added
-
 ### Changed
 - Reworked PIN processing.
 
 ### Removed
 - CoSi functionality.  [#3442]
-
-### Fixed
 
 
 ## [2.7.2] (14th June 2024)
@@ -295,8 +483,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 
 ## [2.6.2] (internal release)
-
-### Added
 
 
 ## [2.6.1] (internal release)
@@ -612,8 +798,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Automatic breaking text on whitespace.  [#1384]
 - Introduced limit of 32 characters for device label.  [#1399]
 
-### Deprecated
-
 ### Removed
 - PIVX support
 - dropped debug-only `DebugLinkShowText` functionality
@@ -622,22 +806,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Path warning is not shown on `GetAddress(show_display=False)` call.  [#1206]
 - Settings are also erased from RAM when device is wiped.  [#1322]
 
-### Security
-
 ## 2.3.4 [7th October 2020]
 
 ### Added
 - Support for the upcoming Monero hard fork.  [#1246]
-
-### Changed
-
-### Deprecated
-
-### Removed
-
-### Fixed
-
-### Security
 
 
 ## 2.3.3 [2nd September 2020]
@@ -652,8 +824,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Remove pre-fill bar from text rendering functions.  [#1173]
 - Display coin name when signing or verifying messages.  [#1159]
 - Allow spending coins from Bitcoin paths if the coin has implemented strong replay protection via `SIGHASH_FORKID`.  [#1188]
-
-### Deprecated
 
 ### Removed
 - Remove ETP, GIN, PTC, ZEL support.
@@ -894,6 +1064,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 [#15]: https://github.com/trezor/trezor-firmware/pull/15
 [#24]: https://github.com/trezor/trezor-firmware/pull/24
+[#69]: https://github.com/trezor/trezor-firmware/pull/69
+[#97]: https://github.com/trezor/trezor-firmware/pull/97
 [#262]: https://github.com/trezor/trezor-firmware/pull/262
 [#379]: https://github.com/trezor/trezor-firmware/pull/379
 [#450]: https://github.com/trezor/trezor-firmware/pull/450
@@ -1097,6 +1269,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 [#3296]: https://github.com/trezor/trezor-firmware/pull/3296
 [#3311]: https://github.com/trezor/trezor-firmware/pull/3311
 [#3324]: https://github.com/trezor/trezor-firmware/pull/3324
+[#3331]: https://github.com/trezor/trezor-firmware/pull/3331
 [#3359]: https://github.com/trezor/trezor-firmware/pull/3359
 [#3370]: https://github.com/trezor/trezor-firmware/pull/3370
 [#3377]: https://github.com/trezor/trezor-firmware/pull/3377
@@ -1106,7 +1279,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 [#3440]: https://github.com/trezor/trezor-firmware/pull/3440
 [#3442]: https://github.com/trezor/trezor-firmware/pull/3442
 [#3445]: https://github.com/trezor/trezor-firmware/pull/3445
+[#3446]: https://github.com/trezor/trezor-firmware/pull/3446
 [#3458]: https://github.com/trezor/trezor-firmware/pull/3458
+[#3471]: https://github.com/trezor/trezor-firmware/pull/3471
 [#3475]: https://github.com/trezor/trezor-firmware/pull/3475
 [#3477]: https://github.com/trezor/trezor-firmware/pull/3477
 [#3496]: https://github.com/trezor/trezor-firmware/pull/3496
@@ -1161,6 +1336,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 [#4054]: https://github.com/trezor/trezor-firmware/pull/4054
 [#4060]: https://github.com/trezor/trezor-firmware/pull/4060
 [#4063]: https://github.com/trezor/trezor-firmware/pull/4063
+[#4084]: https://github.com/trezor/trezor-firmware/pull/4084
 [#4093]: https://github.com/trezor/trezor-firmware/pull/4093
 [#4099]: https://github.com/trezor/trezor-firmware/pull/4099
 [#4101]: https://github.com/trezor/trezor-firmware/pull/4101
@@ -1236,6 +1412,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 [#5464]: https://github.com/trezor/trezor-firmware/pull/5464
 [#5526]: https://github.com/trezor/trezor-firmware/pull/5526
 [#5532]: https://github.com/trezor/trezor-firmware/pull/5532
+[#5723]: https://github.com/trezor/trezor-firmware/pull/5723
 [#5760]: https://github.com/trezor/trezor-firmware/pull/5760
 [#5763]: https://github.com/trezor/trezor-firmware/pull/5763
 [#5845]: https://github.com/trezor/trezor-firmware/pull/5845
@@ -1268,8 +1445,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 [#6104]: https://github.com/trezor/trezor-firmware/pull/6104
 [#6109]: https://github.com/trezor/trezor-firmware/pull/6109
 [#6136]: https://github.com/trezor/trezor-firmware/pull/6136
+[#6138]: https://github.com/trezor/trezor-firmware/pull/6138
 [#6145]: https://github.com/trezor/trezor-firmware/pull/6145
 [#6165]: https://github.com/trezor/trezor-firmware/pull/6165
+[#6186]: https://github.com/trezor/trezor-firmware/pull/6186
+[#6192]: https://github.com/trezor/trezor-firmware/pull/6192
+[#6202]: https://github.com/trezor/trezor-firmware/pull/6202
+[#6211]: https://github.com/trezor/trezor-firmware/pull/6211
 [#6225]: https://github.com/trezor/trezor-firmware/pull/6225
 [#6228]: https://github.com/trezor/trezor-firmware/pull/6228
 [#6236]: https://github.com/trezor/trezor-firmware/pull/6236
@@ -1278,7 +1460,79 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 [#6279]: https://github.com/trezor/trezor-firmware/pull/6279
 [#6281]: https://github.com/trezor/trezor-firmware/pull/6281
 [#6321]: https://github.com/trezor/trezor-firmware/pull/6321
+[#6342]: https://github.com/trezor/trezor-firmware/pull/6342
+[#6348]: https://github.com/trezor/trezor-firmware/pull/6348
+[#6349]: https://github.com/trezor/trezor-firmware/pull/6349
 [#6358]: https://github.com/trezor/trezor-firmware/pull/6358
+[#6370]: https://github.com/trezor/trezor-firmware/pull/6370
 [#6394]: https://github.com/trezor/trezor-firmware/pull/6394
+[#6435]: https://github.com/trezor/trezor-firmware/pull/6435
+[#6442]: https://github.com/trezor/trezor-firmware/pull/6442
 [#6448]: https://github.com/trezor/trezor-firmware/pull/6448
 [#6483]: https://github.com/trezor/trezor-firmware/pull/6483
+[#6501]: https://github.com/trezor/trezor-firmware/pull/6501
+[#6506]: https://github.com/trezor/trezor-firmware/pull/6506
+[#6520]: https://github.com/trezor/trezor-firmware/pull/6520
+[#6524]: https://github.com/trezor/trezor-firmware/pull/6524
+[#6551]: https://github.com/trezor/trezor-firmware/pull/6551
+[#6567]: https://github.com/trezor/trezor-firmware/pull/6567
+[#6589]: https://github.com/trezor/trezor-firmware/pull/6589
+[#6597]: https://github.com/trezor/trezor-firmware/pull/6597
+[#6601]: https://github.com/trezor/trezor-firmware/pull/6601
+[#6620]: https://github.com/trezor/trezor-firmware/pull/6620
+[#6707]: https://github.com/trezor/trezor-firmware/pull/6707
+[#6709]: https://github.com/trezor/trezor-firmware/pull/6709
+[#6710]: https://github.com/trezor/trezor-firmware/pull/6710
+[#6730]: https://github.com/trezor/trezor-firmware/pull/6730
+[#6733]: https://github.com/trezor/trezor-firmware/pull/6733
+[#6759]: https://github.com/trezor/trezor-firmware/pull/6759
+[#6780]: https://github.com/trezor/trezor-firmware/pull/6780
+[#6807]: https://github.com/trezor/trezor-firmware/pull/6807
+[#6843]: https://github.com/trezor/trezor-firmware/pull/6843
+[#6900]: https://github.com/trezor/trezor-firmware/pull/6900
+[#6941]: https://github.com/trezor/trezor-firmware/pull/6941
+[#6969]: https://github.com/trezor/trezor-firmware/pull/6969
+[#6984]: https://github.com/trezor/trezor-firmware/pull/6984
+[#7053]: https://github.com/trezor/trezor-firmware/pull/7053
+[#7065]: https://github.com/trezor/trezor-firmware/pull/7065
+[#7083]: https://github.com/trezor/trezor-firmware/pull/7083
+[#7100]: https://github.com/trezor/trezor-firmware/pull/7100
+[#7101]: https://github.com/trezor/trezor-firmware/pull/7101
+[#7140]: https://github.com/trezor/trezor-firmware/pull/7140
+[#7202]: https://github.com/trezor/trezor-firmware/pull/7202
+[#7216]: https://github.com/trezor/trezor-firmware/pull/7216
+[#7252]: https://github.com/trezor/trezor-firmware/pull/7252
+[#7310]: https://github.com/trezor/trezor-firmware/pull/7310
+[#7311]: https://github.com/trezor/trezor-firmware/pull/7311
+[#7312]: https://github.com/trezor/trezor-firmware/pull/7312
+[#7313]: https://github.com/trezor/trezor-firmware/pull/7313
+[#7315]: https://github.com/trezor/trezor-firmware/pull/7315
+[#7354]: https://github.com/trezor/trezor-firmware/pull/7354
+[#7388]: https://github.com/trezor/trezor-firmware/pull/7388
+[#7487]: https://github.com/trezor/trezor-firmware/pull/7487
+[#7544]: https://github.com/trezor/trezor-firmware/pull/7544
+[#7582]: https://github.com/trezor/trezor-firmware/pull/7582
+[#7652]: https://github.com/trezor/trezor-firmware/pull/7652
+[#7678]: https://github.com/trezor/trezor-firmware/pull/7678
+[#7691]: https://github.com/trezor/trezor-firmware/pull/7691
+[#7694]: https://github.com/trezor/trezor-firmware/pull/7694
+[#7717]: https://github.com/trezor/trezor-firmware/pull/7717
+[#7754]: https://github.com/trezor/trezor-firmware/pull/7754
+[#7823]: https://github.com/trezor/trezor-firmware/pull/7823
+[#7850]: https://github.com/trezor/trezor-firmware/pull/7850
+[#7869]: https://github.com/trezor/trezor-firmware/pull/7869
+[#7918]: https://github.com/trezor/trezor-firmware/pull/7918
+[#7929]: https://github.com/trezor/trezor-firmware/pull/7929
+[#7968]: https://github.com/trezor/trezor-firmware/pull/7968
+[#7969]: https://github.com/trezor/trezor-firmware/pull/7969
+[#7984]: https://github.com/trezor/trezor-firmware/pull/7984
+[#8055]: https://github.com/trezor/trezor-firmware/pull/8055
+[#8089]: https://github.com/trezor/trezor-firmware/pull/8089
+[#8166]: https://github.com/trezor/trezor-firmware/pull/8166
+[#8205]: https://github.com/trezor/trezor-firmware/pull/8205
+[#8292]: https://github.com/trezor/trezor-firmware/pull/8292
+[#8293]: https://github.com/trezor/trezor-firmware/pull/8293
+[#8295]: https://github.com/trezor/trezor-firmware/pull/8295
+[#8304]: https://github.com/trezor/trezor-firmware/pull/8304
+[#8311]: https://github.com/trezor/trezor-firmware/pull/8311
+[#8364]: https://github.com/trezor/trezor-firmware/pull/8364

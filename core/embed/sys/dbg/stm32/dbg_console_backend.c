@@ -25,14 +25,11 @@
 
 #include <sys/dbg_console.h>
 #include <sys/sysevent.h>
+#include <sys/systick.h>
 
 #ifdef USE_DBG_CONSOLE_SYSTEM_VIEW
 #include "SEGGER_RTT.h"
 #include "SEGGER_SYSVIEW.h"
-#endif
-
-#if defined(USE_DBG_CONSOLE_VCP) && !defined(USE_USB_IFACE_VCP)
-#error "USE_DBG_CONSOLE_VCP requires USE_USB_IFACE_VCP"
 #endif
 
 #if defined(USE_DBG_CONSOLE_SYSTEM_VIEW) && !defined(USE_SYSTEM_VIEW)
@@ -63,16 +60,15 @@ static ssize_t itm_swo_write(const void *data, size_t data_size) {
 
 #ifdef USE_DBG_CONSOLE_SYSTEM_VIEW
 static ssize_t sysview_write(const void *data, size_t data_size) {
-#if 1
-  static char str[512];
-  strncpy(str, (const char *)data, sizeof(str) - 1);
-  str[sizeof(str) - 1] = 0;
+  static char str[SEGGER_SYSVIEW_MAX_STRING_LEN + 1];
+
+  size_t copy_size = MIN(data_size, sizeof(str) - 1);
+  memcpy(str, data, copy_size);
+  str[copy_size] = 0;
+
   SEGGER_SYSVIEW_Print(str);
-#endif
-#if 0
-  SEGGER_RTT_Write(0, data, data_size);
-#endif
-  return MIN(data_size, sizeof(str) - 1);
+
+  return copy_size;
 }
 #endif
 
@@ -83,8 +79,29 @@ static ssize_t usb_vcp_write(const void *data, size_t data_size) {
   // In interrupt context, we must not block.
   uint32_t ipsr = __get_IPSR();
   bool thread_mode = (ipsr == 0 || ipsr == 11);  // Thread mode or SVCall
-  uint32_t timeout = thread_mode ? 1000 : 0;
-  return syshandle_write_blocking(SYSHANDLE_USB_VCP, data, data_size, timeout);
+  uint32_t deadline = ticks_timeout(thread_mode ? 1000 : 0);
+
+  const uint8_t *ptr = (const uint8_t *)data;
+  size_t remaining = data_size;
+
+  while (remaining > 0) {
+    ssize_t written = syshandle_write(SYSHANDLE_USB_VCP, ptr, remaining);
+
+    if (written < 0) {
+      break;
+    }
+
+    ptr += written;
+    remaining -= written;
+
+    if (ticks_expired(deadline)) {
+      break;
+    } else if (remaining > 0) {
+      systick_delay_ms(1);
+    }
+  }
+
+  return data_size - remaining;
 #else
   return syshandle_write(SYSHANDLE_USB_VCP, data, data_size);
 #endif

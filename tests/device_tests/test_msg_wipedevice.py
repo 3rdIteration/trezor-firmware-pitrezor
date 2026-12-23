@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -24,6 +24,8 @@ from trezorlib.debuglink import TrezorTestContext as Client
 from trezorlib.debuglink import load_device
 
 from ..common import MNEMONIC12, get_test_address
+
+pytestmark = [pytest.mark.ble(wipe=True)]
 
 PIN4 = "1234"
 

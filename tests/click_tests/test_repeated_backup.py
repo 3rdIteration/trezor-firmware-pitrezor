@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2024 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -19,14 +19,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from trezorlib import device, exceptions, messages
+from trezorlib.testing import translations as TR
 
-from .. import translations as TR
 from ..common import MOCK_GET_ENTROPY, LayoutType
 from . import recovery, reset
 from .common import go_next
 
 if TYPE_CHECKING:
-    from ..device_handler import BackgroundDeviceHandler
+    from trezorlib.testing.device_handler import BackgroundDeviceHandler
 
 
 pytestmark = pytest.mark.models("core")
@@ -145,8 +145,8 @@ def test_repeated_backup_via_device(
     reset.set_selection(debug, 3 - 5)
     # confirm checklist
     reset.confirm_read(debug)
-    # threshold=2
-    reset.set_selection(debug, 2 - 3)
+    # threshold=2 (the default for 3 shares)
+    reset.set_selection(debug, 0)
     # confirm checklist
     reset.confirm_read(debug)
     # confirm backup warning

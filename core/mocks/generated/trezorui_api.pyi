@@ -39,7 +39,7 @@ class LayoutObj(Generic[T]):
             """Receive a button event `event` for button `button`."""
     if utils.USE_BLE:
         def ble_event(self, event: int, data: bytes) -> LayoutState | None:
-            """Receive a BLE events."""
+            """Receive a BLE event."""
     if utils.USE_POWER_MANAGER:
         def pm_event(self, flags: int) -> LayoutState | None:
             """Receive a power management event with packed flags."""
@@ -74,12 +74,40 @@ class LayoutObj(Generic[T]):
         """Return the number of pages in the layout object."""
     def button_request(self) -> tuple[ButtonRequestType, str] | None:
         """Return (code, type) of button request made during the last event or timer pass."""
+    def needs_params_refresh(self) -> bool:
+        """Return True if the layout is waiting for fresh construction
+        parameters.
+        The request stays pending until `update_params()` serves it.
+        """
+    def update_params(self, params: Mapping[str, Any]) -> LayoutState | None:
+        """Hand fresh construction parameters to the layout.
+        `params` takes the same keys the layout was constructed with. The
+        layout updates itself in place, without being restarted.
+        """
     def get_transition_out(self) -> AttachType:
         """Return the transition type."""
-    def return_value(self) -> T:
-        """Retrieve the return value of the layout object."""
+    def return_value(self) -> T | None:
+        """Take the return value of the layout object.
+        Not idempotent: after `return_value()` is called, subsequent calls will return None.
+        May raise in case there was an error when constructing the return value.
+        """
+    # TODO: remove after https://github.com/trezor/trezor-firmware/issues/6811 is resolved.
     def __del__(self) -> None:
         """Calls drop on contents of the root component."""
+    # TODO: remove after https://github.com/trezor/trezor-firmware/issues/6811 is resolved.
+    def __enter__(self) -> LayoutObj[T]:
+        """Enters a context manager (checking the root component is not dropped)."""
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        """Exits a context manager (dropping the root component)."""
+
+
+# rust/src/ui/api/firmware_micropython.rs
+class LayoutContext(Protocol[T]):
+    """Scopes the lifetime of a Rust-based layout object."""
+    def __enter__(self) -> LayoutObj[T]:
+        """Enters a context manager (checking the root component is not dropped)."""
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        """Exits a context manager (dropping the root component)."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
@@ -128,13 +156,14 @@ def confirm_action(
     cancel: bool = True,
     verb_cancel: str | None = None,
     hold: bool = False,
-    hold_danger: bool = False,
+    danger: bool = False,  # unused on caesar
     reverse: bool = False,
     prompt_screen: bool = False,
     prompt_title: str | None = None,
     external_menu: bool = False,
-) -> LayoutObj[UiResult]:
-    """Confirm action."""
+) -> LayoutContext[UiResult]:
+    """Confirm action. Delizia: with an external menu and no text, only the hold prompt
+    is shown."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
@@ -146,7 +175,7 @@ def confirm_address(
     verb: str | None = None,
     info_button: bool = False,
     chunkify: bool = False,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Confirm address."""
 
 
@@ -158,7 +187,7 @@ def confirm_trade(
     sell_amount: str | None,
     buy_amount: str,
     back_button: bool = False,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """A general way to confirm a "trade", which consists of
     two amounts - one that is sold and what that is bought."""
 
@@ -181,9 +210,9 @@ def confirm_value(
     prompt_screen: bool = False,
     cancel: bool = False,
     back_button: bool = False,
-    warning_footer: str | None = None,
+    footer: tuple[str, bool] | None = None,
     external_menu: bool = False,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Confirm a generic piece of information on the screen.
     The value can either be human readable text (`is_data=False`)
     or something else - like an address or a blob of data.
@@ -201,7 +230,9 @@ def confirm_value_intro(
     verb_cancel: str | None = None,
     hold: bool = False,
     chunkify: bool = False,
-) -> LayoutObj[UiResult]:
+    verb_view_all: str | None = None,
+    external_menu: bool = False,
+) -> LayoutContext[UiResult]:
     """Similar to `confirm_value`, but only the first page is shown.
     This function is intended as a building block for a higher level `confirm_blob`
     abstraction which can paginate the blob, show just the first page
@@ -213,7 +244,8 @@ def confirm_coinjoin(
     *,
     max_rounds: str,
     max_feerate: str,
-) -> LayoutObj[UiResult]:
+    max_coordinator_fee_pct: str,
+) -> LayoutContext[UiResult]:
     """Confirm coinjoin authorization."""
 
 
@@ -223,7 +255,7 @@ def confirm_emphasized(
     title: str,
     items: Iterable[str | tuple[bool, str]],
     verb: str | None = None,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Confirm formatted text that has been pre-split in python. For tuples
     the first component is a bool indicating whether this part is emphasized."""
 
@@ -235,19 +267,10 @@ def confirm_fido(
     app_name: str,
     icon_name: str | None,
     accounts: Sequence[str | None],
-) -> LayoutObj[int | UiResult]:
+) -> LayoutContext[int | UiResult]:
     """FIDO confirmation.
     Returns page index in case of confirmation and CANCELLED otherwise.
     """
-
-
-# rust/src/ui/api/firmware_micropython.rs
-def confirm_firmware_update(
-    *,
-    description: str,
-    fingerprint: str,
-) -> LayoutObj[UiResult]:
-    """Ask whether to update firmware, optionally show fingerprint."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
@@ -255,7 +278,7 @@ def confirm_homescreen(
     *,
     title: str,
     image: AnyBytes,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Confirm homescreen."""
 
 
@@ -267,7 +290,7 @@ def confirm_modify_fee(
     user_fee_change: str,
     total_fee_new: str,
     fee_rate_amount: str | None,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Decrease or increase transaction fee."""
 
 
@@ -277,7 +300,7 @@ def confirm_modify_output(
     sign: int,
     amount_change: str,
     amount_new: str,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Decrease or increase output amount."""
 
 
@@ -289,7 +312,7 @@ def confirm_more(
     button_style_confirm: bool = False,
     hold: bool = False,
     items: Iterable[tuple[StrOrBytes, bool]],
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Confirm long content with the possibility to go back from any page.
     Meant to be used with confirm_with_info on UI Bolt and Caesar."""
 
@@ -303,13 +326,13 @@ def confirm_properties(
     hold: bool = False,
     verb: str | None = None,
     external_menu: bool = False,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Confirm list of key-value pairs. The third component in the tuple should be True if
     the value is to be rendered as binary with monospace font, False otherwise."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
-def confirm_reset_device(recovery: bool) -> LayoutObj[UiResult]:
+def confirm_reset_device(recovery: bool) -> LayoutContext[UiResult]:
     """Confirm TOS before creating wallet creation or wallet recovery."""
 
 
@@ -328,12 +351,13 @@ def confirm_summary(
     verb_cancel: str | None = None,
     back_button: bool = False,
     external_menu: bool = False,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Confirm summary of a transaction.
     account_items and extra_items need to be:
-     * a list (on Eckhart and Caesar)
+     * a list (on Eckhart)
      * an iterable (on Delizia)
      * None / non-None on Bolt
+     * None on Caesar (shown in the external menu instead)
     TODO: get rid of account_items and extra_items for consistency!
     """
 
@@ -345,10 +369,10 @@ def confirm_with_info(
     subtitle: str | None = None,
     items: Iterable[tuple[StrOrBytes, bool]],
     verb: str,
-    verb_info: str,
+    verb_info: str | None = None,
     verb_cancel: str | None = None,
     external_menu: bool = False,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Confirm given items but with third button. Always single page
     without scrolling. In Delizia, the button is placed in
     context menu."""
@@ -363,36 +387,15 @@ def continue_recovery_homepage(
     recovery_type: RecoveryType,
     show_instructions: bool = False,  # unused on bolt
     remaining_shares: Iterable[tuple[str, str]] | None = None,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Device recovery homescreen."""
-
-
-# rust/src/ui/api/firmware_micropython.rs
-def flow_confirm_output(
-    *,
-    title: str | None,
-    subtitle: str | None,
-    message: str,
-    description: str | None,
-    extra: str | None,
-    chunkify: bool,
-    text_mono: bool,
-    account_title: str,
-    account: str | None,
-    account_path: str | None,
-    br_code: ButtonRequestType,
-    br_name: str,
-    address_item: PropertyType | None,
-    cancel_text: str | None = None,
-) -> LayoutObj[UiResult]:
-    """Confirm the recipient, (optionally) confirm the amount and (optionally) confirm the summary and present a Hold to Sign page."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
 def flow_confirm_set_new_code(
     *,
     is_wipe_code: bool,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Confirm new PIN/wipe code setup with an option to cancel action."""
 
 
@@ -412,7 +415,7 @@ def flow_get_address(
     xpubs: Sequence[tuple[str, str]],
     br_code: ButtonRequestType,
     br_name: str,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Get address / receive funds."""
 
 
@@ -431,7 +434,7 @@ def flow_get_pubkey(
     path: str | None,
     br_code: ButtonRequestType,
     br_name: str,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Get public key."""
 
 
@@ -441,12 +444,12 @@ def multiple_pages_texts(
     title: str,
     verb: str,
     items: Sequence[str],
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Show multiple texts, each on its own page. TR specific."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
-def prompt_backup() -> LayoutObj[UiResult]:
+def prompt_backup() -> LayoutContext[UiResult]:
     """Strongly recommend user to do a backup."""
 
 
@@ -456,7 +459,7 @@ def request_bip39(
     prompt: str,
     prefill_word: str,
     can_go_back: bool,
-) -> LayoutObj[str]:
+) -> LayoutContext[str]:
     """BIP39 word input keyboard."""
 
 
@@ -466,7 +469,7 @@ def request_slip39(
     prompt: str,
     prefill_word: str,
     can_go_back: bool,
-) -> LayoutObj[str]:
+) -> LayoutContext[str]:
     """SLIP39 word input keyboard."""
 
 
@@ -479,7 +482,7 @@ def request_number(
     max_count: int,
     description: str | None = None,
     more_info_callback: Callable[[int], str] | None = None,
-) -> LayoutObj[tuple[UiResult, int]]:
+) -> LayoutContext[tuple[UiResult, int]]:
     """Number input with + and - buttons, optional static description and optional dynamic
     description."""
 
@@ -492,7 +495,7 @@ def request_duration(
     min_ms: int,
     max_ms: int,
     description: str | None = None,
-) -> LayoutObj[tuple[UiResult, int]]:
+) -> LayoutContext[tuple[UiResult, int]]:
     """Duration input with + and - buttons, optional static description. """
 
 
@@ -504,7 +507,7 @@ def request_pin(
     allow_cancel: bool = True,
     wrong_pin: bool = False,
     last_attempt: bool = False,
-) -> LayoutObj[str | UiResult]:
+) -> LayoutContext[str | UiResult]:
     """Request pin on device."""
 
 
@@ -514,7 +517,7 @@ def request_passphrase(
     prompt: str,
     prompt_empty: str,
     max_len: int,
-) -> LayoutObj[str | UiResult]:
+) -> LayoutContext[str | UiResult]:
     """Passphrase input keyboard."""
 
 
@@ -525,18 +528,18 @@ def request_string(
     max_len: int,
     allow_empty: bool,
     prefill: str | None,
-) -> LayoutObj[str | UiResult]:
+) -> LayoutContext[str | UiResult]:
     """Label input keyboard."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
 def select_menu(
     *,
-    items: Iterable[str],
+    items: Iterable[tuple[str, int]],
     current: int,
-    cancel: str | None = None
-) -> LayoutObj[int]:
-    """Select an item from a menu. Returns index in range `0..len(items)`."""
+) -> LayoutContext[int | UiResult]:
+    """Select an item from a menu. Each item is its label and its
+    `MenuItemIntent`. Returns index in range `0..len(items)`."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
@@ -545,7 +548,7 @@ def select_word(
     title: str,
     description: str,
     words: Iterable[str],
-) -> LayoutObj[int]:
+) -> LayoutContext[int]:
     """Select mnemonic word from three possibilities - seed check after backup. The
     iterable must be of exact size. Returns index in range `0..3`."""
 
@@ -554,13 +557,13 @@ def select_word(
 def select_word_count(
     *,
     recovery_type: RecoveryType,
-) -> LayoutObj[int | str | UiResult]:  # TR returns str
+) -> LayoutContext[int | str | UiResult]:  # TR returns str
     """Select a mnemonic word count from the options: 12, 18, 20, 24, or 33.
     For unlocking a repeated backup, select between 20 and 33."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
-def set_brightness(*, current: int | None = None) -> LayoutObj[UiResult]:
+def set_brightness(*, current: int | None = None) -> LayoutContext[UiResult]:
     """Show the brightness configuration dialog."""
 
 
@@ -571,10 +574,10 @@ def show_address_details(
     address: str,
     case_sensitive: bool,
     details_title: str,
-    account: str | None,
-    path: str | None,
+    account: tuple[str, str] | None,
+    path: tuple[str, str] | None,
     xpubs: Sequence[tuple[str, str]],
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Show address details - QR code, account, path, cosigner xpubs."""
 
 
@@ -585,7 +588,8 @@ def show_checklist(
     items: Iterable[str],
     active: int,
     button: str,
-) -> LayoutObj[UiResult]:
+    back_button: bool = False,
+) -> LayoutContext[UiResult]:
     """Checklist of backup steps. Active index is highlighted, previous items have check
     mark next to them. Limited to 3 items."""
 
@@ -598,7 +602,7 @@ def show_danger(
     value: str = "",
     menu_title: str | None = None,
     verb_cancel: str | None = None,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Warning modal that makes it easier to cancel than to continue."""
 
 
@@ -610,7 +614,7 @@ def show_error(
     description: str = "",
     allow_cancel: bool = True,
     time_ms: int = 0,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Error modal. No buttons shown when `button` is empty string."""
 
 
@@ -618,7 +622,7 @@ def show_error(
 def show_group_share_success(
     *,
     lines: Iterable[str],
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Shown after successfully finishing a group."""
 
 
@@ -626,34 +630,47 @@ def show_group_share_success(
 def show_homescreen(
     *,
     label: str,
-    notification: tuple[str, int] | None = None,
+    notification: tuple[str, int, bool] | None = None,
     lockable: bool,
     skip_first_paint: bool,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Idle homescreen."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
+class DeviceMenuParams(TypedDict):
+    """Everything the device menu is built from.
+    The same set opens the menu and refreshes a running one through
+    `LayoutObj.update_params`. A refresh always carries the complete set
+    and rebuilds the menu from it; there is no partial update or diff, so
+    every key is always present. A value of `None` therefore means "not
+    applicable on this device", never "unchanged".
+    """
+    init_submenu_idx: int | None
+    init_submenu_offset: int
+    backup_failed: bool
+    backup_needed: bool
+    ble_enabled: bool
+    paired_devices: Iterable[tuple[str, tuple[str, str] | None]]
+    connected_idx: int | None
+    pin_enabled: bool | None
+    auto_lock: tuple[str, str] | None
+    wipe_code_enabled: bool | None
+    backup_check_allowed: bool
+    device_name: str | None
+    brightness: str | None
+    tap_to_wake_enabled: bool | None
+    haptics_enabled: bool | None
+    led_enabled: bool | None
+    about_items: Sequence[tuple[str | None, StrOrBytes | None, bool | None]]
+    production_year: str | None
+
+
+# rust/src/ui/api/firmware_micropython.rs
 def show_device_menu(
-    *,
-    init_submenu_idx: int | None,
-    backup_failed: bool,
-    backup_needed: bool,
-    ble_enabled: bool,
-    paired_devices: Iterable[tuple[str, tuple[str, str] | None]],
-    connected_idx: int | None,
-    pin_enabled: bool | None,
-    auto_lock: tuple[str, str] | None,
-    wipe_code_enabled: bool | None,
-    backup_check_allowed: bool,
-    device_name: str | None,
-    brightness: str | None,
-    haptics_enabled: bool | None,
-    led_enabled: bool | None,
-    about_items: Sequence[tuple[str | None, StrOrBytes | None, bool | None]],
-    production_year: str | None,
-) -> LayoutObj[UiResult | tuple[int, int | None, int]]:
-    """Show the device menu. Result is either CANCELLED or a tuple (action, action_arg, parent_menu_id)."""
+    params: DeviceMenuParams,
+) -> LayoutContext[tuple[str, int | None, int, int]]:
+    """Show the device menu. Result is a tuple (action, action_arg, next_menu_id, next_menu_offset)."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
@@ -661,7 +678,7 @@ def show_pairing_device_name(
     *,
     description: str,
     device_name: str,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Pairing device: first screen (device name).
     Returns if BLEEvent::PairingRequest is received."""
 
@@ -672,13 +689,13 @@ def show_ble_pairing_code(
     title: str,
     description: str,
     code: str,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """BLE pairing: second screen (pairing code).
     Returns on BLEEvent::{PairingCanceled, Disconnected}."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
-def wait_ble_host_confirmation() -> LayoutObj[UiResult]:
+def wait_ble_host_confirmation() -> LayoutContext[UiResult]:
     """Pairing device: third screen (waiting for host confirmation).
     Returns on BLEEvent::{PairingCanceled, Disconnected}."""
 
@@ -689,7 +706,7 @@ def confirm_thp_pairing(
     title: str,
     description: str,
     args: Iterable[str],
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """THP pairing: first screen (host and app names)."""
 
 
@@ -699,7 +716,7 @@ def show_thp_pairing_code(
     title: str,
     description: str,
     code: str,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """THP pairing: second screen (pairing code)."""
 
 
@@ -708,9 +725,10 @@ def show_info(
     *,
     title: str,
     description: str = "",
-    button: str = "",
+    button: tuple[str, bool] | None = None,
     time_ms: int = 0,
-) -> LayoutObj[UiResult]:
+    external_menu: bool = False,
+) -> LayoutContext[UiResult]:
     """Info screen."""
 
 
@@ -721,8 +739,8 @@ def show_info_with_cancel(
     items: list[StrPropertyType],
     horizontal: bool = False,
     chunkify: bool = False,
-) -> LayoutObj[UiResult]:
-    """Show metadata for outgoing transaction."""
+) -> LayoutContext[UiResult]:
+    """Show metadata for outgoing transaction with a 'close' button."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
@@ -732,12 +750,12 @@ def show_lockscreen(
     bootscreen: bool,
     skip_first_paint: bool,
     coinjoin_authorized: bool = False,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Homescreen for locked device."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
-def show_mismatch(*, title: str) -> LayoutObj[UiResult]:
+def show_mismatch(*, title: str) -> LayoutContext[UiResult]:
     """Warning of receiving address mismatch."""
 
 
@@ -772,7 +790,7 @@ def show_properties(
     title: str,
     value: Sequence[PropertyType] | str,
     subtitle: str | None = None,
-) -> LayoutObj[None]:
+) -> LayoutContext[None]:
     """Show a list of key-value pairs, or a monospace string."""
 
 
@@ -780,7 +798,7 @@ def show_properties(
 def show_remaining_shares(
     *,
     pages: Iterable[tuple[str, str]],
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Shows SLIP39 state after info button is pressed on `confirm_recovery`."""
 
 
@@ -789,7 +807,7 @@ def show_share_words(
     *,
     words: Iterable[str],
     title: str | None = None,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Show mnemonic for backup."""
 
 
@@ -803,7 +821,7 @@ def show_share_words_extended(
     text_footer: str | None,
     text_confirm: str,
     text_check: str,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Show mnemonic for wallet backup preceded by an instruction screen and followed by a
     confirmation screen."""
 
@@ -814,7 +832,7 @@ def show_simple(
     text: str,
     title: str | None = None,
     button: str | None = None,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Simple dialog with text. TT: optional button."""
 
 
@@ -826,36 +844,31 @@ def show_success(
     description: str = "",
     allow_cancel: bool = False,
     time_ms: int = 0,
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Success modal. No buttons shown when `button` is empty string."""
-
-
-# rust/src/ui/api/firmware_micropython.rs
-def show_wait_text(message: str, /) -> LayoutObj[None]:
-    """Show single-line text in the middle of the screen."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
 def show_warning(
     *,
-    title: str,
+    title: str | None,
     button: str,
     value: str = "",
     description: str = "",
     allow_cancel: bool = True,
     danger: bool = False,  # unused on bolt
-) -> LayoutObj[UiResult]:
+) -> LayoutContext[UiResult]:
     """Warning modal. Bolt: No buttons shown when `button` is empty string. Caesar: middle button and centered text."""
 
 
 # rust/src/ui/api/firmware_micropython.rs
-def confirm_cancel() -> LayoutObj[UiResult]:
+def confirm_cancel() -> LayoutContext[UiResult]:
     """Ask the user to confirm the cancellation (or cancel the cancellation and go back to
     the previous flow)"""
 
 
 # rust/src/ui/api/firmware_micropython.rs
-def tutorial() -> LayoutObj[UiResult]:
+def tutorial() -> LayoutContext[UiResult]:
     """Show user how to interact with the device."""
 
 
@@ -889,6 +902,13 @@ class NotificationLevel:
 
 
 # rust/src/ui/api/firmware_micropython.rs
+class MenuItemIntent:
+    """What a menu entry means; each model renders it in its own way."""
+    STANDARD: ClassVar[int]
+    DANGER: ClassVar[int]
+
+
+# rust/src/ui/api/firmware_micropython.rs
 class LayoutState:
     """Layout state."""
     INITIAL: "ClassVar[LayoutState]"
@@ -900,25 +920,26 @@ class LayoutState:
 # rust/src/ui/api/firmware_micropython.rs
 class DeviceMenuResult:
     """Result of a device menu operation."""
-    ReviewFailedBackup: ClassVar[int]
-    DisconnectDevice: ClassVar[int]
-    PairDevice: ClassVar[int]
-    UnpairDevice: ClassVar[int]
-    UnpairAllDevices: ClassVar[int]
-    ToggleBluetooth: ClassVar[int]
-    SetOrChangePin: ClassVar[int]
-    RemovePin: ClassVar[int]
-    SetAutoLockBattery: ClassVar[int]
-    SetAutoLockUSB: ClassVar[int]
-    SetOrChangeWipeCode: ClassVar[int]
-    RemoveWipeCode: ClassVar[int]
-    CheckBackup: ClassVar[int]
-    SetDeviceName: ClassVar[int]
-    SetBrightness: ClassVar[int]
-    ToggleHaptics: ClassVar[int]
-    ToggleLed: ClassVar[int]
-    WipeDevice: ClassVar[int]
-    Reboot: ClassVar[int]
-    RebootToBootloader: ClassVar[int]
-    TurnOff: ClassVar[int]
-    RefreshMenu: ClassVar[int]
+    Close: ClassVar[str]
+    ReviewFailedBackup: ClassVar[str]
+    DisconnectDevice: ClassVar[str]
+    PairDevice: ClassVar[str]
+    UnpairDevice: ClassVar[str]
+    UnpairAllDevices: ClassVar[str]
+    ToggleBluetooth: ClassVar[str]
+    SetOrChangePin: ClassVar[str]
+    RemovePin: ClassVar[str]
+    SetAutoLockBattery: ClassVar[str]
+    SetAutoLockUSB: ClassVar[str]
+    SetOrChangeWipeCode: ClassVar[str]
+    RemoveWipeCode: ClassVar[str]
+    CheckBackup: ClassVar[str]
+    SetDeviceName: ClassVar[str]
+    SetBrightness: ClassVar[str]
+    ToggleTapToWake: ClassVar[str]
+    ToggleHaptics: ClassVar[str]
+    ToggleLed: ClassVar[str]
+    WipeDevice: ClassVar[str]
+    Reboot: ClassVar[str]
+    RebootToBootloader: ClassVar[str]
+    TurnOff: ClassVar[str]

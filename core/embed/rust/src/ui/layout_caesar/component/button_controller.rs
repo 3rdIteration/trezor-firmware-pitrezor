@@ -1,15 +1,13 @@
+use sys::time::{Duration, Instant};
+
 use super::{
     theme, Button, ButtonDetails, ButtonLayout, ButtonPos, HoldToConfirm, HoldToConfirmMsg,
 };
-use crate::{
-    time::{Duration, Instant},
-    ui::{
-        component::{base::Event, Component, EventCtx, Pad, Timer},
-        event::{ButtonEvent, PhysicalButton},
-        geometry::Rect,
-        shape::Renderer,
-    },
-};
+use crate::ui::component::base::Event;
+use crate::ui::component::{Component, EventCtx, Pad, Timer};
+use crate::ui::event::{ButtonEvent, PhysicalButton};
+use crate::ui::geometry::Rect;
+use crate::ui::shape::Renderer;
 
 /// All possible states buttons (left and right) can be at.
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -20,7 +18,7 @@ enum ButtonState {
     Nothing,
     /// One Button is down when previously nothing was.
     /// _ _  ... ↓ _ | _ ↓
-    /// NEXT: Nothing, BothDown, HTCNeedsRelease
+    /// NEXT: Nothing, BothDown, HTCNeedsRelease, Shifted
     OneDown(PhysicalButton),
     /// Both buttons are down ("middle-click").
     /// ↓ _ | _ ↓ ... ↓ ↓
@@ -36,6 +34,12 @@ enum ButtonState {
     /// ↓ _ | _ ↓ ... ↓ _ | _ ↓
     /// NEXT: Nothing
     HTCNeedsRelease(PhysicalButton),
+    /// Left button is held as "Shift" (only when it is a shift button, see
+    /// `ButtonDetails::with_shift`). Right button may be down or not; its
+    /// secondary function is triggered when it is released.
+    /// ↓ _ | ↓ ↓
+    /// NEXT: Nothing, HTCNeedsRelease
+    Shifted { right_down: bool },
 }
 
 pub enum ButtonControllerMsg {
@@ -49,25 +53,29 @@ pub enum ButtonControllerMsg {
     /// Hold-to-confirm button was released prematurely - without triggering
     /// LongPressed.
     ReleasedWithoutLongPress(ButtonPos),
+    /// Left button was held long enough to engage "Shift".
+    ShiftStarted,
+    /// Right button was pressed and released while "Shift" was held - its
+    /// secondary function should be performed. Repeatable while "Shift" is
+    /// held.
+    ShiftedTriggered,
+    /// Left button was released, ending "Shift". Its primary function is not
+    /// triggered.
+    ShiftEnded,
 }
 
 /// Defines what kind of button should be currently used.
 pub enum ButtonType {
     Button(Button),
     HoldToConfirm(HoldToConfirm),
-    Nothing,
 }
 
 impl ButtonType {
-    pub fn from_button_details(pos: ButtonPos, btn_details: Option<ButtonDetails>) -> Self {
-        if let Some(btn_details) = btn_details {
-            if btn_details.duration.is_some() {
-                Self::HoldToConfirm(HoldToConfirm::from_button_details(pos, btn_details))
-            } else {
-                Self::Button(Button::from_button_details(pos, btn_details))
-            }
+    pub fn from_button_details(pos: ButtonPos, btn_details: ButtonDetails) -> Self {
+        if btn_details.duration.is_some() {
+            Self::HoldToConfirm(HoldToConfirm::from_button_details(btn_details))
         } else {
-            Self::Nothing
+            Self::Button(Button::new(pos, btn_details))
         }
     }
 
@@ -79,7 +87,6 @@ impl ButtonType {
             Self::HoldToConfirm(htc) => {
                 htc.place(button_area);
             }
-            Self::Nothing => {}
         }
     }
 
@@ -91,7 +98,6 @@ impl ButtonType {
             Self::HoldToConfirm(htc) => {
                 htc.render(target);
             }
-            Self::Nothing => {}
         }
     }
 }
@@ -103,7 +109,7 @@ impl ButtonType {
 /// `button_type` specified what from those two is used, if anything.
 pub struct ButtonContainer {
     pos: ButtonPos,
-    button_type: ButtonType,
+    button_type: Option<ButtonType>,
     /// Holds the timestamp of when the button was pressed.
     pressed_since: Option<Instant>,
     /// How long the button should be pressed to send `long_press=true` in
@@ -114,45 +120,65 @@ pub struct ButtonContainer {
     /// Whether it should even send `ButtonControllerMsg::LongPressed` events
     /// (optional)
     send_long_press: bool,
+    /// Whether holding the button engages "Shift"
+    shift: bool,
 }
 
 impl ButtonContainer {
     /// Supplying `None` as `btn_details`  marks the button inactive
     /// (it can be later activated in `set()`).
+    const DEFAULT_LONG_PRESS_MS: u32 = 1000;
+
     pub fn new(pos: ButtonPos, btn_details: Option<ButtonDetails>) -> Self {
-        const DEFAULT_LONG_PRESS_MS: u32 = 1000;
-        let send_long_press = btn_details.as_ref().is_some_and(|btn| btn.send_long_press);
-        Self {
+        let mut container = Self {
             pos,
-            button_type: ButtonType::from_button_details(pos, btn_details),
+            button_type: None,
             pressed_since: None,
-            long_press_ms: DEFAULT_LONG_PRESS_MS,
+            long_press_ms: Self::DEFAULT_LONG_PRESS_MS,
             long_pressed_timer: Timer::new(),
-            send_long_press,
-        }
+            send_long_press: false,
+            shift: false,
+        };
+        container.set_details(btn_details);
+        container
+    }
+
+    fn set_details(&mut self, btn_details: Option<ButtonDetails>) {
+        self.send_long_press = btn_details.as_ref().is_some_and(|btn| btn.send_long_press);
+        self.long_press_ms = btn_details
+            .as_ref()
+            .and_then(|btn| btn.long_press_ms)
+            .unwrap_or(Self::DEFAULT_LONG_PRESS_MS);
+        self.shift = btn_details.as_ref().is_some_and(|btn| btn.shift);
+        self.button_type = btn_details.map(|d| ButtonType::from_button_details(self.pos, d));
     }
 
     /// Changing the state of the button.
     ///
     /// Passing `None` as `btn_details` will mark the button as inactive.
     pub fn set(&mut self, btn_details: Option<ButtonDetails>, button_area: Rect) {
-        self.send_long_press = btn_details.as_ref().is_some_and(|btn| btn.send_long_press);
-        self.button_type = ButtonType::from_button_details(self.pos, btn_details);
-        self.button_type.place(button_area);
+        self.set_details(btn_details);
+        if let Some(button_type) = &mut self.button_type {
+            button_type.place(button_area);
+        }
     }
 
     /// Placing the possible component.
     pub fn place(&mut self, bounds: Rect) {
-        self.button_type.place(bounds);
+        if let Some(button_type) = &mut self.button_type {
+            button_type.place(bounds);
+        }
     }
 
     pub fn render<'s>(&'s self, target: &mut impl Renderer<'s>) {
-        self.button_type.render(target);
+        if let Some(button_type) = &self.button_type {
+            button_type.render(target);
+        }
     }
 
     /// Setting the visual state of the button - released/pressed.
     pub fn set_pressed(&mut self, ctx: &mut EventCtx, is_pressed: bool) {
-        if let ButtonType::Button(btn) = &mut self.button_type {
+        if let Some(ButtonType::Button(btn)) = &mut self.button_type {
             btn.set_pressed(ctx, is_pressed);
         }
     }
@@ -162,7 +188,7 @@ impl ButtonContainer {
     /// a Triggered message. If it is a hold-to-confirm button, it ends the
     /// hold.
     pub fn maybe_trigger(&mut self, ctx: &mut EventCtx) -> Option<ButtonControllerMsg> {
-        match self.button_type {
+        match self.button_type.as_ref()? {
             ButtonType::Button(_) => {
                 // Finding out whether the button was long-pressed
                 let long_press = self.pressed_since.is_some_and(|since| {
@@ -173,21 +199,19 @@ impl ButtonContainer {
                 Some(ButtonControllerMsg::Triggered(self.pos, long_press))
             }
             ButtonType::HoldToConfirm(_) => {
-                self.hold_ended(ctx);
+                self.forward_hold(ctx, ButtonEvent::HoldEnded);
                 Some(ButtonControllerMsg::ReleasedWithoutLongPress(self.pos))
             }
-            _ => None,
         }
     }
 
     /// Find out whether hold-to-confirm was triggered.
     pub fn htc_got_triggered(&mut self, ctx: &mut EventCtx, event: Event) -> bool {
-        if let ButtonType::HoldToConfirm(htc) = &mut self.button_type {
-            if matches!(htc.event(ctx, event), Some(HoldToConfirmMsg::Confirmed)) {
-                return true;
-            }
+        if let Some(ButtonType::HoldToConfirm(htc)) = &mut self.button_type {
+            matches!(htc.event(ctx, event), Some(HoldToConfirmMsg::Confirmed))
+        } else {
+            false
         }
-        false
     }
 
     /// Saving the timestamp of when the button was pressed.
@@ -198,6 +222,11 @@ impl ButtonContainer {
             self.long_pressed_timer
                 .start(ctx, Duration::from_millis(self.long_press_ms));
         }
+    }
+
+    /// Whether holding the button engages "Shift".
+    pub fn is_shift(&self) -> bool {
+        self.button_type.is_some() && self.shift
     }
 
     /// Reset the pressed information.
@@ -211,24 +240,11 @@ impl ButtonContainer {
         self.long_pressed_timer.expire(event)
     }
 
-    /// Registering the hold event
-    pub fn hold_started(&mut self, ctx: &mut EventCtx) {
-        if let ButtonType::HoldToConfirm(htc) = &mut self.button_type {
-            htc.event(ctx, Event::Button(ButtonEvent::HoldStarted));
-        }
-    }
-
-    /// Ending the hold event by releasing the button held
-    pub fn hold_ended(&mut self, ctx: &mut EventCtx) {
-        if let ButtonType::HoldToConfirm(htc) = &mut self.button_type {
-            htc.event(ctx, Event::Button(ButtonEvent::HoldEnded));
-        }
-    }
-
-    /// Canceling the hold event
-    pub fn hold_canceled(&mut self, ctx: &mut EventCtx) {
-        if let ButtonType::HoldToConfirm(htc) = &mut self.button_type {
-            htc.event(ctx, Event::Button(ButtonEvent::HoldCanceled));
+    /// Forward a hold lifecycle event (started/ended/canceled) to the
+    /// hold-to-confirm component, if any.
+    pub fn forward_hold(&mut self, ctx: &mut EventCtx, event: ButtonEvent) {
+        if let Some(ButtonType::HoldToConfirm(htc)) = &mut self.button_type {
+            htc.event(ctx, Event::Button(event));
         }
     }
 }
@@ -302,6 +318,33 @@ impl ButtonController {
         self.right_btn.set_pressed(ctx, right);
     }
 
+    /// Showing the buttons pressed or released according to the current
+    /// state. Also useful after the buttons were replaced by `set()` while
+    /// being held.
+    pub fn refresh_pressed(&mut self, ctx: &mut EventCtx) {
+        match self.state {
+            // Not showing anything also when we wait for a release
+            ButtonState::Nothing | ButtonState::HTCNeedsRelease(_) => {
+                self.set_pressed(ctx, false, false, false);
+            }
+            ButtonState::OneDown(down_button) => match down_button {
+                PhysicalButton::Left => {
+                    self.set_pressed(ctx, true, false, false);
+                }
+                PhysicalButton::Right => {
+                    self.set_pressed(ctx, false, false, true);
+                }
+                _ => {}
+            },
+            ButtonState::BothDown | ButtonState::OneReleased(_) => {
+                self.set_pressed(ctx, false, true, false);
+            }
+            ButtonState::Shifted { right_down } => {
+                self.set_pressed(ctx, true, false, right_down);
+            }
+        }
+    }
+
     pub fn highlight_button(&mut self, ctx: &mut EventCtx, pos: ButtonPos) {
         match pos {
             ButtonPos::Left => self.left_btn.set_pressed(ctx, true),
@@ -313,9 +356,9 @@ impl ButtonController {
     /// Handle middle button hold-to-confirm start.
     /// We need to cancel possible holds in both other buttons.
     fn middle_hold_started(&mut self, ctx: &mut EventCtx) {
-        self.left_btn.hold_ended(ctx);
-        self.middle_btn.hold_started(ctx);
-        self.right_btn.hold_ended(ctx);
+        self.left_btn.forward_hold(ctx, ButtonEvent::HoldEnded);
+        self.middle_btn.forward_hold(ctx, ButtonEvent::HoldStarted);
+        self.right_btn.forward_hold(ctx, ButtonEvent::HoldEnded);
     }
 
     /// Handling the expiration of HTC elements.
@@ -398,6 +441,12 @@ impl Component for ButtonController {
         // We are matching event with `Event::Button` for a button action
         // and `Event::Timer` for getting the expiration of HTC.
         match event {
+            // The layout is (re)started, e.g. when going back to it. Button events
+            // that happened in the meantime went elsewhere, so forget the presses.
+            Event::Attach(_) => {
+                self.reset_state(ctx);
+                None
+            }
             Event::Button(button_event) => {
                 let (new_state, event) = match self.state {
                     // _ _
@@ -416,13 +465,13 @@ impl Component for ButtonController {
                                     // ▼ *
                                     PhysicalButton::Left => {
                                         self.got_pressed(ctx, ButtonPos::Left);
-                                        self.left_btn.hold_started(ctx);
+                                        self.left_btn.forward_hold(ctx, ButtonEvent::HoldStarted);
                                         Some(ButtonControllerMsg::Pressed(ButtonPos::Left))
                                     }
                                     // * ▼
                                     PhysicalButton::Right => {
                                         self.got_pressed(ctx, ButtonPos::Right);
-                                        self.right_btn.hold_started(ctx);
+                                        self.right_btn.forward_hold(ctx, ButtonEvent::HoldStarted);
                                         Some(ButtonControllerMsg::Pressed(ButtonPos::Right))
                                     }
                                     _ => None,
@@ -463,6 +512,18 @@ impl Component for ButtonController {
                                     return None;
                                 }
                             }
+                            // ↓ ▼ - right pressed before "Shift" engaged by the hold timer
+                            // (both pressed almost together): engage it now, so that the
+                            // right release performs the secondary function.
+                            if which_down == PhysicalButton::Left
+                                && b == PhysicalButton::Right
+                                && self.left_btn.is_shift()
+                            {
+                                self.left_btn.reset();
+                                self.state = ButtonState::Shifted { right_down: true };
+                                self.refresh_pressed(ctx);
+                                return Some(ButtonControllerMsg::ShiftStarted);
+                            }
                             // ↓ ↓
                             if self.handle_middle_button {
                                 self.got_pressed(ctx, ButtonPos::Middle);
@@ -476,10 +537,10 @@ impl Component for ButtonController {
                                 // cancel the hold and do not register the press.
                                 match which_down {
                                     PhysicalButton::Left => {
-                                        self.left_btn.hold_canceled(ctx);
+                                        self.left_btn.forward_hold(ctx, ButtonEvent::HoldCanceled);
                                     }
                                     PhysicalButton::Right => {
-                                        self.right_btn.hold_canceled(ctx);
+                                        self.right_btn.forward_hold(ctx, ButtonEvent::HoldCanceled);
                                     }
                                     _ => {}
                                 }
@@ -493,7 +554,7 @@ impl Component for ButtonController {
                     ButtonState::BothDown => match button_event {
                         // ▲ * | * ▲
                         ButtonEvent::ButtonReleased(b) => {
-                            self.middle_btn.hold_ended(ctx);
+                            self.middle_btn.forward_hold(ctx, ButtonEvent::HoldEnded);
                             // _ ↓ | ↓ _
                             if self.handle_middle_button {
                                 (ButtonState::OneReleased(b), None)
@@ -547,29 +608,33 @@ impl Component for ButtonController {
                         }
                         _ => (self.state, None),
                     },
-                };
-
-                // Updating the visual feedback for the buttons
-                match new_state {
-                    // Not showing anything also when we wait for a release
-                    ButtonState::Nothing | ButtonState::HTCNeedsRelease(_) => {
-                        self.set_pressed(ctx, false, false, false);
-                    }
-                    ButtonState::OneDown(down_button) => match down_button {
-                        PhysicalButton::Left => {
-                            self.set_pressed(ctx, true, false, false);
+                    // ↓ _ | ↓ ↓
+                    ButtonState::Shifted { right_down } => match button_event {
+                        // ↓ ▼
+                        ButtonEvent::ButtonPressed(PhysicalButton::Right) if !right_down => {
+                            (ButtonState::Shifted { right_down: true }, None)
                         }
-                        PhysicalButton::Right => {
-                            self.set_pressed(ctx, false, false, true);
-                        }
-                        _ => {}
+                        // ↓ ▲
+                        ButtonEvent::ButtonReleased(PhysicalButton::Right) if right_down => (
+                            ButtonState::Shifted { right_down: false },
+                            Some(ButtonControllerMsg::ShiftedTriggered),
+                        ),
+                        // ▲ * - leaving "Shift" without triggering anything
+                        ButtonEvent::ButtonReleased(PhysicalButton::Left) => (
+                            if right_down {
+                                ButtonState::HTCNeedsRelease(PhysicalButton::Right)
+                            } else {
+                                ButtonState::Nothing
+                            },
+                            Some(ButtonControllerMsg::ShiftEnded),
+                        ),
+                        _ => (self.state, None),
                     },
-                    ButtonState::BothDown | ButtonState::OneReleased(_) => {
-                        self.set_pressed(ctx, false, true, false);
-                    }
                 };
 
                 self.state = new_state;
+                // Updating the visual feedback for the buttons
+                self.refresh_pressed(ctx);
                 event
             }
             // Timer - handle clickable properties and HoldToConfirm expiration
@@ -578,6 +643,15 @@ impl Component for ButtonController {
                     ignore_btn_delay.handle_timers(event);
                 }
                 if let Some(pos) = self.handle_long_press_timers(event) {
+                    if pos == ButtonPos::Left
+                        && self.left_btn.is_shift()
+                        && self.state == ButtonState::OneDown(PhysicalButton::Left)
+                    {
+                        // Left button stays highlighted, it is still being held.
+                        self.left_btn.reset();
+                        self.state = ButtonState::Shifted { right_down: false };
+                        return Some(ButtonControllerMsg::ShiftStarted);
+                    }
                     return Some(ButtonControllerMsg::LongPressed(pos));
                 }
                 self.handle_htc_expiration(ctx, event)
@@ -786,10 +860,10 @@ impl Component for AutomaticMover {
 #[cfg(feature = "ui_debug")]
 impl crate::trace::Trace for ButtonContainer {
     fn trace(&self, t: &mut dyn crate::trace::Tracer) {
-        if let ButtonType::Button(btn) = &self.button_type {
-            btn.trace(t);
-        } else if let ButtonType::HoldToConfirm(htc) = &self.button_type {
-            htc.trace(t);
+        match &self.button_type {
+            Some(ButtonType::Button(btn)) => btn.trace(t),
+            Some(ButtonType::HoldToConfirm(htc)) => htc.trace(t),
+            None => {}
         }
     }
 }

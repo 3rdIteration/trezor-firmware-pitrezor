@@ -29,7 +29,7 @@ static uint32_t board_name = 0;
 
 static boardloader_version_t boardloader_version = {0};
 
-const uint32_t get_board_name() { return board_name; }
+uint32_t get_board_name() { return board_name; }
 
 void get_boardloader_version(boardloader_version_t *version) {
   *version = boardloader_version;
@@ -41,7 +41,7 @@ void parse_boardloader_capabilities() {
   const uint8_t *pos = (const uint8_t *)BOARDCAPS_START;
   const uint8_t *end = (const uint8_t *)(BOARDCAPS_START + BOARDCAPS_MAXSIZE);
 
-  if (memcmp(pos, CAPABILITIES_HEADER, 4) != 0) {
+  if (memcmp(pos, (const uint8_t[])CAPABILITIES_HEADER, 4) != 0) {
     mpu_restore(mpu_mode);
     return;
   }

@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2023 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,8 +14,9 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from collections.abc import Generator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Generator, Optional
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -38,24 +39,6 @@ if TYPE_CHECKING:
 
 
 pytestmark = pytest.mark.models("safe3")
-
-# Testing the maximum length is really 50
-# TODO: show some UI message when length reaches 50?
-
-AAA_50 = 50 * "a"
-AAA_50_ADDRESS = "miPeCUxf1Ufh5DtV3AuBopNM8YEDvnQZMh"
-assert len(AAA_50) == 50
-
-AAA_49 = AAA_50[:-1]
-AAA_49_ADDRESS = "n2MPUjAB86MuVmyYe8HCgdznJS1FXk3qvg"
-assert len(AAA_49) == 49
-assert AAA_49_ADDRESS != AAA_50_ADDRESS
-
-AAA_51 = AAA_50 + "a"
-AAA_51_ADDRESS = "miPeCUxf1Ufh5DtV3AuBopNM8YEDvnQZMh"
-assert len(AAA_51) == 51
-assert AAA_51_ADDRESS == AAA_50_ADDRESS
-
 
 BACK = "inputs__back"
 SHOW = "inputs__show"
@@ -107,7 +90,7 @@ def _get_test_address(session: Session) -> str:
 
 @contextmanager
 def prepare_passphrase_dialogue(
-    device_handler: "BackgroundDeviceHandler", address: Optional[str] = None
+    device_handler: "BackgroundDeviceHandler", address: str | None = None
 ) -> Generator["DebugLink", None, None]:
     debug = device_handler.debuglink()
     device_handler.get_session(passphrase=PassphraseSetting.ON_DEVICE)
@@ -207,11 +190,13 @@ def cancel(debug: "DebugLink") -> None:
 
 
 VECTORS = (  # passphrase, address
-    (CommonPass.SHORT, CommonPass.SHORT_ADDRESS),
-    (CommonPass.WITH_SPACE, CommonPass.WITH_SPACE_ADDRESS),
-    (CommonPass.RANDOM_25, CommonPass.RANDOM_25_ADDRESS),
-    (AAA_49, AAA_49_ADDRESS),
-    (AAA_50, AAA_50_ADDRESS),
+    pytest.param(CommonPass.SHORT, CommonPass.SHORT_ADDRESS, id="short"),
+    pytest.param(CommonPass.WITH_SPACE, CommonPass.WITH_SPACE_ADDRESS, id="with_space"),
+    pytest.param(CommonPass.RANDOM_25, CommonPass.RANDOM_25_ADDRESS, id="random_25"),
+    pytest.param(
+        CommonPass.ADAD_SHORTER, CommonPass.ADAD_SHORTER_ADDRESS, id="adad_shorter"
+    ),
+    pytest.param(CommonPass.ADAD_LIMIT, CommonPass.ADAD_LIMIT_ADDRESS, id="adad_limit"),
 )
 
 
@@ -227,22 +212,24 @@ def test_passphrase_input(
 
 
 @pytest.mark.setup_client(passphrase=True)
-def test_passphrase_input_over_50_chars(device_handler: "BackgroundDeviceHandler"):
-    with prepare_passphrase_dialogue(device_handler, AAA_51_ADDRESS) as debug:  # type: ignore
-        # First 50 chars
-        input_passphrase(debug, AAA_51[:-1])
+def test_passphrase_input_over_limit(device_handler: "BackgroundDeviceHandler"):
+    with prepare_passphrase_dialogue(
+        device_handler, CommonPass.ADAD_LIMIT_ADDRESS
+    ) as debug:  # type: ignore
+        # First `len(CommonPass.ADAD_LIMIT)` chars
+        input_passphrase(debug, CommonPass.ADAD_LONGER[:-1])
         layout = debug.read_layout()
-        assert AAA_51[:-1] in layout.passphrase()
+        assert CommonPass.ADAD_LONGER[:-1] == layout.passphrase()
 
         show_passphrase(debug)
 
         # Over-limit character
-        press_char(debug, AAA_51[-1])
+        press_char(debug, CommonPass.ADAD_LONGER[-1])
 
         # No change
         layout = debug.read_layout()
-        assert AAA_51[:-1] in layout.passphrase()
-        assert AAA_51 not in layout.passphrase()
+        assert CommonPass.ADAD_LONGER[:-1] == layout.passphrase()
+        assert CommonPass.ADAD_LONGER != layout.passphrase()
 
         show_passphrase(debug)
         enter_passphrase(debug)

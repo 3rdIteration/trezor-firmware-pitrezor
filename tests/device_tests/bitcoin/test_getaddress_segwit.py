@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -78,50 +78,6 @@ def test_show_segwit_altcoin(session: Session):
         if is_core(session):
             IF = InputFlowConfirmAllWarnings(session)
             client.set_input_flow(IF.get())
-        assert (
-            btc.get_address(
-                session,
-                "Groestlcoin Testnet",
-                parse_path("m/49h/1h/0h/1/0"),
-                True,
-                None,
-                script_type=messages.InputScriptType.SPENDP2SHWITNESS,
-            )
-            == "2N1LGaGg836mqSQqiuUBLfcyGBhyZYBtBZ7"
-        )
-        assert (
-            btc.get_address(
-                session,
-                "Groestlcoin Testnet",
-                parse_path("m/49h/1h/0h/0/0"),
-                True,
-                None,
-                script_type=messages.InputScriptType.SPENDP2SHWITNESS,
-            )
-            == "2N4Q5FhU2497BryFfUgbqkAJE87aKDv3V3e"
-        )
-        assert (
-            btc.get_address(
-                session,
-                "Groestlcoin Testnet",
-                parse_path("m/44h/1h/0h/0/0"),
-                True,
-                None,
-                script_type=messages.InputScriptType.SPENDP2SHWITNESS,
-            )
-            == "2N6UeBoqYEEnybg4cReFYDammpsyDzLXvCT"
-        )
-        assert (
-            btc.get_address(
-                session,
-                "Groestlcoin Testnet",
-                parse_path("m/44h/1h/0h/0/0"),
-                True,
-                None,
-                script_type=messages.InputScriptType.SPENDADDRESS,
-            )
-            == "mvbu1Gdy8SUjTenqerxUaZyYjmvedc787y"
-        )
         assert (
             btc.get_address(
                 session,

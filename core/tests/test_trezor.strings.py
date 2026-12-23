@@ -100,13 +100,6 @@ class TestStrings(unittest.TestCase):
             strings.format_plural("Hello", 1, "share")
 
     def test_format_duration_ms(self):
-        unit_plurals = {
-            "millisecond": "millisecond|milliseconds",
-            "second": "second|seconds",
-            "minute": "minute|minutes",
-            "hour": "hour|hours",
-        }
-
         VECTORS = [
             (0, "0 milliseconds"),
             (1, "1 millisecond"),
@@ -121,11 +114,35 @@ class TestStrings(unittest.TestCase):
             (60 * 60 * 1000, "1 hour"),
             (119 * 60 * 1000, "1 hour"),
             (3 * 60 * 60 * 1000, "3 hours"),
-            (48 * 60 * 60 * 1000, "48 hours"),
+            (23 * 60 * 60 * 1000, "23 hours"),
+            (24 * 60 * 60 * 1000, "1 day"),
+            (47 * 60 * 60 * 1000, "1 day"),
+            (48 * 60 * 60 * 1000, "2 days"),
         ]
 
         for v in VECTORS:
-            self.assertEqual(strings.format_duration_ms(v[0], unit_plurals), v[1])
+            self.assertEqual(strings.format_duration_ms(v[0]), v[1])
+
+    def test_format_duration(self):
+        VECTORS = [
+            (0, "0 seconds"),
+            (1, "1 second"),
+            (59, "59 seconds"),
+            (60, "1 minute"),
+            (61, "1 minute 1 second"),
+            (60 * 60, "1 hour"),
+            # zero components are omitted, even in the middle
+            (60 * 60 + 1, "1 hour 1 second"),
+            (60 * 60 + 61, "1 hour 1 minute 1 second"),
+            (24 * 60 * 60, "1 day"),
+            (
+                2 * 24 * 60 * 60 + 3 * 60 * 60 + 4 * 60 + 5,
+                "2 days 3 hours 4 minutes 5 seconds",
+            ),
+            (365 * 24 * 60 * 60, "365 days"),
+        ]
+        for value, expected in VECTORS:
+            self.assertEqual(strings.format_duration(value), expected)
 
     def test_format_timestamp(self):
         VECTORS = [
@@ -222,26 +239,28 @@ class TestStrings(unittest.TestCase):
 
         strings.format_timestamp(1616057224)
 
-    def test_trim_str(self):
-        # test ASCII
-        self.assertEqual(strings.trim_str("123", 4), "123")
-        self.assertEqual(strings.trim_str("123", 3), "123")
-        self.assertEqual(strings.trim_str("123", 2), "12")
-        self.assertEqual(strings.trim_str("123", 1), "1")
-        self.assertEqual(strings.trim_str("123", 0), "")
+    def test_format_timestamp_range(self):
+        TESTS = [
+            (0, "1970-01-01 00:00:00"),
+            (253402300799, "9999-12-31 23:59:59"),
+            # out of the date range: a note and the number with grouped digits
+            (-1, "Before year 1970:\n-1"),
+            (-123456, "Before year 1970:\n-123 456"),
+            (-(2**63), "Before year 1970:\n-9 223 372 036 854 775 808"),
+            # 10000-01-01 00:00:00
+            (253402300800, "After year 9999:\n253 402 300 800"),
+            # 67562-10-23 12:00:00, `utime.gmtime1970()` would show 2026-10-23
+            (2069909121600, "After year 9999:\n2 069 909 121 600"),
+            (2**64 - 1, "After year 9999:\n18 446 744 073 709 551 615"),
+            (2**256 - 1, "After year 9999:\n" + strings.chunkify_number(2**256 - 1)),
+        ]
+        for timestamp, expected in TESTS:
+            self.assertEqual(strings.format_timestamp(timestamp), expected)
 
-        # test non-ASCII
-        self.assertEqual(strings.trim_str("➀➁➂", 10), "➀➁➂")
-        self.assertEqual(strings.trim_str("➀➁➂", 9), "➀➁➂")
-        self.assertEqual(strings.trim_str("➀➁➂", 8), "➀➁")
-        self.assertEqual(strings.trim_str("➀➁➂", 7), "➀➁")
-        self.assertEqual(strings.trim_str("➀➁➂", 6), "➀➁")
-        self.assertEqual(strings.trim_str("➀➁➂", 5), "➀")
-        self.assertEqual(strings.trim_str("➀➁➂", 4), "➀")
-        self.assertEqual(strings.trim_str("➀➁➂", 3), "➀")
-        self.assertEqual(strings.trim_str("➀➁➂", 2), "")
-        self.assertEqual(strings.trim_str("➀➁➂", 1), "")
-        self.assertEqual(strings.trim_str("➀➁➂", 0), "")
+        # a custom separator, as used for Stellar
+        self.assertEqual(
+            strings.format_timestamp(-1, note_sep=" "), "Before year 1970: -1"
+        )
 
 
 if __name__ == "__main__":

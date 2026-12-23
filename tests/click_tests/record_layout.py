@@ -1,5 +1,21 @@
-# click-test generator
+# This file is part of the Trezor project.
 #
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
+# click-test generator
+
 # Beware: This tool is alpha-stage, both in terms of functionality and code quality.
 # It is published here because it can be useful as-is. But it's full of bugs in any
 # case.
@@ -18,16 +34,13 @@ from trezorlib import (
     cardano,
     cosi,
     device,
-    eos,
     ethereum,
     fido,
     firmware,
     misc,
     monero,
-    nem,
     ripple,
     stellar,
-    tezos,
     tron,
 )
 from trezorlib.cli.trezorctl import cli as main
@@ -39,16 +52,13 @@ MODULES = (
     cardano,
     cosi,
     device,
-    eos,
     ethereum,
     fido,
     firmware,
     misc,
     monero,
-    nem,
     ripple,
     stellar,
-    tezos,
     tron,
 )
 
@@ -64,7 +74,6 @@ def get_client(conn):
     client = get_client_orig(conn)
     DEBUGLINK = debuglink.DebugLink(client.transport.find_debug())
     DEBUGLINK.open()
-    DEBUGLINK.watch_layout(True)
     return client
 
 
@@ -256,10 +265,10 @@ def call_to_strs(call):
     # finish layouts iterator -- should not do anything ideally
     layout_text.extend(layouts_iter)
 
-    layout_text = [layout_to_output(l) for l in layout_text]
+    layout_text = [layout_to_output(layout) for layout in layout_text]
 
     all_lines = "\n".join([call] + layout_text + result_list).split("\n")
-    all_lines = [f"    {l}" for l in all_lines]
+    all_lines = [f"    {line}" for line in all_lines]
     func_name_under = func_name.replace(".", "_")
     all_lines.insert(0, f"def test_{func_name_under}(device_handler):")
     all_lines.insert(1, "    debug = device_handler.debuglink()")
@@ -268,19 +277,16 @@ def call_to_strs(call):
 
 
 if __name__ == "__main__":
-    echo(
-        """\
+    echo("""\
 Quick&Dirty Test Case Recorder.
 
 Use as you would use trezorctl, input clicking commands via host keyboard
 for best results.
-"""
-    )
+""")
     try:
         main()
     finally:
         if DEBUGLINK is not None:
-            DEBUGLINK.watch_layout(False)
             DEBUGLINK.close()
             echo("\n# ========== test cases ==========\n")
             for call in CALLS_DONE:

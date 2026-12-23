@@ -17,7 +17,7 @@ As already mentioned, to get something useful from Trezor, writing device logic 
 ### TLDR: [implementation in a single commit](https://github.com/trezor/trezor-firmware/commit/f43e7828281219b9770eea376e5dd6d5afd6ee3b)
 
 ### 1. Communication part (protobuf)
-Communication between Trezor and the computer is handled by a protocol called `protobuf`. It allows for the creation of specific messages (containing clearly defined data) that will be exchanged. More details about this can be seen in [docs](../common/communication/index.md).
+Communication between Trezor and the computer is handled by a protocol called `protobuf`. It allows for the creation of specific messages (containing clearly defined data) that will be exchanged. More details about this can be seen in [docs](../common/index.md).
 
 Trezor on its own cannot send data to the computer, it can only react to a "request" message it recognizes and send a "response" message.
 Both of these messages will need to be specified, and both parts of communication will need to understand them.
@@ -145,7 +145,7 @@ We will create the `python/src/trezorlib/hello_world.py` file and fill it with c
 ```python
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 from . import messages
 
@@ -156,7 +156,7 @@ if TYPE_CHECKING:
 def say_hello(
     session: "Session",
     name: str,
-    amount: Optional[int],
+    amount: int | None,
     show_display: bool,
 ) -> str:
     return session.call(
@@ -177,7 +177,7 @@ This function is then called from the `CLI` function, which we will define in `p
 ```python
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 import click
 
@@ -201,7 +201,7 @@ def cli() -> None:
 )
 @with_session
 def say_hello(
-    session: "Session", name: str, amount: Optional[int], show_display: bool
+    session: "Session", name: str, amount: int | None, show_display: bool
 ) -> str:
     """Simply say hello to the supplied name."""
     return hello_world.say_hello(session, name, amount, show_display=show_display)
@@ -230,8 +230,8 @@ Now that all the code changes have been done, the final part is to build a Trezo
 Detailed information about the emulator can be found in its [docs](../core/emulator/index.md), but we only need two most important commands, that will build and spawn the emulator:
 
 ```sh
+xtask build firmware -e -m t3t1
 cd core
-make build_unix
 ./emu.py
 ```
 

@@ -1,4 +1,4 @@
-from typing import Awaitable, Callable, Sequence
+from typing import TYPE_CHECKING
 
 import trezorui_api
 from trezor import TR, ui
@@ -6,16 +6,17 @@ from trezor.enums import ButtonRequestType
 from trezor.wire import ActionCancelled
 
 from ..common import interact
-from . import raise_if_not_confirmed, show_success
+from . import BACK, CANCELLED, CONFIRMED, raise_if_not_confirmed, show_success
 
-CONFIRMED = trezorui_api.CONFIRMED  # global_import_cache
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Sequence
 
 
-def show_share_words(
+async def show_share_words(
     share_words: Sequence[str],
     share_index: int | None = None,
     group_index: int | None = None,
-) -> Awaitable[None]:
+) -> None:
     if share_index is None:
         subtitle = None
     elif group_index is None:
@@ -58,18 +59,16 @@ def show_share_words(
 
     text_confirm = TR.reset__words_written_down_template.format(words_count)
 
-    return raise_if_not_confirmed(
-        trezorui_api.show_share_words_extended(
-            words=share_words,
-            subtitle=subtitle,
-            instructions=instructions,
-            instructions_verb=instructions_verb,
-            text_confirm=text_confirm,
-            text_check=text_check,
-            text_footer=None,
-        ),
-        None,
-    )
+    with trezorui_api.show_share_words_extended(
+        words=share_words,
+        subtitle=subtitle,
+        instructions=instructions,
+        instructions_verb=instructions_verb,
+        text_confirm=text_confirm,
+        text_check=text_check,
+        text_footer=None,
+    ) as layout:
+        return await raise_if_not_confirmed(layout, None)
 
 
 async def select_word(
@@ -100,14 +99,12 @@ async def select_word(
     while len(words) < 3:
         words.append(words[-1])
 
-    result = await interact(
-        trezorui_api.select_word(
-            title=title,
-            description=description,
-            words=(words[0], words[1], words[2]),
-        ),
-        None,
-    )
+    with trezorui_api.select_word(
+        title=title,
+        description=description,
+        words=(words[0], words[1], words[2]),
+    ) as layout:
+        result = await interact(layout, None)
     if __debug__ and isinstance(result, str):
         return result
     assert isinstance(result, int) and 0 <= result <= 2
@@ -119,20 +116,26 @@ async def slip39_show_checklist(
     advanced: bool,
     count: int | None = None,
     threshold: int | None = None,
-) -> None:
+    back_button: bool = False,
+) -> ui.UiResult:
     items = _slip_39_checklist_items(step, advanced, count, threshold)
-    result = await interact(
-        trezorui_api.show_checklist(
-            title=TR.reset__title_shamir_backup,
-            button=TR.buttons__continue,
-            active=step,
-            items=items,
-        ),
-        "slip39_checklist",
-        ButtonRequestType.ResetDevice,
-    )
-    if result != CONFIRMED:
+    with trezorui_api.show_checklist(
+        title=TR.reset__title_shamir_backup,
+        button=TR.buttons__continue,
+        active=step,
+        items=items,
+        back_button=back_button,
+    ) as layout:
+        result = await interact(
+            layout,
+            "slip39_checklist",
+            ButtonRequestType.ResetDevice,
+            raise_on_cancel=None,
+        )
+    if result is CANCELLED:
+        # not reachable from the UI, only via debuglink
         raise ActionCancelled
+    return result
 
 
 def _slip_39_checklist_items(
@@ -177,41 +180,69 @@ async def _prompt_number(
     min_count: int,
     max_count: int,
     br_name: str,
-) -> int:
-    result = await interact(
-        trezorui_api.request_number(
-            title=title,
-            count=count,
-            min_count=min_count,
-            max_count=max_count,
-            description=description,
-            more_info_callback=info,
-        ),
-        br_name,
-        ButtonRequestType.ResetDevice,
-        raise_on_cancel=None,
-    )
+) -> int | ui.UiResult:
+    from trezor.ui.layouts.menu import Menu, leaf_from_layout, show_menu
 
-    if __debug__ and result is CONFIRMED:
-        # sent by debuglink. debuglink does not change the number of shares anyway
-        # so use the initial one
-        return count
+    with trezorui_api.request_number(
+        title=title,
+        count=count,
+        min_count=min_count,
+        max_count=max_count,
+        description=description,
+    ) as num_input:
+        br_name_once: str | None = br_name
+        while True:
+            result = await interact(
+                num_input,
+                br_name_once,
+                ButtonRequestType.ResetDevice,
+                raise_on_cancel=None,
+            )
+            br_name_once = None  # ButtonRequest should be sent only once
 
-    if result is not trezorui_api.CANCELLED:
-        assert isinstance(result, int)
-        return result
-    else:
-        raise ActionCancelled  # user cancelled request number prompt
+            if result is CANCELLED:
+                # not reachable from the UI, only via debuglink
+                raise ActionCancelled
+
+            if __debug__ and not isinstance(result, tuple):
+                # sent by debuglink. debuglink does not change the number of
+                # shares anyway so use the initial one
+                result = (result, count)
+            result, value = result
+
+            if result is CONFIRMED:
+                assert isinstance(value, int)
+                return value
+
+            if result is BACK:
+                return BACK
+
+            if result is trezorui_api.INFO:
+                # shows the menu with the "more info" screen
+                leaf = leaf_from_layout(
+                    TR.buttons__more_info,
+                    lambda: trezorui_api.show_info_with_cancel(
+                        title=title,
+                        items=[("", info(value), False)],
+                    ),
+                )
+                await show_menu(Menu([leaf]))
+            else:
+                raise RuntimeError
 
 
 def slip39_prompt_threshold(
-    num_of_shares: int, group_id: int | None = None
-) -> Awaitable[int]:
-    count = num_of_shares // 2 + 1
+    num_of_shares: int, group_id: int | None = None, init_value: int | None = None
+) -> Awaitable[int | ui.UiResult]:
     # min value of share threshold is 2 unless the number of shares is 1
     # number of shares 1 is possible in advanced slip39
     min_count = min(2, num_of_shares)
     max_count = num_of_shares
+    if init_value is not None:
+        # returning to the prompt with a previously entered value
+        count = max(min_count, min(init_value, max_count))
+    else:
+        count = num_of_shares // 2 + 1
 
     description = (
         TR.reset__select_threshold
@@ -222,9 +253,9 @@ def slip39_prompt_threshold(
     def info(count: int) -> str:
         return (
             TR.reset__slip39_checklist_more_info_threshold
-            + "\n"
+            + " "
             + TR.reset__slip39_checklist_more_info_threshold_example_template.format(
-                count, num_of_shares, count
+                count, num_of_shares
             )
         )
 
@@ -240,11 +271,15 @@ def slip39_prompt_threshold(
 
 
 async def slip39_prompt_number_of_shares(
-    num_words: int, group_id: int | None = None
-) -> int:
-    count = 5
+    num_words: int, group_id: int | None = None, init_value: int | None = None
+) -> int | ui.UiResult:
     min_count = 1
     max_count = 16
+    if init_value is not None:
+        # returning to the prompt with a previously entered value
+        count = max(min_count, min(init_value, max_count))
+    else:
+        count = 5
 
     description = (
         TR.reset__num_of_shares_how_many
@@ -270,10 +305,16 @@ async def slip39_prompt_number_of_shares(
     )
 
 
-async def slip39_advanced_prompt_number_of_groups() -> int:
-    count = 5
+async def slip39_advanced_prompt_number_of_groups(
+    init_value: int | None = None,
+) -> int | ui.UiResult:
     min_count = 2
     max_count = 16
+    if init_value is not None:
+        # returning to the prompt with a previously entered value
+        count = max(min_count, min(init_value, max_count))
+    else:
+        count = 5
     description = TR.reset__group_description
     info = TR.reset__group_info
 
@@ -288,10 +329,16 @@ async def slip39_advanced_prompt_number_of_groups() -> int:
     )
 
 
-async def slip39_advanced_prompt_group_threshold(num_of_groups: int) -> int:
-    count = num_of_groups // 2 + 1
+async def slip39_advanced_prompt_group_threshold(
+    num_of_groups: int, init_value: int | None = None
+) -> int | ui.UiResult:
     min_count = 1
     max_count = num_of_groups
+    if init_value is not None:
+        # returning to the prompt with a previously entered value
+        count = max(min_count, min(init_value, max_count))
+    else:
+        count = num_of_groups // 2 + 1
     description = TR.reset__required_number_of_groups
     info = TR.reset__advanced_group_threshold_info
 
@@ -306,36 +353,37 @@ async def slip39_advanced_prompt_group_threshold(num_of_groups: int) -> int:
     )
 
 
-async def show_intro_backup(single_share: bool, num_of_words: int | None) -> None:
-    if single_share:
-        assert num_of_words is not None
+async def show_intro_backup(num_of_words: int | None) -> None:
+    if num_of_words is not None:
         description = TR.backup__info_single_share_backup.format(num_of_words)
     else:
         description = TR.backup__info_multi_share_backup
 
-    await interact(
-        trezorui_api.show_info(
-            title=TR.reset__recovery_wallet_backup_title,
-            description=description,
-            button=TR.buttons__continue,
-        ),
-        "backup_intro",
-        ButtonRequestType.ResetDevice,
-    )
+    with trezorui_api.show_info(
+        title=TR.reset__recovery_wallet_backup_title,
+        description=description,
+        button=(TR.buttons__continue, True),
+    ) as layout:
+        await interact(
+            layout,
+            "backup_intro",
+            ButtonRequestType.ResetDevice,
+        )
 
 
-def show_warning_backup() -> Awaitable[ui.UiResult]:
-    return interact(
-        trezorui_api.show_warning(
-            title=TR.words__important,
-            value=TR.reset__never_make_digital_copy,
-            button=TR.buttons__continue,
-            allow_cancel=False,
-            danger=False,  # Use a less severe icon color
-        ),
-        "backup_warning",
-        ButtonRequestType.ResetDevice,
-    )
+async def show_warning_backup() -> ui.UiResult:
+    with trezorui_api.show_warning(
+        title=TR.words__important,
+        value=TR.reset__never_make_digital_copy,
+        button=TR.buttons__continue,
+        allow_cancel=False,
+        danger=False,  # Use a less severe icon color
+    ) as layout:
+        return await interact(
+            layout,
+            "backup_warning",
+            ButtonRequestType.ResetDevice,
+        )
 
 
 def show_success_backup() -> Awaitable[None]:
@@ -347,25 +395,22 @@ def show_success_backup() -> Awaitable[None]:
     )
 
 
-def show_reset_warning(
+async def show_reset_warning(
     br_name: str,
     content: str,
     subheader: str | None = None,
     button: str | None = None,
     br_code: ButtonRequestType = ButtonRequestType.Warning,
-) -> Awaitable[None]:
-    return raise_if_not_confirmed(
-        trezorui_api.show_warning(
-            title=subheader or "",
-            description="",
-            value=content,
-            button=button or "",
-            allow_cancel=False,
-            danger=True,
-        ),
-        br_name,
-        br_code,
-    )
+) -> None:
+    with trezorui_api.show_warning(
+        title=subheader or "",
+        description="",
+        value=content,
+        button=button or "",
+        allow_cancel=False,
+        danger=True,
+    ) as layout:
+        return await raise_if_not_confirmed(layout, br_name, br_code)
 
 
 async def show_share_confirmation_success(

@@ -7,6 +7,8 @@ import click
 
 from trezorlib._internal import firmware_headers
 
+DEFAULT_SIGMASK = 3
+
 
 def no_echo(*args: Any, **kwargs: Any) -> None:
     """A no-op function to replace click.echo when quiet mode is enabled."""
@@ -70,6 +72,9 @@ def cli(
 
     fw.set_merkle_proof(list(map(bytes.fromhex, merkle_proof)))
 
+    if fw.header.sigmask == 0:
+        fw.insert_sigmask(DEFAULT_SIGMASK)
+
     if print_merkle_root:
         click.echo(fw.merkle_root().hex())
         return
@@ -79,8 +84,9 @@ def cli(
     else:
         echo = click.echo
 
-    echo("Signing with dev keys...", err=True)
-    fw.sign_with_devkeys()
+    if sign_dev_keys:
+        echo("Signing with dev keys...", err=True)
+        fw.sign_with_devkeys()
 
     echo(f"Detected image type: {fw.NAME}")
     echo(fw.format(verbose))

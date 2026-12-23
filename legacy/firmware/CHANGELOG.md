@@ -4,16 +4,55 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## 1.14.1 [18th March 2026]
+## 1.15.0 [16th December 2026]
+
+### Changed
+- Lowered the maximum auto-lock delay to 149 hours to match the core firmware.  [#8304]
+
+### Removed
+- Remove NEM support.  [#7969]
+- Remove Groestlcoin support.  [#8293]
+- Remove SmartCash support.  [#8295]
 
 ### Security
-- Enforce advanced recovery for mnemonics shorter than 24 words.
+- Disable multisig change detection for per-node derivation paths.
+- Disallow spending non-BTC coins from Bitcoin derivation paths.
+- Don't display XPUB with mismatched curve.
+- Improved USB request handling.
+
+## 1.14.3 [18th November 2026]
+
+### Removed
+- Remove Omni support.  [#7968]
+
+### Security
+- Treat the removed Unchained Capital multisig path as an unknown path.
+- Warn on xpub export for paths shorter than 2 levels and for SLIP-15, SLIP-16 and BIP-85 paths.
+
+## 1.14.2 [21st October 2026]
+
+### Changed
+- Restrict which message types may use an authorization granted by DoPreauthorized or a path unlocked by UnlockPath.
+
+### Fixed
+- Show "not registered" message instead of a registration prompt when Firefox sends its dummy U2F register request.  [#3331]
+- Abort coinjoin signing if the coin name in SignTx does not match the coinjoin authorization.
+
+### Security
+- Fix Ethereum address formatting.  [#253]
+- Validate recovery input method.  [#304]
+- Ethereum: Native token transfer blocked for staking operations.
+- Show maximum coordinator fee rate in coinjoin authorization dialog.
+- Stellar: Fix the asset used as the price unit when confirming DEX offers.
+
+## 1.14.1 [18th March 2026]
 
 ### Changed
 - Allow using Ethereum mainnet addresses on all non-Ethereum networks. This enables access to networks like Hyperliquid that use conflicting chain IDs and cannot obtain official SLIP-44 registration.  [#5134]
 - Allow ETH staking operations regardless of source.  [#6358]
 
 ### Security
+- Enforce advanced recovery for mnemonics shorter than 24 words.
 - Warn if Ethereum data is too long.
 
 ## 1.14.0 [21st January 2026]
@@ -597,6 +636,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 [#15]: https://github.com/trezor/trezor-firmware/pull/15
 [#131]: https://github.com/trezor/trezor-firmware/pull/131
+[#253]: https://github.com/trezor/trezor-firmware/pull/253
+[#304]: https://github.com/trezor/trezor-firmware/pull/304
 [#965]: https://github.com/trezor/trezor-firmware/pull/965
 [#1018]: https://github.com/trezor/trezor-firmware/pull/1018
 [#1030]: https://github.com/trezor/trezor-firmware/pull/1030
@@ -669,6 +710,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 [#2743]: https://github.com/trezor/trezor-firmware/pull/2743
 [#3043]: https://github.com/trezor/trezor-firmware/pull/3043
 [#3216]: https://github.com/trezor/trezor-firmware/pull/3216
+[#3331]: https://github.com/trezor/trezor-firmware/pull/3331
 [#3576]: https://github.com/trezor/trezor-firmware/pull/3576
 [#3691]: https://github.com/trezor/trezor-firmware/pull/3691
 [#3949]: https://github.com/trezor/trezor-firmware/pull/3949
@@ -685,3 +727,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 [#5257]: https://github.com/trezor/trezor-firmware/pull/5257
 [#5942]: https://github.com/trezor/trezor-firmware/pull/5942
 [#6358]: https://github.com/trezor/trezor-firmware/pull/6358
+[#7968]: https://github.com/trezor/trezor-firmware/pull/7968
+[#7969]: https://github.com/trezor/trezor-firmware/pull/7969
+[#8293]: https://github.com/trezor/trezor-firmware/pull/8293
+[#8295]: https://github.com/trezor/trezor-firmware/pull/8295
+[#8304]: https://github.com/trezor/trezor-firmware/pull/8304

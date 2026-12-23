@@ -1,17 +1,15 @@
-use super::ffi;
 use core::ptr::null_mut;
 
-#[cfg(feature = "ui")]
+use super::ffi;
 use crate::ui::event::PMEvent;
 
-#[derive(PartialEq, Eq, Copy, Clone)]
+#[derive(Copy, Clone)]
 pub enum ChargingState {
     Discharging,
     Charging,
     Idle,
 }
 
-#[cfg(feature = "ui")]
 pub fn pm_parse_event(event: ffi::pm_event_t) -> PMEvent {
     let mut pm_event = PMEvent::default();
 

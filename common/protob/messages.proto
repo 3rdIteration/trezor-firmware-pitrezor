@@ -1,16 +1,17 @@
 syntax = "proto2";
 package hw.trezor.messages;
 
+import "options.proto";
+
 /**
  * Messages for Trezor communication
  */
 
 // Sugar for easier handling in Java
-option java_package = "com.satoshilabs.trezor.lib.protobuf";
 option java_outer_classname = "TrezorMessage";
+option java_package = "com.satoshilabs.trezor.lib.protobuf";
 
-import "options.proto";
-
+// Include in BTC-only firmware
 option (include_in_bitcoin_only) = true;
 
 /**
@@ -69,22 +70,24 @@ enum MessageType {
     MessageType_UnlockedPathRequest = 94 [(bitcoin_only) = true, (wire_out) = true];
     MessageType_ShowDeviceTutorial = 95 [(bitcoin_only) = true, (wire_in) = true];
     MessageType_UnlockBootloader = 96 [(bitcoin_only) = true, (wire_in) = true];
-    MessageType_AuthenticateDevice = 97 [(bitcoin_only) = true, (wire_out) = true];
-    MessageType_AuthenticityProof = 98 [(bitcoin_only) = true, (wire_in) = true];
+    MessageType_AuthenticateDevice = 97 [(bitcoin_only) = true, (wire_in) = true];
+    MessageType_AuthenticityProof = 98 [(bitcoin_only) = true, (wire_out) = true];
+    MessageType_AuthenticityProofSizes = 99 [(bitcoin_only) = true, (wire_out) = true];
     MessageType_ChangeLanguage = 990 [(bitcoin_only) = true, (wire_in) = true];
     MessageType_DataChunkRequest = 991 [(bitcoin_only) = true, (wire_out) = true];
     MessageType_DataChunkAck = 992 [(bitcoin_only) = true, (wire_in) = true];
     MessageType_SetBrightness = 993 [(bitcoin_only) = true, (wire_in) = true];
     MessageType_GetSerialNumber = 996 [(bitcoin_only) = true, (wire_in) = true];
     MessageType_SerialNumber = 997 [(bitcoin_only) = true, (wire_out) = true];
+    MessageType_GetAuthenticityProofChunk = 998 [(bitcoin_only) = true, (wire_in) = true];
+    MessageType_AuthenticityProofChunk = 999 [(bitcoin_only) = true, (wire_out) = true];
 
     MessageType_SetU2FCounter = 63 [(wire_in) = true];
     MessageType_GetNextU2FCounter = 80 [(wire_in) = true];
     MessageType_NextU2FCounter = 81 [(wire_out) = true];
 
-    // Deprecated messages, kept for protobuf compatibility.
-    MessageType_Deprecated_PassphraseStateRequest = 77 [deprecated = true];
-    MessageType_Deprecated_PassphraseStateAck = 78 [deprecated = true];
+    // Deprecated passphrase-related messages (used <2.3.0)
+    reserved 77 to 78;
 
     // Bootloader
     MessageType_FirmwareErase = 6 [(bitcoin_only) = true, (wire_in) = true, (wire_bootloader) = true];
@@ -124,7 +127,8 @@ enum MessageType {
     reserved 71 to 74;
 
     // Debug
-    MessageType_DebugLinkDecision = 100 [(bitcoin_only) = true, (wire_debug_in) = true, (wire_tiny) = true, (wire_no_fsm) = true];
+    MessageType_DebugLinkDecision = 100
+        [(bitcoin_only) = true, (wire_debug_in) = true, (wire_tiny) = true, (wire_no_fsm) = true];
     MessageType_DebugLinkGetState = 101 [(bitcoin_only) = true, (wire_debug_in) = true, (wire_tiny) = true];
     MessageType_DebugLinkState = 102 [(bitcoin_only) = true, (wire_debug_out) = true];
     MessageType_DebugLinkStop = 103 [(bitcoin_only) = true, (wire_debug_in) = true];
@@ -145,6 +149,11 @@ enum MessageType {
     MessageType_DebugLinkGetPairingInfo = 9011 [(bitcoin_only) = true, (wire_debug_in) = true];
     MessageType_DebugLinkPairingInfo = 9012 [(bitcoin_only) = true, (wire_debug_out) = true];
     MessageType_DebugLinkSetLogFilter = 9013 [(bitcoin_only) = true, (wire_debug_in) = true];
+    MessageType_DebugLinkK1N1Connected = 9014 [(bitcoin_only) = true, (wire_debug_in) = true];
+    MessageType_DebugLinkK1N1Write = 9015 [(bitcoin_only) = true, (wire_debug_out) = true];
+    MessageType_DebugLinkK1N1Read = 9016 [(bitcoin_only) = true, (wire_debug_out) = true];
+    MessageType_DebugLinkK1N1Response = 9017 [(bitcoin_only) = true, (wire_debug_in) = true];
+    MessageType_DebugLinkSetBatteryState = 9018 [(bitcoin_only) = true, (wire_debug_in) = true];
 
     // Ethereum
     MessageType_EthereumGetPublicKey = 450 [(wire_in) = true];
@@ -165,14 +174,21 @@ enum MessageType {
     MessageType_EthereumTypedDataValueAck = 468 [(wire_in) = true];
     MessageType_EthereumTypedDataSignature = 469 [(wire_out) = true];
     MessageType_EthereumSignTypedHash = 470 [(wire_in) = true];
+    MessageType_EthereumDefinitionRequest = 471 [(wire_out) = true];
+    MessageType_EthereumDefinitionAck = 472 [(wire_in) = true];
+    reserved 473 to 474;
 
     // NEM
+    /*
     MessageType_NEMGetAddress = 67 [(wire_in) = true];
     MessageType_NEMAddress = 68 [(wire_out) = true];
     MessageType_NEMSignTx = 69 [(wire_in) = true];
     MessageType_NEMSignedTx = 70 [(wire_out) = true];
     MessageType_NEMDecryptMessage = 75 [(wire_in) = true];
     MessageType_NEMDecryptedMessage = 76 [(wire_out) = true];
+    */
+    reserved 67 to 70;
+    reserved 75 to 76;
 
     // Lisk
     /*
@@ -190,12 +206,15 @@ enum MessageType {
     reserved 123 to 149;  // reserved for internal use
 
     // Tezos
+    /*
     MessageType_TezosGetAddress = 150 [(wire_in) = true];
     MessageType_TezosAddress = 151 [(wire_out) = true];
     MessageType_TezosSignTx = 152 [(wire_in) = true];
     MessageType_TezosSignedTx = 153 [(wire_out) = true];
     MessageType_TezosGetPublicKey = 154 [(wire_in) = true];
     MessageType_TezosPublicKey = 155 [(wire_out) = true];
+    */
+    reserved 150 to 155;
 
     // Stellar
     MessageType_StellarSignTx = 202 [(wire_in) = true];
@@ -218,7 +237,22 @@ enum MessageType {
     MessageType_StellarPathPaymentStrictSendOp = 223 [(wire_in) = true];
     reserved 224;  // omitted: StellarCreateClaimableBalanceOp
     MessageType_StellarClaimClaimableBalanceOp = 225 [(wire_in) = true];
+    reserved 226;  // omitted: StellarBeginSponsoringFutureReservesOp
+    reserved 227;  // omitted: StellarEndSponsoringFutureReservesOp
+    reserved 228;  // omitted: StellarRevokeSponsorshipOp
+    reserved 229;  // omitted: StellarClawbackOp
     MessageType_StellarSignedTx = 230 [(wire_out) = true];
+    reserved 231;  // omitted: StellarClawbackClaimableBalanceOp
+    reserved 232;  // omitted: StellarSetTrustLineFlagsOp
+    reserved 233;  // omitted: StellarLiquidityPoolDepositOp
+    reserved 234;  // omitted: StellarLiquidityPoolWithdrawOp
+    MessageType_StellarInvokeHostFunctionOp = 235 [(wire_in) = true];
+    reserved 236;  // omitted: StellarExtendFootprintTtl
+    reserved 237;  // omitted: StellarRestoreFootprint
+    MessageType_StellarTxExtRequest = 238 [(wire_out) = true];
+    MessageType_StellarTxExt = 239 [(wire_in) = true];
+    MessageType_StellarSignSorobanAuthorization = 240 [(wire_in) = true];
+    MessageType_StellarSorobanAuthorizationSignature = 241 [(wire_out) = true];
 
     // Cardano
     // dropped Sign/VerifyMessage ids 300-302
@@ -263,30 +297,30 @@ enum MessageType {
     MessageType_RippleGetAddress = 400 [(wire_in) = true];
     MessageType_RippleAddress = 401 [(wire_out) = true];
     MessageType_RippleSignTx = 402 [(wire_in) = true];
-    MessageType_RippleSignedTx = 403 [(wire_in) = true];
+    MessageType_RippleSignedTx = 403 [(wire_out) = true];
 
     // Monero
-    MessageType_MoneroTransactionInitRequest = 501 [(wire_out) = true];
+    MessageType_MoneroTransactionInitRequest = 501 [(wire_in) = true];
     MessageType_MoneroTransactionInitAck = 502 [(wire_out) = true];
-    MessageType_MoneroTransactionSetInputRequest = 503 [(wire_out) = true];
+    MessageType_MoneroTransactionSetInputRequest = 503 [(wire_in) = true];
     MessageType_MoneroTransactionSetInputAck = 504 [(wire_out) = true];
-    MessageType_MoneroTransactionInputViniRequest = 507 [(wire_out) = true];
+    MessageType_MoneroTransactionInputViniRequest = 507 [(wire_in) = true];
     MessageType_MoneroTransactionInputViniAck = 508 [(wire_out) = true];
-    MessageType_MoneroTransactionAllInputsSetRequest = 509 [(wire_out) = true];
+    MessageType_MoneroTransactionAllInputsSetRequest = 509 [(wire_in) = true];
     MessageType_MoneroTransactionAllInputsSetAck = 510 [(wire_out) = true];
-    MessageType_MoneroTransactionSetOutputRequest = 511 [(wire_out) = true];
+    MessageType_MoneroTransactionSetOutputRequest = 511 [(wire_in) = true];
     MessageType_MoneroTransactionSetOutputAck = 512 [(wire_out) = true];
-    MessageType_MoneroTransactionAllOutSetRequest = 513 [(wire_out) = true];
+    MessageType_MoneroTransactionAllOutSetRequest = 513 [(wire_in) = true];
     MessageType_MoneroTransactionAllOutSetAck = 514 [(wire_out) = true];
-    MessageType_MoneroTransactionSignInputRequest = 515 [(wire_out) = true];
+    MessageType_MoneroTransactionSignInputRequest = 515 [(wire_in) = true];
     MessageType_MoneroTransactionSignInputAck = 516 [(wire_out) = true];
-    MessageType_MoneroTransactionFinalRequest = 517 [(wire_out) = true];
+    MessageType_MoneroTransactionFinalRequest = 517 [(wire_in) = true];
     MessageType_MoneroTransactionFinalAck = 518 [(wire_out) = true];
-    MessageType_MoneroKeyImageExportInitRequest = 530 [(wire_out) = true];
+    MessageType_MoneroKeyImageExportInitRequest = 530 [(wire_in) = true];
     MessageType_MoneroKeyImageExportInitAck = 531 [(wire_out) = true];
-    MessageType_MoneroKeyImageSyncStepRequest = 532 [(wire_out) = true];
+    MessageType_MoneroKeyImageSyncStepRequest = 532 [(wire_in) = true];
     MessageType_MoneroKeyImageSyncStepAck = 533 [(wire_out) = true];
-    MessageType_MoneroKeyImageSyncFinalRequest = 534 [(wire_out) = true];
+    MessageType_MoneroKeyImageSyncFinalRequest = 534 [(wire_in) = true];
     MessageType_MoneroKeyImageSyncFinalAck = 535 [(wire_out) = true];
     MessageType_MoneroGetAddress = 540 [(wire_in) = true];
     MessageType_MoneroAddress = 541 [(wire_out) = true];
@@ -304,12 +338,15 @@ enum MessageType {
     MessageType_MoneroLiveRefreshFinalAck = 557 [(wire_out) = true];
 
     // EOS
+    /*
     MessageType_EosGetPublicKey = 600 [(wire_in) = true];
     MessageType_EosPublicKey = 601 [(wire_out) = true];
     MessageType_EosSignTx = 602 [(wire_in) = true];
     MessageType_EosTxActionRequest = 603 [(wire_out) = true];
     MessageType_EosTxActionAck = 604 [(wire_in) = true];
     MessageType_EosSignedTx = 605 [(wire_out) = true];
+    */
+    reserved 600 to 605;
 
     // BNB Beacon Chain (deprecated)
     reserved 700 to 709;
@@ -319,6 +356,7 @@ enum MessageType {
     MessageType_WebAuthnCredentials = 801 [(wire_out) = true];
     MessageType_WebAuthnAddResidentCredential = 802 [(wire_in) = true];
     MessageType_WebAuthnRemoveResidentCredential = 803 [(wire_in) = true];
+    MessageType_WebAuthnCredentialsAck = 804 [(wire_in) = true];
 
     // Solana
     MessageType_SolanaGetPublicKey = 900 [(wire_in) = true];
@@ -327,12 +365,15 @@ enum MessageType {
     MessageType_SolanaAddress = 903 [(wire_out) = true];
     MessageType_SolanaSignTx = 904 [(wire_in) = true];
     MessageType_SolanaTxSignature = 905 [(wire_out) = true];
+    MessageType_SolanaSignMessage = 906 [(wire_in) = true];
+    MessageType_SolanaMessageSignature = 907 [(wire_out) = true];
+    MessageType_SolanaVerifyMessage = 908 [(wire_in) = true];
 
     // THP
-    MessageType_ThpCreateNewSession = 1000 [(bitcoin_only) = true];
+    MessageType_ThpCreateNewSession = 1000 [(wire_in) = true, (bitcoin_only) = true];
     reserved 1001 to 1015;  // see ThpMessageType in messages-thp.proto
-    MessageType_ThpCredentialRequest = 1016 [(bitcoin_only) = true];
-    MessageType_ThpCredentialResponse = 1017 [(bitcoin_only) = true];
+    MessageType_ThpCredentialRequest = 1016 [(wire_in) = true, (bitcoin_only) = true];
+    MessageType_ThpCredentialResponse = 1017 [(wire_out) = true, (bitcoin_only) = true];
     reserved 1018 to 1099;  // see ThpMessageType in messages-thp.proto
 
     // Nostr
@@ -348,6 +389,8 @@ enum MessageType {
     MessageType_EvoluRegistrationRequest = 2103 [(bitcoin_only) = true, (wire_out) = true];
     MessageType_EvoluGetDelegatedIdentityKey = 2104 [(bitcoin_only) = true, (wire_in) = true];
     MessageType_EvoluDelegatedIdentityKey = 2105 [(bitcoin_only) = true, (wire_out) = true];
+    MessageType_EvoluIndexManagement = 2106 [(bitcoin_only) = true, (wire_in) = true];
+    MessageType_EvoluIndexManagementResponse = 2107 [(bitcoin_only) = true, (wire_out) = true];
 
     // Tron
     MessageType_TronGetAddress = 2200 [(wire_in) = true];
@@ -360,6 +403,10 @@ enum MessageType {
     MessageType_TronFreezeBalanceV2Contract = 2207 [(wire_in) = true];
     MessageType_TronUnfreezeBalanceV2Contract = 2208 [(wire_in) = true];
     MessageType_TronWithdrawUnfreeze = 2209 [(wire_in) = true];
+    MessageType_TronVoteWitnessContract = 2210 [(wire_in) = true];
+    MessageType_TronDelegateResourceContract = 2211 [(wire_in) = true];
+    MessageType_TronUnDelegateResourceContract = 2212 [(wire_in) = true];
+    MessageType_TronWithdrawBalance = 2213 [(wire_in) = true];
 
     // Benchmark
     MessageType_BenchmarkListNames = 9100 [(bitcoin_only) = true];
@@ -370,4 +417,16 @@ enum MessageType {
     // Telemetry
     MessageType_TelemetryGet = 1100 [(bitcoin_only) = true, (wire_in) = true];
     MessageType_Telemetry = 1101 [(bitcoin_only) = true, (wire_out) = true];
+
+    // Trezor Apps
+    MessageType_ExtAppLoad = 9200 [(wire_in) = true];
+    MessageType_ExtAppLoaded = 9201 [(wire_out) = true];
+    MessageType_ExtAppHeaderRequest = 9202 [(wire_out) = true];
+    MessageType_ExtAppHeaderAck = 9203 [(wire_in) = true];
+    MessageType_ExtAppRootPacketRequest = 9204 [(wire_out) = true];
+    MessageType_ExtAppRootPacketAck = 9205 [(wire_in) = true];
+    MessageType_ExtAppDataChunkRequest = 9206 [(wire_out) = true];
+    MessageType_ExtAppDataChunkAck = 9207 [(wire_in) = true];
+    MessageType_ExtAppMessage = 9208 [(wire_in) = true];
+    MessageType_ExtAppResponse = 9209 [(wire_out) = true];
 }

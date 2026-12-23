@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -20,11 +20,12 @@ from trezorlib import btc, device, messages
 from trezorlib.debuglink import DebugSession as Session
 from trezorlib.exceptions import TrezorFailure
 from trezorlib.messages import MultisigPubkeysOrder, SafetyCheckLevel
+from trezorlib.testing import translations as TR
 from trezorlib.tools import parse_path
 
 from ... import bip32
 from ...common import is_core
-from ...input_flows import InputFlowConfirmAllWarnings
+from ...input_flows import InputFlowConfirmAllWarnings, InputFlowShowAddressAccount
 
 
 def getmultisig(chain, nr, xpubs):
@@ -99,38 +100,6 @@ def test_bch(session: Session):
 
 
 @pytest.mark.altcoin
-def test_grs(session: Session):
-    assert (
-        btc.get_address(session, "Groestlcoin", parse_path("m/44h/17h/0h/0/0"))
-        == "Fj62rBJi8LvbmWu2jzkaUX1NFXLEqDLoZM"
-    )
-    assert (
-        btc.get_address(session, "Groestlcoin", parse_path("m/44h/17h/0h/1/0"))
-        == "FmRaqvVBRrAp2Umfqx9V1ectZy8gw54QDN"
-    )
-    assert (
-        btc.get_address(session, "Groestlcoin", parse_path("m/44h/17h/0h/1/1"))
-        == "Fmhtxeh7YdCBkyQF7AQG4QnY8y3rJg89di"
-    )
-
-
-@pytest.mark.altcoin
-def test_tgrs(session: Session):
-    assert (
-        btc.get_address(session, "Groestlcoin Testnet", parse_path("m/44h/1h/0h/0/0"))
-        == "mvbu1Gdy8SUjTenqerxUaZyYjmvedc787y"
-    )
-    assert (
-        btc.get_address(session, "Groestlcoin Testnet", parse_path("m/44h/1h/0h/1/0"))
-        == "mm6kLYbGEL1tGe4ZA8xacfgRPdW1LMq8cN"
-    )
-    assert (
-        btc.get_address(session, "Groestlcoin Testnet", parse_path("m/44h/1h/0h/1/1"))
-        == "mjXZwmEi1z1MzveZrKUAo4DBgbdq6ZhGD6"
-    )
-
-
-@pytest.mark.altcoin
 def test_elements(session: Session):
     assert (
         btc.get_address(session, "Elements", parse_path("m/44h/1h/0h/0/0"))
@@ -146,7 +115,7 @@ def test_address_mac(session: Session):
     assert resp.address == "1DyHzbQUoQEsLxJn6M7fMD8Xdt1XvNiwNE"
     assert (
         resp.mac.hex()
-        == "158dd8df21894cc1cb01a33736a50884ecd6d5c2bcc2ffd2398f4d147d19c191"
+        == "b495c70c73cd4604477a03ed117a3dd1623a30f955e0e3865bad13360fd6330d"
     )
 
     resp = btc.get_authenticated_address(
@@ -155,7 +124,7 @@ def test_address_mac(session: Session):
     assert resp.address == "mm6kLYbGEL1tGe4ZA8xacfgRPdW1NLjCbZ"
     assert (
         resp.mac.hex()
-        == "bc555ef1d74814b26a7a2c8039c87414cdd0730027aee8e038ad236ce57875c1"
+        == "41eb6c7f8b49670612dd17d7ec94381cda1ff2dcb006aa7c63f37153903733b2"
     )
 
     # Script type mismatch.
@@ -174,7 +143,7 @@ def test_altcoin_address_mac(session: Session):
     assert resp.address == "LWj6ApswZxay4cJEJES2sGe7fLMLRvvv8h"
     assert (
         resp.mac.hex()
-        == "13ae756e50735626639dcaf037e65d62b152593e9f088f8bbf452a3c148b5ea6"
+        == "4b6c64c61018dccb69b7885a067c9f967019adbbf3acca6dca2a35691825a28c"
     )
 
     resp = btc.get_authenticated_address(
@@ -183,16 +152,7 @@ def test_altcoin_address_mac(session: Session):
     assert resp.address == "bitcoincash:qzc5q87w069lzg7g3gzx0c8dz83mn7l02scej5aluw"
     assert (
         resp.mac.hex()
-        == "d5f54aea2200f50d1a0419d2faae62a82198f27df63ae4eac56d0e625de174f5"
-    )
-
-    resp = btc.get_authenticated_address(
-        session, "Groestlcoin", parse_path("m/44h/17h/0h/1/1")
-    )
-    assert resp.address == "Fmhtxeh7YdCBkyQF7AQG4QnY8y3rJg89di"
-    assert (
-        resp.mac.hex()
-        == "c988b6f968a55b5be918d97f0f672acfd3bdbc91c148bc1a04a0ae4e8753464c"
+        == "ca4c627ba787e1e3830a00c03645a6505320713497140724e5d8c6674d98ad2e"
     )
 
 
@@ -334,6 +294,51 @@ def test_multisig_missing(session: Session, show_display):
             )
 
 
+@pytest.mark.multisig
+@pytest.mark.models("core", reason="Legacy does not validate multisig pubkeys")
+@pytest.mark.parametrize("show_display", (True, False))
+def test_multisig_invalid_pubkey(session: Session, show_display):
+    # 0x02-prefixed, 33 bytes long, but x=5 is not on the secp256k1 curve.
+    invalid_pubkey = bytes.fromhex(
+        "020000000000000000000000000000000000000000000000000000000000000005"
+    )
+
+    nodes = [
+        btc.get_public_node(session, parse_path(f"m/44h/0h/{i}h")).node
+        for i in range(3)
+    ]
+    nodes[1].public_key = invalid_pubkey
+
+    # Multisig with global suffix specification.
+    multisig1 = messages.MultisigRedeemScriptType(
+        nodes=nodes, address_n=[0, 0], signatures=[b"", b"", b""], m=2
+    )
+
+    # Multisig with per-node suffix specification.
+    multisig2 = messages.MultisigRedeemScriptType(
+        pubkeys=[
+            messages.HDNodePathType(node=node, address_n=[0, 0]) for node in nodes
+        ],
+        signatures=[b"", b"", b""],
+        m=2,
+    )
+
+    for multisig in (multisig1, multisig2):
+        with (
+            pytest.raises(TrezorFailure, match="DataError: Invalid multisig pubkey"),
+            session.test_ctx as client,
+        ):
+            IF = InputFlowConfirmAllWarnings(session)
+            client.set_input_flow(IF.get())
+            btc.get_address(
+                session,
+                "Bitcoin",
+                parse_path("m/44h/0h/0h/0/0"),
+                show_display=show_display,
+                multisig=multisig,
+            )
+
+
 @pytest.mark.altcoin
 @pytest.mark.multisig
 def test_bch_multisig(session: Session):
@@ -426,6 +431,50 @@ def test_unknown_path(session: Session):
         # no warning is displayed when the call is silent
         client.set_expected_responses([messages.Address])
         btc.get_address(session, "Bitcoin", UNKNOWN_PATH, show_display=False)
+
+
+@pytest.mark.models("core")
+def test_export_point(session: Session):
+    # m/48h/0h/0h/2h is a point at which an xpub may be exported, not an
+    # address path. Even once the safety checks let it through, it must not be
+    # presented as an ordinary account.
+    EXPORT_POINT = parse_path("m/48h/0h/0h/2h")
+
+    with session.test_ctx as client:
+        client.set_expected_responses([messages.Failure])
+
+        with pytest.raises(TrezorFailure, match="Forbidden key path"):
+            btc.get_address(
+                session,
+                "Bitcoin",
+                EXPORT_POINT,
+                show_display=True,
+                script_type=messages.InputScriptType.SPENDWITNESS,
+            )
+
+    # disable safety checks
+    device.apply_settings(session, safety_checks=SafetyCheckLevel.PromptTemporarily)
+
+    with session.test_ctx as client:
+        client.set_expected_responses(
+            [
+                messages.ButtonRequest(
+                    code=messages.ButtonRequestType.UnknownDerivationPath
+                ),
+                messages.ButtonRequest(code=messages.ButtonRequestType.Address),
+                messages.Address,
+            ]
+        )
+        IF = InputFlowShowAddressAccount(session, TR.bitcoin__unknown_path)
+        client.set_input_flow(IF.get())
+
+        btc.get_address(
+            session,
+            "Bitcoin",
+            EXPORT_POINT,
+            show_display=True,
+            script_type=messages.InputScriptType.SPENDWITNESS,
+        )
 
 
 @pytest.mark.altcoin

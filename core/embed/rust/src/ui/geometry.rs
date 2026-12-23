@@ -1,5 +1,6 @@
-use crate::ui::lerp::Lerp;
 use core::ops::{Add, Mul, Neg, Sub};
+
+use crate::ui::lerp::Lerp;
 
 const fn min(a: i16, b: i16) -> i16 {
     if a < b {
@@ -372,7 +373,7 @@ impl Rect {
 
     /// Checks if the rectangle is empty.
     ///
-    /// It is possible to custruct a rectangle with negative width or height.
+    /// It is possible to construct a rectangle with negative width or height.
     /// All such rectangles are considered as empty.
     pub const fn is_empty(&self) -> bool {
         self.x0 >= self.x1 || self.y0 >= self.y1

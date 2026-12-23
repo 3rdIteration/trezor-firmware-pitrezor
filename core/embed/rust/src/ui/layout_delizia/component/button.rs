@@ -1,19 +1,16 @@
 #[cfg(feature = "haptic")]
-use crate::trezorhal::haptic::{play, HapticEffect};
-use crate::{
-    strutil::TString,
-    time::ShortDuration,
-    ui::{
-        component::{Component, Event, EventCtx, Timer},
-        display::{toif::Icon, Color, Font},
-        event::TouchEvent,
-        geometry::{Alignment, Alignment2D, Insets, Offset, Point, Rect},
-        shape::{self, Renderer},
-        util::split_two_lines,
-    },
-};
+use io::haptic::{play, HapticEffect};
+use sys::time::ShortDuration;
 
 use super::theme;
+use crate::strutil::TString;
+use crate::ui::component::text::{LineBreaking, PageBreaking, TextStyle};
+use crate::ui::component::{Component, Event, EventCtx, TextLayout, Timer};
+use crate::ui::display::toif::Icon;
+use crate::ui::display::{Color, Font};
+use crate::ui::event::TouchEvent;
+use crate::ui::geometry::{Alignment, Alignment2D, Insets, Offset, Point, Rect};
+use crate::ui::shape::{self, Renderer};
 
 pub enum ButtonMsg {
     Pressed,
@@ -194,10 +191,10 @@ impl Button {
         style: &ButtonStyle,
         alpha: u8,
     ) {
-        if self.radius.is_some() {
+        if let Some(r) = self.radius {
             shape::Bar::new(self.area)
                 .with_bg(style.background_color)
-                .with_radius(self.radius.unwrap() as i16)
+                .with_radius(r.into())
                 .with_thickness(2)
                 .with_fg(style.button_color)
                 .with_alpha(alpha)
@@ -244,13 +241,7 @@ impl Button {
                     .render(target);
             }
             ButtonContent::IconAndText(child) => {
-                child.render(
-                    target,
-                    self.area,
-                    self.style(),
-                    Self::BASELINE_OFFSET,
-                    alpha,
-                );
+                child.render(target, self.area, self.style(), alpha);
             }
         }
     }
@@ -284,7 +275,7 @@ impl Component for Button {
                         if touch_area.contains(pos) {
                             #[cfg(feature = "haptic")]
                             if self.haptic {
-                                play(HapticEffect::ButtonPress);
+                                let _ = play(HapticEffect::ButtonPress);
                             }
                             self.set(ctx, State::Pressed);
                             if self.long_press != ShortDuration::ZERO {
@@ -354,7 +345,7 @@ impl Component for Button {
                 if matches!(self.state, State::Pressed) {
                     #[cfg(feature = "haptic")]
                     if self.haptic {
-                        play(HapticEffect::ButtonPress);
+                        let _ = play(HapticEffect::ButtonPress);
                     }
                     self.set(ctx, State::Initial);
                     return Some(ButtonMsg::LongPressed);
@@ -444,31 +435,30 @@ impl IconText {
         target: &mut impl Renderer<'s>,
         area: Rect,
         style: &ButtonStyle,
-        baseline_offset: Offset,
         alpha: u8,
     ) {
-        let mut show_text = |text: &str, rect: Rect| {
-            let text_pos = rect.left_center() + baseline_offset;
-            let text_pos = Point::new(rect.top_left().x + Self::ICON_SPACE, text_pos.y);
-            shape::Text::new(text_pos, text, style.font)
-                .with_fg(style.text_color)
-                .with_alpha(alpha)
-                .render(target)
-        };
+        let text_area = area
+            .inset(Insets::left(Self::ICON_SPACE))
+            .inset(Insets::right(Self::TEXT_MARGIN));
+        let text_style = TextStyle::new(
+            style.font,
+            style.text_color,
+            style.background_color,
+            theme::GREY,
+            theme::GREY,
+        )
+        .with_line_breaking(LineBreaking::BreakAtWhitespace)
+        .with_page_breaking(PageBreaking::CutAndInsertEllipsis);
 
         self.text.map(|t| {
-            let (t1, t2) = split_two_lines(
-                t,
-                style.font,
-                area.width() - Self::ICON_SPACE - Self::TEXT_MARGIN,
-            );
-
-            if t1.is_empty() || t2.is_empty() {
-                show_text(t, area);
-            } else {
-                show_text(t1, Rect::new(area.top_left(), area.right_center()));
-                show_text(t2, Rect::new(area.left_center(), area.bottom_right()));
-            }
+            let layout = TextLayout::new(text_style).with_bounds(text_area);
+            // Vertical centering, the same way as `Label::place` does it.
+            let height = layout.fit_text(t).height();
+            let diff = text_area.height() - height;
+            let centered = text_area.inset(Insets::new(diff / 2, 0, diff - diff / 2, 0));
+            layout
+                .with_bounds(centered)
+                .render_text_with_alpha(t, target, alpha, true);
         });
 
         let icon_pos = Point::new(

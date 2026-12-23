@@ -1,47 +1,32 @@
-use heapless::String;
-
-use super::{
-    bootloader::welcome::Welcome,
-    component::{
-        bl_confirm::{Confirm, ConfirmTitle},
-        Button, ResultScreen, WelcomeScreen,
-    },
-    cshape::{render_loader, LoaderRange},
-    fonts,
-    theme::{
-        backlight,
-        bootloader::{
-            button_bld, button_bld_menu, button_confirm, button_wipe_cancel, button_wipe_confirm,
-            BLD_BG, BLD_FG, BLD_TITLE_COLOR, BLD_WARN_COLOR, BLD_WIPE_COLOR, CHECK24, CHECK40,
-            DOWNLOAD24, FIRE32, FIRE40, RESULT_FW_INSTALL, RESULT_WIPE, TEXT_BOLD, TEXT_NORMAL,
-            TEXT_WIPE_BOLD, TEXT_WIPE_NORMAL, WARNING40, WELCOME_COLOR, X24,
-        },
-        GREEN_LIGHT, GREY,
-    },
-    UIDelizia,
-};
-
-use crate::{
-    bootloader::run,
-    time::Duration,
-    trezorhal::time,
-    ui::{
-        component::Label,
-        display::{self, toif::Toif, Color, Icon, LOADER_MAX},
-        geometry::{Alignment, Alignment2D, Offset, Point, Rect},
-        layout::simplified::show,
-        shape,
-        shape::render_on_display,
-        ui_bootloader::BootloaderUI,
-        CommonUI,
-    },
-};
-
-use ufmt::uwrite;
-
 use connect::Connect;
+use heapless::String;
 use intro::Intro;
 use menu::Menu;
+use sys::time;
+use ufmt::uwrite;
+
+use super::bootloader::welcome::Welcome;
+use super::component::bl_confirm::{Confirm, ConfirmTitle};
+use super::component::{Button, ButtonContent, ResultScreen, WelcomeScreen};
+use super::cshape::{render_loader, LoaderRange};
+use super::theme::bootloader::{
+    button_bld, button_bld_menu, button_confirm, button_wipe_cancel, button_wipe_confirm, BLD_BG,
+    BLD_FG, BLD_TITLE_COLOR, BLD_WARN_COLOR, BLD_WIPE_COLOR, CHECK24, CHECK40, DOWNLOAD24, FIRE32,
+    FIRE40, RESULT_FW_INSTALL, RESULT_WIPE, TEXT_BOLD, TEXT_NORMAL, TEXT_WIPE_BOLD,
+    TEXT_WIPE_NORMAL, WARNING40, WELCOME_COLOR, X24,
+};
+use super::theme::{backlight, GREEN_LIGHT, GREY};
+use super::{fonts, UIDelizia};
+use crate::bootloader::run;
+use crate::ui::component::Label;
+use crate::ui::display::toif::Toif;
+use crate::ui::display::{self, Color, Icon, LOADER_MAX};
+use crate::ui::geometry::{Alignment, Alignment2D, Offset, Point, Rect};
+use crate::ui::layout::simplified::show;
+use crate::ui::shape::render_on_display;
+use crate::ui::ui_bootloader::BootloaderUI;
+use crate::ui::util::animation_disabled;
+use crate::ui::{shape, CommonUI};
 
 pub mod intro;
 pub mod menu;
@@ -55,6 +40,19 @@ const RECONNECT_MESSAGE: &str = "PLEASE RECONNECT\nTHE DEVICE";
 
 const SCREEN: Rect = UIDelizia::SCREEN;
 const PROGRESS_TEXT_ORIGIN: Point = Point::new(2, 28);
+
+/// Concatenate parts into a bootloader string.
+///
+/// One shared panic site instead of one per `push_str`: each `unwrap!` carries
+/// its own location string, and these strings are either built whole or not at
+/// all.
+fn bld_string(parts: &[&str]) -> BootloaderString {
+    let mut s: BootloaderString = String::new();
+    for p in parts {
+        unwrap!(s.push_str(p));
+    }
+    s
+}
 
 impl UIDelizia {
     fn screen_progress(
@@ -71,6 +69,8 @@ impl UIDelizia {
         }
         display::sync();
 
+        let progress = if animation_disabled() { 0 } else { progress };
+
         render_on_display(None, Some(bg_color), |target| {
             shape::Text::new(PROGRESS_TEXT_ORIGIN, text, fonts::FONT_DEMIBOLD)
                 .with_fg(BLD_FG)
@@ -80,7 +80,7 @@ impl UIDelizia {
             let center_text_offset: i16 = 10;
             let center = SCREEN.center() + Offset::y(loader_offset);
             let inactive_color = bg_color.blend(fg_color, 85);
-            let end = 360.0 * progress as f32 / 1000.0;
+            let end = 360.0 * f32::from(progress) / 1000.0;
 
             render_loader(
                 center,
@@ -124,7 +124,7 @@ impl UIDelizia {
 impl BootloaderUI for UIDelizia {
     fn screen_welcome() -> (u32, u32) {
         // let the previous screen on for some time
-        time::sleep(Duration::from_millis(1500));
+        time::sleep(time::Duration::from_millis(1500));
         let mut frame = Welcome::new();
         run(&mut frame, true, true)
     }
@@ -154,7 +154,7 @@ impl BootloaderUI for UIDelizia {
             // in practice, restart_seconds is 5 or less so this is fine
             let seconds_char = b'0' + restart_seconds % 10;
             unwrap!(reboot_msg.push(seconds_char as char));
-            let progress = (5 - (restart_seconds as u16)).clamp(0, 5) * 200;
+            let progress = (5 - u16::from(restart_seconds)).clamp(0, 5) * 200;
 
             Self::screen_progress(
                 "Restarting device",
@@ -199,18 +199,14 @@ impl BootloaderUI for UIDelizia {
         is_newinstall: bool,
         version_cmp: i32,
     ) -> u32 {
-        let mut version_str: BootloaderString = String::new();
-        unwrap!(version_str.push_str("Firmware version "));
-        unwrap!(version_str.push_str(version));
-        unwrap!(version_str.push_str("\nby "));
-        unwrap!(version_str.push_str(vendor));
+        let version_str = bld_string(&["Firmware version ", version, "\nby ", vendor]);
 
         let title_str = if is_newinstall {
-            "INSTALL FIRMWARE"
+            "INSTALL FW"
         } else if is_newvendor {
             "CHANGE FW\nVENDOR"
         } else if version_cmp > 0 {
-            "UPDATE FIRMWARE"
+            "UPDATE FW"
         } else if version_cmp == 0 {
             "REINSTALL FW"
         } else {
@@ -223,23 +219,24 @@ impl BootloaderUI for UIDelizia {
             TEXT_BOLD,
         ));
 
-        let (left, right) = if should_keep_seed {
-            let l = Button::with_text("CANCEL".into())
-                .styled(button_bld())
-                .with_text_align(Alignment::Center);
-            let r = Button::with_text("INSTALL".into())
-                .styled(button_confirm())
-                .with_text_align(Alignment::Center);
-            (l, r)
+        // Vary only the content: building the styling chain twice costs flash.
+        let (left_content, right_content) = if should_keep_seed {
+            (
+                ButtonContent::Text("CANCEL".into()),
+                ButtonContent::Text("INSTALL".into()),
+            )
         } else {
-            let l = Button::with_icon(Icon::new(X24))
-                .styled(button_bld())
-                .with_text_align(Alignment::Center);
-            let r = Button::with_icon(Icon::new(CHECK24))
-                .styled(button_confirm())
-                .with_text_align(Alignment::Center);
-            (l, r)
+            (
+                ButtonContent::Icon(Icon::new(X24)),
+                ButtonContent::Icon(Icon::new(CHECK24)),
+            )
         };
+        let left = Button::new(left_content)
+            .styled(button_bld())
+            .with_text_align(Alignment::Center);
+        let right = Button::new(right_content)
+            .styled(button_confirm())
+            .with_text_align(Alignment::Center);
 
         let mut frame = Confirm::new(BLD_BG, left, right, ConfirmTitle::Text(title), msg)
             .with_info(
@@ -313,15 +310,9 @@ impl BootloaderUI for UIDelizia {
     }
 
     fn screen_intro(bld_version: &str, vendor: &str, version: &str, fw_ok: bool) -> u32 {
-        let mut title_str: BootloaderString = String::new();
-        unwrap!(title_str.push_str("BOOTLOADER "));
-        unwrap!(title_str.push_str(bld_version));
+        let title_str = bld_string(&["BOOTLOADER ", bld_version]);
 
-        let mut version_str: BootloaderString = String::new();
-        unwrap!(version_str.push_str("Firmware version "));
-        unwrap!(version_str.push_str(version));
-        unwrap!(version_str.push_str("\nby "));
-        unwrap!(version_str.push_str(vendor));
+        let version_str = bld_string(&["Firmware version ", version, "\nby ", vendor]);
 
         let mut frame = Intro::new(
             title_str.as_str().into(),
@@ -409,7 +400,7 @@ impl BootloaderUI for UIDelizia {
         warning: bool,
         vendor_str: Option<&str>,
         version: [u8; 4],
-        vendor_img: &'static [u8],
+        vendor_img: &[u8],
         wait: i32,
     ) {
         let bg_color = if warning {

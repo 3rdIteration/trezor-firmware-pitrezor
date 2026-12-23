@@ -24,6 +24,7 @@
 #include "base58.h"
 #include <stdbool.h>
 #include <string.h>
+#include "consteq.h"
 #include "memzero.h"
 #include "ripemd160.h"
 #include "sha2.h"
@@ -134,7 +135,7 @@ int b58check(const void *bin, size_t binsz, HasherType hasher_type,
   unsigned i = 0;
   if (binsz < 4) return -4;
   hasher_Raw(hasher_type, bin, binsz - 4, buf);
-  if (memcmp(&binc[binsz - 4], buf, 4)) return -1;
+  if (!consteq(&binc[binsz - 4], buf, 4)) return -1;
 
   // Check number of zeros is correct AFTER verifying checksum (to avoid
   // possibility of accessing base58str beyond the end)
@@ -169,8 +170,7 @@ bool b58enc(char *b58, size_t *b58sz, const void *data, size_t binsz) {
     }
   }
 
-  for (j = 0; j < size && !buf[j]; ++j)
-    ;
+  for (j = 0; j < size && !buf[j]; ++j);
 
   if (*b58sz <= zcount + size - j) {
     *b58sz = zcount + size - j + 1;
@@ -185,8 +185,8 @@ bool b58enc(char *b58, size_t *b58sz, const void *data, size_t binsz) {
   return true;
 }
 
-int base58_encode_check(const uint8_t *data, int datalen,
-                        HasherType hasher_type, char *str, int strsize) {
+size_t base58_encode_check(const uint8_t *data, size_t datalen,
+                           HasherType hasher_type, char *str, size_t strsize) {
   if (datalen > 128) {
     return 0;
   }
@@ -201,8 +201,8 @@ int base58_encode_check(const uint8_t *data, int datalen,
   return success ? res : 0;
 }
 
-int base58_decode_check(const char *str, HasherType hasher_type, uint8_t *data,
-                        int datalen) {
+size_t base58_decode_check(const char *str, HasherType hasher_type,
+                           uint8_t *data, size_t datalen) {
   if (datalen > 128) {
     return 0;
   }

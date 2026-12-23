@@ -32,9 +32,9 @@ arithmetic, so we cannot handle secrets without risking their disclosure.
 """
 
 import hashlib
-from typing import List, NewType, Tuple
+from typing import NewType
 
-Point = NewType("Point", Tuple[int, int, int, int])
+Point = NewType("Point", tuple[int, int, int, int])
 
 
 __version__ = "1.0.dev1"
@@ -42,7 +42,7 @@ __version__ = "1.0.dev1"
 
 b = 256
 q: int = 2**255 - 19
-l: int = 2**252 + 27742317777372353535851937790883648493
+l: int = 2**252 + 27742317777372353535851937790883648493  # noqa: E741
 
 COORD_MASK = ~(1 + 2 + 4 + (1 << b - 1))
 COORD_HIGH_BIT = 1 << b - 2
@@ -78,7 +78,7 @@ def inv(z: int) -> int:
 
 
 d = -121665 * inv(121666) % q
-I = pow(2, (q - 1) // 4, q)
+I = pow(2, (q - 1) // 4, q)  # noqa: E741
 
 
 def xrecover(y: int) -> int:
@@ -103,8 +103,8 @@ ident = Point((0, 1, 1, 0))
 def edwards_add(P: Point, Q: Point) -> Point:
     # This is formula sequence 'addition-add-2008-hwcd-3' from
     # http://www.hyperelliptic.org/EFD/g1p/auto-twisted-extended-1.html
-    (x1, y1, z1, t1) = P
-    (x2, y2, z2, t2) = Q
+    x1, y1, z1, t1 = P
+    x2, y2, z2, t2 = Q
 
     a = (y1 - x1) * (y2 - x2) % q
     b = (y1 + x1) * (y2 + x2) % q
@@ -125,7 +125,7 @@ def edwards_add(P: Point, Q: Point) -> Point:
 def edwards_double(P: Point) -> Point:
     # This is formula sequence 'dbl-2008-hwcd' from
     # http://www.hyperelliptic.org/EFD/g1p/auto-twisted-extended-1.html
-    (x1, y1, z1, _) = P
+    x1, y1, z1, _ = P
 
     a = x1 * x1 % q
     b = y1 * y1 % q
@@ -154,7 +154,7 @@ def scalarmult(P: Point, e: int) -> Point:
 
 
 # Bpow[i] == scalarmult(B, 2**i)
-Bpow: List[Point] = []
+Bpow: list[Point] = []
 
 
 def make_Bpow() -> None:
@@ -187,7 +187,7 @@ def encodeint(y: int) -> bytes:
 
 
 def encodepoint(P: Point) -> bytes:
-    (x, y, z, _) = P
+    x, y, z, _ = P
     zi = inv(z)
     x = (x * zi) % q
     y = (y * zi) % q
@@ -256,8 +256,26 @@ def signature_unsafe(m: bytes, sk: bytes, pk: bytes) -> bytes:
     return encodepoint(R) + encodeint(S)
 
 
+def signature_unsafe_expanded(m: bytes, scalar: bytes, prefix: bytes) -> bytes:
+    """
+    Signature with an expanded secret key (scalar + prefix), which is how
+    e.g. Tropic stores Ed25519 keys. Skips the seed expansion step of
+    `signature_unsafe`, the rest of the algorithm is identical.
+
+    Not safe to use with secret keys or secret data.
+
+    See module docstring.  This function should be used for testing only.
+    """
+    a = decodeint(scalar)
+    pk = encodepoint(scalarmult_B(a))
+    r = Hint(prefix + m)
+    R = scalarmult_B(r)
+    S = (r + Hint(encodepoint(R) + pk + m) * a) % l
+    return encodepoint(R) + encodeint(S)
+
+
 def isoncurve(P: Point) -> bool:
-    (x, y, z, t) = P
+    x, y, z, t = P
     return (
         z % q != 0
         and x * y % q == z * t % q
@@ -287,8 +305,8 @@ def checkvalid(s: bytes, m: bytes, pk: bytes) -> None:
     S = decodeint(s[b // 8 : b // 4])
     h = Hint(encodepoint(R) + pk + m)
 
-    (x1, y1, z1, _) = P = scalarmult_B(S)
-    (x2, y2, z2, _) = Q = edwards_add(R, scalarmult(A, h))
+    x1, y1, z1, _ = P = scalarmult_B(S)
+    x2, y2, z2, _ = Q = edwards_add(R, scalarmult(A, h))
 
     if (
         not isoncurve(P)

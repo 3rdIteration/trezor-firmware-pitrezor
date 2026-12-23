@@ -14,7 +14,7 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
-import typing as t
+from __future__ import annotations
 
 import pytest
 
@@ -90,18 +90,28 @@ MERKLE_TREE_VECTORS = (
 
 
 @pytest.mark.parametrize("node, expected_hash", NODE_VECTORS)
-def test_node(node: t.Union[Node, Leaf], expected_hash: str) -> None:
+def test_node(node: Node | Leaf, expected_hash: str) -> None:
     assert node.tree_hash.hex() == expected_hash
 
 
 @pytest.mark.parametrize("values, root_hash, proofs", MERKLE_TREE_VECTORS)
 def test_tree(
-    values: t.List[bytes],
+    values: list[bytes],
     root_hash: bytes,
-    proofs: t.Dict[bytes, t.List[bytes]],
+    proofs: dict[bytes, list[bytes]],
 ) -> None:
     mt = MerkleTree(values)
     assert mt.get_root_hash() == root_hash
     for value, proof in proofs.items():
         assert mt.get_proof(value) == proof
         assert evaluate_proof(value, proof) == root_hash
+
+
+@pytest.mark.parametrize("count", range(1, 34))
+def test_tree_is_balanced(count: int) -> None:
+    # All leaves end up within one level of each other, so any two proofs differ in
+    # length by at most one.
+    values = [f"value-{i}".encode() for i in range(count)]
+    mt = MerkleTree(values)
+    lengths = [len(mt.get_proof(v)) for v in values]
+    assert max(lengths) - min(lengths) <= 1

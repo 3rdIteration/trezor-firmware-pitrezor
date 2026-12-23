@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -23,20 +23,33 @@ from trezorlib import device
 from trezorlib.btc import get_public_node
 from trezorlib.debuglink import DebugSession as Session
 from trezorlib.exceptions import TrezorFailure
-from trezorlib.messages import BackupAvailability, BackupType
+from trezorlib.messages import BackupAvailability, BackupMethod, BackupType
 
 from ...common import EXTERNAL_ENTROPY, MOCK_GET_ENTROPY, generate_entropy
-from ...input_flows import InputFlowSlip39BasicResetRecovery
+from ...input_flows import (
+    FlowAdapter,
+    InputFlowSlip39BasicResetRecovery,
+    normal,
+    try_to_cancel,
+)
 
 pytestmark = pytest.mark.models("core")
 
+FLOW_ADAPTERS = [
+    normal,
+    try_to_cancel({"backup_device", "setup_device", "success_backup"}),
+]
 
-def reset_device(session: Session, strength: int):
+
+def reset_device(
+    session: Session, strength: int, adapt_flow: FlowAdapter, method: BackupMethod
+):
+
     member_threshold = 3
 
     with session.test_ctx as client:
-        IF = InputFlowSlip39BasicResetRecovery(session)
-        client.set_input_flow(IF.get())
+        IF = InputFlowSlip39BasicResetRecovery(session, method)
+        client.set_input_flow(adapt_flow(session, IF.get()))
 
         # No PIN, no passphrase, don't display random
         device.setup(
@@ -46,6 +59,7 @@ def reset_device(session: Session, strength: int):
             pin_protection=False,
             label="test",
             backup_type=BackupType.Slip39_Basic,
+            backup_method=method,
             entropy_check_count=0,
             _get_entropy=MOCK_GET_ENTROPY,
         )
@@ -70,25 +84,39 @@ def reset_device(session: Session, strength: int):
         device.backup(session)
 
 
-@pytest.mark.setup_client(uninitialized=True)
-def test_reset_device_slip39_basic(session: Session):
-    reset_device(session, 128)
+TEST_PARAMS = [
+    pytest.param(adapt_flow, id=adapt_flow.__name__) for adapt_flow in FLOW_ADAPTERS
+]
 
 
 @pytest.mark.setup_client(uninitialized=True)
-def test_reset_device_slip39_basic_256(session: Session):
-    reset_device(session, 256)
+@pytest.mark.parametrize("adapt_flow", TEST_PARAMS)
+def test_reset_device_slip39_basic(
+    session: Session, adapt_flow: FlowAdapter, backup_method: BackupMethod
+):
+    reset_device(session, 128, adapt_flow, method=backup_method)
+
+
+@pytest.mark.parametrize("adapt_flow", TEST_PARAMS)
+@pytest.mark.setup_client(uninitialized=True)
+def test_reset_device_slip39_basic_256(
+    session: Session, adapt_flow: FlowAdapter, backup_method: BackupMethod
+):
+    reset_device(session, 256, adapt_flow, method=backup_method)
 
 
 @pytest.mark.setup_client(uninitialized=True)
-def test_reset_entropy_check(session: Session):
+@pytest.mark.parametrize("adapt_flow", TEST_PARAMS)
+def test_reset_entropy_check(
+    session: Session, adapt_flow: FlowAdapter, backup_method: BackupMethod
+):
     member_threshold = 3
 
     strength = 128  # 20 words
 
     with session.test_ctx as client:
-        IF = InputFlowSlip39BasicResetRecovery(session)
-        client.set_input_flow(IF.get())
+        IF = InputFlowSlip39BasicResetRecovery(session, backup_method)
+        client.set_input_flow(adapt_flow(session, IF.get()))
 
         # No PIN, no passphrase.
         path_xpubs = device.setup(
@@ -98,6 +126,7 @@ def test_reset_entropy_check(session: Session):
             pin_protection=False,
             label="test",
             backup_type=BackupType.Slip39_Basic,
+            backup_method=backup_method,
             entropy_check_count=3,
             _get_entropy=MOCK_GET_ENTROPY,
         )

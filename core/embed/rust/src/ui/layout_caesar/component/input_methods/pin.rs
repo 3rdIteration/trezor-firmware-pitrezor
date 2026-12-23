@@ -1,22 +1,19 @@
-use crate::{
-    strutil::{ShortString, TString},
-    time::Duration,
-    translations::TR,
-    trezorhal::random,
-    ui::{
-        component::{
-            text::common::TextBox, Child, Component, ComponentExt, Event, EventCtx, Timer,
-        },
-        display::Icon,
-        geometry::Rect,
-        shape::Renderer,
-    },
-};
+use sys::time::Duration;
 
+use super::super::super::fonts;
+use super::super::title::Title;
 use super::super::{
-    super::fonts, theme, title::Title, ButtonDetails, ButtonLayout, CancelConfirmMsg,
-    ChangingTextLine, ChoiceControls, ChoiceFactory, ChoiceItem, ChoiceMsg, ChoicePage,
+    theme, ButtonDetails, ButtonLayout, CancelConfirmMsg, ChangingTextLine, ChoiceControls,
+    ChoiceFactory, ChoiceItem, ChoiceMsg, ChoicePage,
 };
+use crate::strutil::{ShortString, TString};
+use crate::translations::TR;
+use crate::trezorhal::random;
+use crate::ui::component::text::common::TextBox;
+use crate::ui::component::{Child, Component, ComponentExt, Event, EventCtx, Timer};
+use crate::ui::display::Icon;
+use crate::ui::geometry::Rect;
+use crate::ui::shape::Renderer;
 
 #[derive(Clone, Copy)]
 enum PinAction {
@@ -49,7 +46,7 @@ impl PinChoice {
     }
 }
 
-const MAX_PIN_LENGTH: usize = 50;
+const MAX_PIN_LENGTH: usize = crate::trezorhal::storage::MAX_PIN_LEN;
 const EMPTY_PIN_STR: &str = "_";
 
 const CHOICE_LENGTH: usize = 13;
@@ -270,11 +267,9 @@ impl Component for PinEntry<'_> {
         });
         match event {
             // Timeout for showing the last digit.
-            Event::Timer(_) if self.timeout_timer.expire(event) => {
-                if self.show_last_digit {
-                    self.show_last_digit = false;
-                    self.update(ctx)
-                }
+            Event::Timer(_) if self.timeout_timer.expire(event) && self.show_last_digit => {
+                self.show_last_digit = false;
+                self.update(ctx)
             }
             // Other timers are ignored.
             Event::Timer(_) => {}

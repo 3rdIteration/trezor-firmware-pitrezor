@@ -1,15 +1,11 @@
-use crate::{
-    strutil::TString,
-    time::Instant,
-    ui::{
-        component::{Component, Event, EventCtx, Marquee, Never},
-        geometry::{Alignment, Offset, Rect},
-        shape,
-        shape::Renderer,
-    },
-};
+use sys::time::Instant;
 
 use super::super::theme;
+use crate::strutil::TString;
+use crate::ui::component::{Component, Event, EventCtx, Marquee, Never};
+use crate::ui::geometry::{Alignment, Offset, Rect};
+use crate::ui::shape;
+use crate::ui::shape::Renderer;
 
 pub struct Title {
     area: Rect,
@@ -33,7 +29,7 @@ impl Title {
         self
     }
 
-    pub fn get_text(&self) -> TString {
+    pub fn get_text(&self) -> TString<'_> {
         self.title
     }
 

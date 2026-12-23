@@ -1,9 +1,6 @@
-use crate::ui::{
-    button_request::ButtonRequest,
-    component::{base::AttachType, Event, EventCtx},
-};
-
-use crate::error::Error;
+use crate::ui::button_request::ButtonRequest;
+use crate::ui::component::base::AttachType;
+use crate::ui::component::{Event, EventCtx};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LayoutState {
@@ -13,43 +10,44 @@ pub enum LayoutState {
     Done,
 }
 
-pub trait Layout<T> {
+pub struct PaintOutOfBounds;
+
+pub trait Layout {
+    type Value;
+
     fn place(&mut self);
     fn event(&mut self, ctx: &mut EventCtx, event: Event) -> Option<LayoutState>;
-    fn value(&self) -> Option<&T>;
-    fn paint(&mut self) -> Result<(), Error>;
+    fn take_value(&mut self) -> Option<Self::Value>;
+    fn paint(&mut self) -> Result<(), PaintOutOfBounds>;
 }
 
 #[cfg(feature = "micropython")]
 mod micropython {
-    use crate::micropython::{
-        macros::{obj_dict, obj_map, obj_type},
-        obj::Obj,
-        qstr::Qstr,
-        simple_type::SimpleTypeObj,
-        typ::Type,
-    };
-
     use super::LayoutState;
+    use crate::micropython::macros::{obj_dict, obj_map, obj_type};
+    use crate::micropython::qstr::Qstr;
+    use crate::micropython::simple_type::SimpleTypeObj;
+    use crate::micropython::typ::FullType;
+    use crate::micropython::Obj;
 
-    static STATE_INITIAL_TYPE: Type = obj_type! {
+    static STATE_INITIAL_TYPE: FullType = obj_type! {
         name: Qstr::MP_QSTR_INITIAL,
-        base: LAYOUT_STATE_TYPE,
+        base: LAYOUT_STATE_TYPE.as_type(),
     };
 
-    static STATE_ATTACHED_TYPE: Type = obj_type! {
+    static STATE_ATTACHED_TYPE: FullType = obj_type! {
         name: Qstr::MP_QSTR_ATTACHED,
-        base: LAYOUT_STATE_TYPE,
+        base: LAYOUT_STATE_TYPE.as_type(),
     };
 
-    static STATE_TRANSITIONING_TYPE: Type = obj_type! {
+    static STATE_TRANSITIONING_TYPE: FullType = obj_type! {
         name: Qstr::MP_QSTR_TRANSITIONING,
-        base: LAYOUT_STATE_TYPE,
+        base: LAYOUT_STATE_TYPE.as_type(),
     };
 
-    static STATE_DONE_TYPE: Type = obj_type! {
+    static STATE_DONE_TYPE: FullType = obj_type! {
         name: Qstr::MP_QSTR_DONE,
-        base: LAYOUT_STATE_TYPE,
+        base: LAYOUT_STATE_TYPE.as_type(),
     };
 
     pub static STATE_INITIAL: SimpleTypeObj = SimpleTypeObj::new(&STATE_INITIAL_TYPE);
@@ -57,7 +55,7 @@ mod micropython {
     pub static STATE_TRANSITIONING: SimpleTypeObj = SimpleTypeObj::new(&STATE_TRANSITIONING_TYPE);
     pub static STATE_DONE: SimpleTypeObj = SimpleTypeObj::new(&STATE_DONE_TYPE);
 
-    static LAYOUT_STATE_TYPE: Type = obj_type! {
+    static LAYOUT_STATE_TYPE: FullType = obj_type! {
         name: Qstr::MP_QSTR_LayoutState,
         locals: &obj_dict! { obj_map! {
             Qstr::MP_QSTR_INITIAL => STATE_INITIAL.as_obj(),

@@ -25,96 +25,44 @@
 #include <rtl/sizedefs.h>
 #include <sec/boot_header.h>
 #include <sec/image_hash_conf.h>
+#include <sec/root_keys.h>
 
 #include <../vendor/sphincsplus/ref/api.h>
 #include <ed25519-donna/ed25519.h>
 
-#include <version.h>
-
-#ifdef BOOTLOADER
-extern const uint8_t _bootloader_code_size;
-
-typedef union {
-  boot_header_auth_t hdr;
-  uint8_t raw[BOOT_HEADER_MAXSIZE];
-} boot_header_padded_t;
-
-__attribute__((section(".header")))
-const boot_header_padded_t g_bootloader_header = {
-    .hdr = {
-        .magic = BOOT_HEADER_MAGIC_TRZQ,
-        .hw_model = HW_MODEL,
-        .hw_revision = HW_REVISION,
-        .version =
-            {
-                .major = VERSION_MAJOR,
-                .minor = VERSION_MINOR,
-                .patch = VERSION_PATCH,
-                .build = VERSION_BUILD,
-            },
-        .fix_version =
-            {
-                .major = FIX_VERSION_MAJOR,
-                .minor = FIX_VERSION_MINOR,
-                .patch = FIX_VERSION_PATCH,
-                .build = FIX_VERSION_BUILD,
-            },
-        .min_prev_version =
-            {
-                .major = 0,
-                .minor = 0,
-                .patch = 0,
-                .build = 0,
-            },
-        .monotonic_version = BOOTLOADER_MONOTONIC_VERSION,
-        // The sigmask field is properly initialized later by headertool_pq
-        // (= 0 => no keys used for signature verification; prevents booting)
-        .sigmask = 0,
-        .header_size = BOOT_HEADER_MAXSIZE,
-        // The authenticated part size is calculated for a zero-length Merkle
-        // proof, since the Merkle proof is not known at compile time.
-        // headertool_pq must update this value later when adding the Merkle
-        // proof to the header.
-        .auth_size = BOOT_HEADER_MAXSIZE - sizeof(boot_header_merkle_proof_t) -
-                     sizeof(boot_header_unauth_t),
-        .code_size = (uint32_t)&_bootloader_code_size,
-        .storage_address = STORAGE_1_START,
-    }};
-#endif
-
-static const uint8_t * const BOARDLOADER_PQ_KEYS[] = {
-#if !PRODUCTION
-    (const uint8_t*) "\xec\x01\xe6\x02\x63\x02\x4f\x7e\x71\x72\x80\x13\xb7\x31\xf7\xba\x12\x99\xf5\x18\xc2\x7b\xa3\xed\x8f\x4a\x21\x99\x74\x12\x7c\x62",
-    (const uint8_t*) "\x8a\xf8\x87\x80\x85\x94\x6e\xd8\xb1\x16\xbd\x24\xc0\xf2\xaa\xc4\x8b\x7e\x8f\x11\xbf\x06\x87\x25\xcc\xfb\xb1\x52\xab\xf7\xa4\xcd",
+static const uint8_t* const BOARDLOADER_PQ_KEYS[] = {
+#if BOOTLOADER_DEVEL
+    ROOT_SLH_DSA_KEYS_DEV
 #else
-    MODEL_BOARDLOADER_PQ_KEYS
+    ROOT_SLH_DSA_KEYS
 #endif
 };
 
-static const uint8_t * const BOARDLOADER_EC_KEYS[] = {
-#if !PRODUCTION
-    (const uint8_t*) "\xdb\x99\x5f\xe2\x51\x69\xd1\x41\xca\xb9\xbb\xba\x92\xba\xa0\x1f\x9f\x2e\x1e\xce\x7d\xf4\xcb\x2a\xc0\x51\x90\xf3\x7f\xcc\x1f\x9d",
-    (const uint8_t*) "\x21\x52\xf8\xd1\x9b\x79\x1d\x24\x45\x32\x42\xe1\x5f\x2e\xab\x6c\xb7\xcf\xfa\x7b\x6a\x5e\xd3\x00\x97\x96\x0e\x06\x98\x81\xdb\x12",
+static const uint8_t* const BOARDLOADER_EC_KEYS[] = {
+#if BOOTLOADER_DEVEL
+    ROOT_ED25519_KEYS_DEV
 #else
-    MODEL_BOARDLOADER_EC_KEYS
+    ROOT_ED25519_KEYS
 #endif
 };
 
 secbool boot_header_check_signature(const boot_header_auth_t* hdr,
                                     const merkle_proof_node_t* merkle_root) {
   // Get the signature indices based on the signature mask
-  _Static_assert(ARRAY_LENGTH(BOARDLOADER_PQ_KEYS) <= 3);
-  _Static_assert(ARRAY_LENGTH(BOARDLOADER_EC_KEYS) ==
-                 ARRAY_LENGTH(BOARDLOADER_PQ_KEYS));
+  _Static_assert(ARRAY_LENGTH(BOARDLOADER_PQ_KEYS) <= 3, "Too many PQ keys");
+  _Static_assert(
+      ARRAY_LENGTH(BOARDLOADER_EC_KEYS) == ARRAY_LENGTH(BOARDLOADER_PQ_KEYS),
+      "EC and PQ key counts must match");
 
   uint8_t sigmask = hdr->sigmask;
   uint8_t sigmask_inv = 0;  // FIH
 
   const boot_header_unauth_t* sig = boot_header_unauth_get(hdr);
 
-  for (int sig_idx = 0; sig_idx < ARRAY_LENGTH(sig->ec_signature); sig_idx++) {
+  for (size_t sig_idx = 0; sig_idx < ARRAY_LENGTH(sig->ec_signature);
+       sig_idx++) {
     // Get the index of the public key in the signature mask
-    int key_idx = __builtin_ctz(sigmask);
+    size_t key_idx = __builtin_ctz(sigmask);
     if (key_idx >= ARRAY_LENGTH(BOARDLOADER_PQ_KEYS)) {
       return secfalse;
     }
@@ -193,8 +141,8 @@ static const boot_header_merkle_proof_t* boot_header_get_merkle_proof(
   return proof;
 }
 
-const boot_header_auth_t* boot_header_auth_get(uint32_t address) {
-  boot_header_auth_t* hdr = (boot_header_auth_t*)address;
+const boot_header_auth_t* boot_header_auth_get(uintptr_t header) {
+  const boot_header_auth_t* hdr = (const boot_header_auth_t*)header;
 
   // Check if the header starts with the magic
   if (hdr->magic != BOOT_HEADER_MAGIC_TRZQ) {
@@ -226,13 +174,16 @@ const boot_header_auth_t* boot_header_auth_get(uint32_t address) {
   }
 
   // Check if bootloader code size is within reasonable limits
-  if (hdr->code_size < SIZE_8K) {
+  _Static_assert(NONBOARDLOADER_MAXSIZE >= SIZE_64K,
+                 "non-boardloader area smaller than the maximum header size");
+  if (hdr->code_size < SIZE_8K ||
+      hdr->code_size > NONBOARDLOADER_MAXSIZE - hdr->header_size) {
     return NULL;
   }
 
   // Check if the hardware model and revision match
   if (hdr->hw_model != HW_MODEL || hdr->hw_revision != HW_REVISION) {
-    return secfalse;
+    return NULL;
   }
 
   // Check if the header contains a valid Merkle proof
@@ -273,8 +224,7 @@ const boot_header_unauth_t* boot_header_unauth_get(
   return unauth;
 }
 
-void boot_header_calc_merkle_root(const boot_header_auth_t* hdr,
-                                  uint32_t code_address,
+void boot_header_calc_merkle_root(const boot_header_auth_t* hdr, uintptr_t code,
                                   merkle_proof_node_t* root) {
   IMAGE_HASH_CTX ctx;
 
@@ -283,7 +233,7 @@ void boot_header_calc_merkle_root(const boot_header_auth_t* hdr,
 
   // Hash the bootloader code
   IMAGE_HASH_INIT(&ctx);
-  IMAGE_HASH_UPDATE(&ctx, (const uint8_t*)code_address, hdr->code_size);
+  IMAGE_HASH_UPDATE(&ctx, (const uint8_t*)code, hdr->code_size);
   IMAGE_HASH_FINAL(&ctx, root->bytes);
 
   // Hash the authenticated part of the header
@@ -312,12 +262,12 @@ void boot_header_calc_merkle_root(const boot_header_auth_t* hdr,
 }
 
 secbool bootloader_area_needs_update(const boot_header_auth_t* hdr,
-                                     uint32_t code_address) {
-  boot_header_auth_t* prev_hdr = (boot_header_auth_t*)BOOTLOADER_START;
+                                     uintptr_t code, uintptr_t prev_header) {
+  const boot_header_auth_t* prev_hdr = (const boot_header_auth_t*)prev_header;
   if (hdr->header_size == prev_hdr->header_size &&
       hdr->code_size == prev_hdr->code_size &&
       (memcmp(hdr, prev_hdr, hdr->header_size) == 0) &&
-      (memcmp((const uint8_t*)code_address,
+      (memcmp((const uint8_t*)code,
               (const uint8_t*)prev_hdr + prev_hdr->header_size,
               hdr->code_size) == 0)) {
     return secfalse;

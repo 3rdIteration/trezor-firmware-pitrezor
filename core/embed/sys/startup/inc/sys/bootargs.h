@@ -30,6 +30,8 @@ typedef enum {
   BOOT_COMMAND_NONE = 0x00000000,
   // Stop and wait for further instructions
   BOOT_COMMAND_STOP_AND_WAIT = 0x0FC35A96,
+  // Stop in the bootloader and bring up the host link immediately
+  BOOT_COMMAND_STOP_AND_CONNECT = 0x3B7E1C64,
   // Do not ask anything, install an upgrade
   BOOT_COMMAND_INSTALL_UPGRADE = 0xFA4A5C8D,
   // Show RSOD and wait for user input
@@ -43,7 +45,7 @@ typedef enum {
 } boot_command_t;
 
 // Maximum size boot_args array
-#define BOOT_ARGS_MAX_SIZE (256 - 8)
+#define BOOT_ARGS_MAX_SIZE ((size_t)(256 - 8))
 
 typedef union {
   uint8_t raw[BOOT_ARGS_MAX_SIZE];
@@ -66,7 +68,10 @@ void bootargs_init(uint32_t r11_register);
 
 // Configures the boot command and associated arguments for the next reboot.
 // The arguments must adhere to the boot_args_t structure layout.
+// Args are optional, so NULL with size 0 is allowed.
+#ifdef SECURE_MODE
 void bootargs_set(boot_command_t command, const void* args, size_t args_size);
+#endif
 
 // Returns the last boot command saved during bootloader startup
 boot_command_t bootargs_get_command();

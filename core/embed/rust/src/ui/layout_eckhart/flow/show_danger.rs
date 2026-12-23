@@ -1,29 +1,19 @@
-use crate::{
-    error,
-    strutil::TString,
-    time::Duration,
-    translations::TR,
-    ui::{
-        component::{
-            text::paragraphs::{Paragraph, ParagraphSource},
-            ComponentExt,
-        },
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow,
-        },
-        geometry::{Direction, LinearPlacement},
-    },
-};
+use sys::time::Duration;
 
-use super::super::{
-    component::Button,
-    firmware::{
-        ActionBar, Header, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu,
-        VerticalMenuScreen, VerticalMenuScreenMsg,
-    },
-    theme,
+use super::super::component::Button;
+use super::super::firmware::{
+    ActionBar, Header, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu, VerticalMenuScreen,
+    VerticalMenuScreenMsg,
 };
+use super::super::theme;
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::text::paragraphs::{Paragraph, ParagraphSource};
+use crate::ui::component::ComponentExt;
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow};
+use crate::ui::geometry::{Direction, LinearPlacement};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -63,8 +53,8 @@ pub fn new_show_danger(
     value: TString<'static>,
     menu_title: Option<TString<'static>>,
     verb_cancel: Option<TString<'static>>,
-) -> Result<SwipeFlow, error::Error> {
-    let verb_cancel = verb_cancel.unwrap_or(TR::words__cancel_and_exit.into());
+) -> Result<SwipeFlow, Error> {
+    let verb_cancel = verb_cancel.unwrap_or(TR::buttons__cancel_and_exit.into());
 
     // Message
     let paragraphs = [
@@ -94,7 +84,7 @@ pub fn new_show_danger(
         VerticalMenu::<ShortMenuVec>::empty()
             .with_item(Button::new_menu_item(verb_cancel, theme::menu_item_title()))
             .with_item(Button::new_menu_item(
-                TR::words__continue_anyway.into(),
+                TR::buttons__continue_anyway.into(),
                 theme::menu_item_title_orange(),
             )),
     )
@@ -119,7 +109,7 @@ pub fn new_show_danger(
     .with_page_limit(1)
     .map(|_| Some(FlowMsg::Confirmed));
 
-    let mut res = SwipeFlow::new(&ShowDanger::Message)?;
+    let mut res = SwipeFlow::new(&ShowDanger::Message);
     res.add_page(&ShowDanger::Message, content_message)?
         .add_page(&ShowDanger::Menu, content_menu)?
         .add_page(&ShowDanger::Cancelled, content_cancelled)?;

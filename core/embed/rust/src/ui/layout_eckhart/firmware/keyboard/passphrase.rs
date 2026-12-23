@@ -1,34 +1,23 @@
-use crate::{
-    strutil::TString,
-    time::Duration,
-    ui::{
-        component::{
-            text::{
-                common::TextBox,
-                layout::{LayoutFit, LineBreaking},
-                TextStyle,
-            },
-            Component, Event, EventCtx, TextLayout, Timer,
-        },
-        display::Icon,
-        event::TouchEvent,
-        geometry::{Alignment, Alignment2D, Insets, Offset, Rect},
-        shape::{Bar, Renderer, Text, ToifImage},
-        util::DisplayStyle,
-    },
-};
+use sys::time::Duration;
 
-use super::super::{
-    constant::SCREEN,
-    keyboard::{
-        common::{
-            render_pending_marker, MultiTapKeyboard, FADING_ICON_COLORS, FADING_ICON_COUNT,
-            KEYBOARD_INPUT_INSETS, KEYBOARD_INPUT_RADIUS, SHOWN_INSETS,
-        },
-        keypad::{ButtonState, KeypadState},
-    },
-    theme, StringInput, StringInputMsg,
+use super::super::constant::SCREEN;
+use super::super::keyboard::common::{
+    render_pending_marker, MultiTapKeyboard, FADING_ICON_COLORS, FADING_ICON_COUNT,
+    KEYBOARD_INPUT_INSETS, KEYBOARD_INPUT_RADIUS, SHOWN_INSETS,
 };
+use super::super::keyboard::keypad::{ButtonState, KeypadState};
+use super::super::{theme, StringInput, StringInputMsg};
+use crate::strutil::TString;
+use crate::ui::component::eye_hint::EyeHintAnimation;
+use crate::ui::component::text::common::TextBox;
+use crate::ui::component::text::layout::{LayoutFit, LineBreaking};
+use crate::ui::component::text::TextStyle;
+use crate::ui::component::{Component, Event, EventCtx, TextLayout, Timer};
+use crate::ui::display::Icon;
+use crate::ui::event::TouchEvent;
+use crate::ui::geometry::{Alignment, Alignment2D, Insets, Offset, Rect};
+use crate::ui::shape::{Bar, Renderer, Text, ToifImage};
+use crate::ui::util::DisplayStyle;
 
 pub struct PassphraseInput {
     area: Rect,
@@ -40,17 +29,22 @@ pub struct PassphraseInput {
     multi_tap: MultiTapKeyboard,
     allow_cancel: bool,
     allow_empty: bool,
+    eye_hint: EyeHintAnimation,
 }
 
 impl PassphraseInput {
     const TWITCH: i16 = 4;
     const STYLE: TextStyle =
         theme::TEXT_REGULAR.with_line_breaking(LineBreaking::BreakWordsNoHyphen);
-    const SHOWN_TOUCH_OUTSET: Insets = Insets::bottom(200);
     const ICON: Icon = theme::ICON_DASH_VERTICAL;
     const ICON_WIDTH: i16 = Self::ICON.toif.width();
     const ICON_SPACE: i16 = 12;
-    const MAX_SHOWN_LEN: usize = 13; // max number of icons per line
+    const EYE_ICON_SPACE: i16 = 24;
+    /// Distance the eye icon travels when sliding in, starting off the screen
+    const EYE_ICON_SLIDE: i16 = 48;
+    /// Distance the dashes travel to make room for the sliding eye icon
+    const DASHES_SLIDE: i16 = 36;
+    const MAX_SHOWN_LEN: usize = 10; // max number of icons per line
     const LAST_DIGIT_TIMEOUT: Duration = Duration::from_secs(1);
 
     pub fn new(max_len: usize, allow_cancel: bool, allow_empty: bool) -> Self {
@@ -64,7 +58,20 @@ impl PassphraseInput {
             multi_tap: MultiTapKeyboard::new(),
             allow_cancel,
             allow_empty,
+            eye_hint: EyeHintAnimation::default(),
         }
+    }
+
+    /// Slide the eye icon in once the first character is hidden behind a dash,
+    /// and reset it when the input is cleared.
+    fn update_eye_hint(&mut self, ctx: &mut EventCtx) {
+        let count = self.textbox.count();
+        let visible = match count {
+            0 => false,
+            1 => self.eye_hint.is_visible() || self.display_style == DisplayStyle::Hidden,
+            _ => true,
+        };
+        self.eye_hint.set_visible(ctx, visible);
     }
 
     fn update_shown_area(&mut self) {
@@ -91,37 +98,64 @@ impl PassphraseInput {
         // Make sure the pin should be shown
         debug_assert_eq!(self.display_style, DisplayStyle::Shown);
 
-        Bar::new(self.shown_area)
+        // Clamp the overlay to the screen and make sure that the end of the
+        // passphrase stays visible even when it overflows the screen, cutting
+        // off the beginning instead.
+        let shown_area = self.shown_area.clamp(SCREEN);
+        let text_area = shown_area.inset(SHOWN_INSETS);
+
+        Bar::new(shown_area)
             .with_bg(theme::GREY_SUPER_DARK)
             .with_radius(KEYBOARD_INPUT_RADIUS)
             .render(target);
 
         TextLayout::new(Self::STYLE)
-            .with_bounds(self.shown_area.inset(SHOWN_INSETS))
             .with_align(Alignment::Start)
-            .render_text(self.content(), target, true);
+            .with_bounds(self.shown_area.inset(SHOWN_INSETS))
+            .render_text_ensure_end_visible(self.content(), text_area, target);
     }
 
     fn render_hidden<'s>(&self, target: &mut impl Renderer<'s>) {
         debug_assert_ne!(self.display_style, DisplayStyle::Shown);
 
         let hidden_area: Rect = self.area.inset(KEYBOARD_INPUT_INSETS);
-        let pp_len = self.content().len();
+        let pp_len = self.textbox.count();
         let last_char = self.display_style != DisplayStyle::Hidden;
-
-        let mut cursor = hidden_area.left_center().ofs(Offset::x(12));
 
         // Render only when there are characters
         if pp_len == 0 {
             return;
         }
+
+        let eye_progress = self.eye_hint.progress();
+
+        // Eye icon hinting that holding the input reveals the passphrase
+        if self.eye_hint.is_visible() {
+            let eye_offset = EyeHintAnimation::offset(eye_progress, Self::EYE_ICON_SLIDE);
+            ToifImage::new(
+                hidden_area.left_center().ofs(Offset::x(eye_offset)),
+                theme::ICON_EYE.toif,
+            )
+            .with_align(Alignment2D::CENTER_LEFT)
+            .with_fg(theme::GREY_LIGHT)
+            .render(target);
+        }
+
+        let dashes_offset = theme::ICON_EYE.toif.width()
+            + Self::EYE_ICON_SPACE
+            + EyeHintAnimation::offset(eye_progress, Self::DASHES_SLIDE);
+        let mut cursor = hidden_area.left_center().ofs(Offset::x(dashes_offset));
+
         // Number of visible icons + characters
         let visible_len = pp_len.min(Self::MAX_SHOWN_LEN);
         // Number of visible icons
-        let visible_icons = visible_len - last_char as usize;
+        let visible_icons = visible_len - usize::from(last_char);
 
         // Jiggle when overflowed.
-        if pp_len > visible_len && pp_len % 2 == 0 && self.display_style != DisplayStyle::Shown {
+        if pp_len > visible_len
+            && pp_len.is_multiple_of(2)
+            && self.display_style != DisplayStyle::Shown
+        {
             cursor.x += Self::TWITCH;
         }
 
@@ -151,29 +185,71 @@ impl PassphraseInput {
         }
 
         if last_char {
-            // This should not fail because pp_len > 0
-            let last = &self.content()[(pp_len - 1)..pp_len];
+            if let Some(last) = self.textbox.last_char_str() {
+                // Adapt x and y positions for the character
+                cursor.y += Self::STYLE.text_font.visible_text_height("1") / 2;
 
-            // Adapt x and y positions for the character
-            cursor.y += Self::STYLE.text_font.visible_text_height("1") / 2;
+                // Paint the last character
+                Text::new(cursor, last, Self::STYLE.text_font)
+                    .with_align(Alignment::Start)
+                    .with_fg(Self::STYLE.text_color)
+                    .render(target);
 
-            // Paint the last character
-            Text::new(cursor, last, Self::STYLE.text_font)
-                .with_align(Alignment::Start)
-                .with_fg(Self::STYLE.text_color)
-                .render(target);
-
-            // Paint the pending marker.
-            if self.display_style == DisplayStyle::LastWithMarker {
-                render_pending_marker(
-                    target,
-                    cursor,
-                    last,
-                    Self::STYLE.text_font,
-                    Self::STYLE.text_color,
-                );
+                // Paint the pending marker.
+                if self.display_style == DisplayStyle::LastWithMarker {
+                    render_pending_marker(
+                        target,
+                        cursor,
+                        last,
+                        Self::STYLE.text_font,
+                        Self::STYLE.text_color,
+                    );
+                }
             }
         }
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventCtx, event: Event) -> Option<StringInputMsg> {
+        // No touch events are handled when the textbox is empty
+        if self.is_empty() {
+            return None;
+        }
+
+        match event {
+            Event::Timer(_) if self.multi_tap.timeout_event(event) => {
+                self.multi_tap.clear_pending_state(ctx);
+                self.last_char_timer.start(ctx, Self::LAST_DIGIT_TIMEOUT);
+                self.display_style = DisplayStyle::LastOnly;
+                // Disable keypad when the passphrase reached the max length
+                if self.is_full() {
+                    return Some(StringInputMsg::UpdateKeypad);
+                }
+                return None;
+            }
+            // Reveal on touch start within the input area
+            Event::Touch(TouchEvent::TouchStart(pos)) if self.area.contains(pos) => {
+                self.multi_tap.clear_pending_state(ctx);
+                // Stop the last char timer
+                self.last_char_timer.stop();
+                // Show the entire passphrase on the touch start
+                self.display_style = DisplayStyle::Shown;
+                self.update_shown_area();
+                return Some(StringInputMsg::UpdateKeypad);
+            }
+            // Hide on touch end anywhere on the screen
+            Event::Touch(TouchEvent::TouchEnd(_)) if self.display_style == DisplayStyle::Shown => {
+                self.multi_tap.clear_pending_state(ctx);
+                self.display_style = DisplayStyle::Hidden;
+                return Some(StringInputMsg::UpdateKeypad);
+            }
+            // Timeout for showing the last char.
+            Event::Timer(_) if self.last_char_timer.expire(event) => {
+                self.display_style = DisplayStyle::Hidden;
+                ctx.request_paint();
+            }
+            _ => {}
+        };
+        None
     }
 }
 
@@ -191,6 +267,7 @@ impl StringInput for PassphraseInput {
             self.last_char_timer.stop();
             self.display_style = DisplayStyle::LastWithMarker;
         }
+        self.update_eye_hint(ctx);
     }
 
     fn on_erase(&mut self, ctx: &mut EventCtx, long_erase: bool) {
@@ -201,6 +278,7 @@ impl StringInput for PassphraseInput {
             self.textbox.delete_last(ctx);
         }
         self.display_style = DisplayStyle::Hidden;
+        self.update_eye_hint(ctx);
     }
 
     fn get_keypad_state(&self) -> KeypadState {
@@ -291,65 +369,12 @@ impl Component for PassphraseInput {
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: Event) -> Option<Self::Msg> {
-        // No touch events are handled when the textbox is empty
-        if self.is_empty() {
-            return None;
+        if self.eye_hint.process(ctx, event) {
+            ctx.request_paint();
         }
-
-        // Extend the passphrase area downward to allow touch input without the finger
-        // covering the passphrase
-        let extended_shown_area = self
-            .shown_area
-            .outset(Self::SHOWN_TOUCH_OUTSET)
-            .clamp(SCREEN);
-
-        match event {
-            Event::Timer(_) if self.multi_tap.timeout_event(event) => {
-                self.multi_tap.clear_pending_state(ctx);
-                self.last_char_timer.start(ctx, Self::LAST_DIGIT_TIMEOUT);
-                self.display_style = DisplayStyle::LastOnly;
-                // Disable keypad when the passphrase reached the max length
-                if self.is_full() {
-                    return Some(StringInputMsg::UpdateKeypad);
-                }
-                return None;
-            }
-            // Return touch start if the touch is detected inside the touchable area
-            Event::Touch(TouchEvent::TouchStart(pos)) if self.area.contains(pos) => {
-                self.multi_tap.clear_pending_state(ctx);
-                // Stop the last char timer
-                self.last_char_timer.stop();
-                // Show the entire passphrase on the touch start
-                self.display_style = DisplayStyle::Shown;
-                self.update_shown_area();
-                return Some(StringInputMsg::UpdateKeypad);
-            }
-            // Return touch end if the touch end is detected inside the visible area
-            Event::Touch(TouchEvent::TouchEnd(pos))
-                if extended_shown_area.contains(pos)
-                    && self.display_style == DisplayStyle::Shown =>
-            {
-                self.multi_tap.clear_pending_state(ctx);
-                self.display_style = DisplayStyle::Hidden;
-                return Some(StringInputMsg::UpdateKeypad);
-            }
-            // Return touch end if the touch moves out of the visible area
-            Event::Touch(TouchEvent::TouchMove(pos))
-                if !extended_shown_area.contains(pos)
-                    && self.display_style == DisplayStyle::Shown =>
-            {
-                self.multi_tap.clear_pending_state(ctx);
-                self.display_style = DisplayStyle::Hidden;
-                return Some(StringInputMsg::UpdateKeypad);
-            }
-            // Timeout for showing the last char.
-            Event::Timer(_) if self.last_char_timer.expire(event) => {
-                self.display_style = DisplayStyle::Hidden;
-                ctx.request_paint();
-            }
-            _ => {}
-        };
-        None
+        let msg = self.handle_event(ctx, event);
+        self.update_eye_hint(ctx);
+        msg
     }
 
     fn render<'s>(&self, target: &mut impl Renderer<'s>) {

@@ -1,11 +1,14 @@
 # flake8: noqa: F403,F405
 from common import *  # isort:skip
 
-from trezor.crypto import chacha20poly1305
+from trezor.crypto import (
+    AuthenticationError,
+    chacha20poly1305_decrypt,
+    chacha20poly1305_encrypt,
+)
 
 
 class TestCryptoChaCha20Poly1305(unittest.TestCase):
-
     vectors = [
         # from https://github.com/wg/c20p1305/blob/master/rfc7539_test.c
         (
@@ -28,34 +31,157 @@ class TestCryptoChaCha20Poly1305(unittest.TestCase):
     ]
 
     def test_chacha20_encrypt(self):
-        for plaintext, _, key, nonce, ciphertext, _ in self.vectors:
-            ctx = chacha20poly1305(unhexlify(key), unhexlify(nonce))
-            out = ctx.encrypt(unhexlify(plaintext))
-            self.assertEqual(out, unhexlify(ciphertext))
+        for vector in self.vectors:
+            plaintext, _, key, nonce, ciphertext, _ = map(bytes.fromhex, vector)
+
+            ctx = chacha20poly1305_encrypt(key, nonce)
+            out = ctx.encrypt(plaintext)
+            self.assertEqual(out, ciphertext)
 
     def test_chacha20_decrypt(self):
-        for plaintext, _, key, nonce, ciphertext, _ in self.vectors:
-            ctx = chacha20poly1305(unhexlify(key), unhexlify(nonce))
-            out = ctx.encrypt(unhexlify(ciphertext))
-            self.assertEqual(out, unhexlify(plaintext))
+        for vector in self.vectors:
+            plaintext, _, key, nonce, ciphertext, _ = map(bytes.fromhex, vector)
+            ctx = chacha20poly1305_decrypt(key, nonce)
+            out = ctx.decrypt(ciphertext)
+            self.assertEqual(out, plaintext)
 
     def test_chacha20poly1305_encrypt_mac(self):
-        for plaintext, aad, key, nonce, ciphertext, tag in self.vectors:
-            ctx = chacha20poly1305(unhexlify(key), unhexlify(nonce))
-            ctx.auth(unhexlify(aad))
-            out = ctx.encrypt(unhexlify(plaintext))
-            self.assertEqual(out, unhexlify(ciphertext))
+        for vector in self.vectors:
+            plaintext, aad, key, nonce, ciphertext, tag = map(bytes.fromhex, vector)
+
+            ctx = chacha20poly1305_encrypt(key, nonce)
+            ctx.auth(aad)
+            out = ctx.encrypt(plaintext)
+            self.assertEqual(out, ciphertext)
             out = ctx.finish()
-            self.assertEqual(out, unhexlify(tag))
+            self.assertEqual(out, tag)
 
     def test_chacha20poly1305_decrypt_mac(self):
-        for plaintext, aad, key, nonce, ciphertext, tag in self.vectors:
-            ctx = chacha20poly1305(unhexlify(key), unhexlify(nonce))
-            ctx.auth(unhexlify(aad))
-            out = ctx.decrypt(unhexlify(ciphertext))
-            self.assertEqual(out, unhexlify(plaintext))
-            out = ctx.finish()
-            self.assertEqual(out, unhexlify(tag))
+        for vector in self.vectors:
+            plaintext, aad, key, nonce, ciphertext, tag = map(bytes.fromhex, vector)
+
+            ctx = chacha20poly1305_decrypt(key, nonce)
+            ctx.auth(aad)
+            out = ctx.decrypt(ciphertext)
+            self.assertEqual(out, plaintext)
+            self.assertIsNone(ctx.finish(tag))
+
+    def test_chacha20poly1305_invalid_mac_len(self):
+        for vector in self.vectors:
+            _, aad, key, nonce, ciphertext, _mac = map(bytes.fromhex, vector)
+            invalid_macs = [
+                b"",
+                b"\x00",
+                _mac[:15],
+                b"\x00" + _mac,
+                _mac + _mac,
+            ]
+            for mac in invalid_macs:
+                ctx = chacha20poly1305_decrypt(key, nonce)
+                ctx.auth(aad)
+                ctx.decrypt(ciphertext)
+                with self.assertRaises(ValueError) as e:
+                    ctx.finish(mac)
+                self.assertEqual(
+                    e.value.value,
+                    "Invalid length of the expected mac. It has to be 16 bytes.",
+                )
+
+    def test_chacha20poly1305_invalid_mac(self):
+        invalid_mac = b"\xab" * 16
+        for vector in self.vectors:
+            _, aad, key, nonce, ciphertext, _ = map(bytes.fromhex, vector)
+
+            ctx = chacha20poly1305_decrypt(key, nonce)
+            ctx.auth(aad)
+            ctx.decrypt(ciphertext)
+            with self.assertRaises(AuthenticationError) as e:
+                ctx.finish(invalid_mac)
+            self.assertEqual(e.value.value, "Authentication failed.")
+
+    def test_chacha20poly1305_invalid_key_nonce_len(self):
+        key = b"\x00" * chacha20poly1305_encrypt.key_size
+        nonce = b"\x00" * chacha20poly1305_encrypt.nonce_size
+        for cls in (chacha20poly1305_encrypt, chacha20poly1305_decrypt):
+            for bad_key in (b"", key[:-1], key + b"\x00"):
+                with self.assertRaises(ValueError):
+                    cls(bad_key, nonce)
+            for bad_nonce in (b"", nonce[:-1], nonce + b"\x00"):
+                with self.assertRaises(ValueError):
+                    cls(key, bad_nonce)
+
+    def test_chacha20poly1305_state(self):
+        block_size = chacha20poly1305_encrypt.block_size
+        key = b"\x00" * chacha20poly1305_encrypt.key_size
+        nonce = b"\x00" * chacha20poly1305_encrypt.nonce_size
+        tag = b"\x00" * chacha20poly1305_encrypt.tag_size
+        aad = b"\x01" * 5
+        full = b"\x02" * block_size
+        partial = b"\x03" * (block_size - 1)
+
+        for cls, operation, finish_args in (
+            (chacha20poly1305_encrypt, "encrypt", ()),
+            (chacha20poly1305_decrypt, "decrypt", (tag,)),
+        ):
+
+            def process(ctx, chunk):
+                return getattr(ctx, operation)(chunk)
+
+            def finish(ctx):
+                try:
+                    return ctx.finish(*finish_args)
+                except AuthenticationError:
+                    # The MAC check follows the state check, so an
+                    # AuthenticationError means the state was accepted.
+                    return None
+
+            # Multiple full blocks followed by a final partial block, then
+            # finish, is valid usage. Empty data does not end the stream.
+            ctx = cls(key, nonce)
+            ctx.auth(aad)
+            process(ctx, b"")
+            process(ctx, full)
+            process(ctx, full * 2)
+            process(ctx, b"")
+            process(ctx, partial)
+            finish(ctx)
+
+            # Finishing straight away or after auth only is valid usage.
+            finish(cls(key, nonce))
+            ctx = cls(key, nonce)
+            ctx.auth(aad)
+            finish(ctx)
+
+            # auth() must be called at most once and before any data.
+            ctx = cls(key, nonce)
+            ctx.auth(aad)
+            with self.assertRaises(RuntimeError):
+                ctx.auth(aad)
+            ctx = cls(key, nonce)
+            process(ctx, full)
+            with self.assertRaises(RuntimeError):
+                ctx.auth(aad)
+
+            # No data may follow a partial block.
+            for last in (partial, full + partial, b"\x04"):
+                ctx = cls(key, nonce)
+                process(ctx, last)
+                for more in (b"", full, partial):
+                    with self.assertRaises(RuntimeError):
+                        process(ctx, more)
+                finish(ctx)
+
+            # Nothing may follow finish().
+            for before in (b"", full, partial):
+                ctx = cls(key, nonce)
+                process(ctx, before)
+                finish(ctx)
+                with self.assertRaises(RuntimeError):
+                    ctx.auth(aad)
+                with self.assertRaises(RuntimeError):
+                    process(ctx, full)
+                with self.assertRaises(RuntimeError):
+                    finish(ctx)
 
 
 if __name__ == "__main__":

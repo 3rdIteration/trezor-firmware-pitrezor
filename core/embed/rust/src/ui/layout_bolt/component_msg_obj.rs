@@ -1,32 +1,23 @@
 use core::convert::TryInto;
 
 use super::component::{
-    AddressDetails, ButtonPage, CancelConfirmMsg, CancelInfoConfirmMsg, CoinJoinProgress, Dialog,
-    DialogMsg, FidoConfirm, FidoMsg, Frame, FrameMsg, Homescreen, HomescreenMsg, IconDialog,
-    Lockscreen, MnemonicInput, MnemonicKeyboard, MnemonicKeyboardMsg, NumberInputDialog,
-    NumberInputDialogMsg, PassphraseKeyboard, PassphraseKeyboardMsg, PinKeyboard, PinKeyboardMsg,
-    Progress, SelectWordCountMsg, SelectWordMsg, SetBrightnessDialog, SimplePage,
+    AddressDetails, BackConfirmMsg, ButtonPage, CancelConfirmMsg, CancelInfoConfirmMsg,
+    CoinJoinProgress, Dialog, DialogMsg, FidoConfirm, FidoMsg, Frame, FrameMsg, Homescreen,
+    HomescreenMsg, IconDialog, Lockscreen, MnemonicInput, MnemonicKeyboard, MnemonicKeyboardMsg,
+    NumberInputDialog, NumberInputDialogMsg, PassphraseKeyboard, PassphraseKeyboardMsg,
+    PinKeyboard, PinKeyboardMsg, Progress, SelectMenu, SelectMenuMsg, SelectWordCountMsg,
+    SelectWordMsg, SetBrightnessDialog, SimplePage,
 };
-use crate::{
-    error::Error,
-    micropython::obj::Obj,
-    strutil::TString,
-    ui::{
-        component::{
-            paginated::PageMsg,
-            placed::GridPlaced,
-            text::paragraphs::{ParagraphSource, Paragraphs},
-            Component, FormattedText, Never, Paginate,
-        },
-        layout::{
-            obj::ComponentMsgObj,
-            result::{CANCELLED, CONFIRMED, INFO},
-        },
-    },
-};
-
+use crate::micropython::{Error, Obj};
+use crate::strutil::TString;
+use crate::ui::component::paginated::PageMsg;
+use crate::ui::component::placed::GridPlaced;
+use crate::ui::component::text::paragraphs::{ParagraphSource, Paragraphs};
 #[cfg(not(feature = "clippy"))]
 use crate::ui::component::Timeout;
+use crate::ui::component::{Component, FlowMsg, FormattedText, MsgMap, Never, Paginate};
+use crate::ui::layout::obj::ComponentMsgObj;
+use crate::ui::layout::result::{BACK, CANCELLED, CONFIRMED, INFO};
 
 impl TryFrom<CancelConfirmMsg> for Obj {
     type Error = Error;
@@ -35,6 +26,17 @@ impl TryFrom<CancelConfirmMsg> for Obj {
         match value {
             CancelConfirmMsg::Cancelled => Ok(CANCELLED.as_obj()),
             CancelConfirmMsg::Confirmed => Ok(CONFIRMED.as_obj()),
+        }
+    }
+}
+
+impl TryFrom<BackConfirmMsg> for Obj {
+    type Error = Error;
+
+    fn try_from(value: BackConfirmMsg) -> Result<Self, Self::Error> {
+        match value {
+            BackConfirmMsg::Back => Ok(BACK.as_obj()),
+            BackConfirmMsg::Confirmed => Ok(CONFIRMED.as_obj()),
         }
     }
 }
@@ -57,6 +59,17 @@ impl TryFrom<SelectWordMsg> for Obj {
     fn try_from(value: SelectWordMsg) -> Result<Self, Self::Error> {
         match value {
             SelectWordMsg::Selected(i) => i.try_into(),
+        }
+    }
+}
+
+impl ComponentMsgObj for SelectMenu {
+    fn msg_try_into_obj(&self, msg: Self::Msg) -> Result<Obj, Error> {
+        match msg {
+            SelectMenuMsg::Selected(i) => i.try_into(),
+            // Closing the menu without a choice is a confirmation, not a
+            // cancellation (same as on other layouts).
+            SelectMenuMsg::Closed => Ok(CONFIRMED.as_obj()),
         }
     }
 }
@@ -112,7 +125,7 @@ where
     }
 }
 
-impl ComponentMsgObj for PinKeyboard<'_> {
+impl ComponentMsgObj for PinKeyboard {
     fn msg_try_into_obj(&self, msg: Self::Msg) -> Result<Obj, Error> {
         match msg {
             PinKeyboardMsg::Confirmed => self.pin().try_into(),
@@ -188,15 +201,24 @@ where
     }
 }
 
-impl<F> ComponentMsgObj for NumberInputDialog<F>
+/// Layout returned by `request_number`: the number input screen with the
+/// menu button in the header and a back button (up arrow) in the button bar.
+pub type RequestNumberScreen<F> =
+    MsgMap<Frame<NumberInputDialog<F>>, fn(FrameMsg<NumberInputDialogMsg>) -> Option<FlowMsg>>;
+
+impl<F> ComponentMsgObj for RequestNumberScreen<F>
 where
     F: Fn(u32) -> TString<'static>,
 {
     fn msg_try_into_obj(&self, msg: Self::Msg) -> Result<Obj, Error> {
-        let value = self.value().try_into()?;
+        // Return not only the result, but also the currently displayed number,
+        // so that Python can e.g. show the corresponding "more info" text.
+        let value = self.inner().inner().value();
         match msg {
-            NumberInputDialogMsg::Selected => Ok((CONFIRMED.as_obj(), value).try_into()?),
-            NumberInputDialogMsg::InfoRequested => Ok((INFO.as_obj(), value).try_into()?),
+            FlowMsg::Confirmed => Ok((CONFIRMED.as_obj(), value).try_into()?),
+            FlowMsg::Back => Ok((BACK.as_obj(), value).try_into()?),
+            FlowMsg::Info => Ok((INFO.as_obj(), value).try_into()?),
+            msg => msg.try_into(),
         }
     }
 }

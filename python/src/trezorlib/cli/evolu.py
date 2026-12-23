@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2025 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 import click
 
@@ -34,14 +34,20 @@ def cli() -> None:
 
 @cli.command()
 @click.argument("proof", type=str)
+@click.option("--node_index", "-i", type=int, default=0)
 @with_session
 def get_node(
     session: Session,
     proof: str,
+    node_index: int,
 ) -> str:
     """Return the SLIP-21 node for Evolu."""
     proof_bytes = bytes.fromhex(proof)
-    return evolu.get_node(session, proof=proof_bytes).hex()
+    return evolu.get_node(
+        session,
+        proof=proof_bytes,
+        node_rotation_index=node_index,
+    ).hex()
 
 
 @cli.command()
@@ -54,7 +60,7 @@ def sign_registration_request(
     proof: str,
     challenge: str,
     size: int,
-) -> dict[str, str]:
+) -> dict[str, str | int | None]:
     """Sign a registration request for this device to be registered at the Quota Manager server."""
 
     response = evolu.sign_registration_request(
@@ -66,16 +72,21 @@ def sign_registration_request(
     return {
         "certificates": ",".join([cert.hex() for cert in response.certificate_chain]),
         "signature": response.signature.hex(),
+        "rotation_index": response.rotation_index,
     }
 
 
 @click.option("--credential", "-c", type=str)
+@click.option("--rotation_index", "-i", type=int)
+@click.option("--rotate", is_flag=True, help="Rotate the delegated identity key.")
 @cli.command()
 @with_session
 def get_delegated_identity_key(
     session: Session,
-    credential: Optional[str] = None,
-) -> str:
+    credential: str | None = None,
+    rotation_index: int | None = None,
+    rotate: bool = False,
+) -> dict[str, str | int | None]:
     """
     Request the delegated identity key of this device.
     This key is used to prove the identity of the device at the Quota Manager server and to prove
@@ -84,7 +95,34 @@ def get_delegated_identity_key(
 
     thp_credential = bytes.fromhex(credential) if credential else None
 
-    return evolu.get_delegated_identity_key(
+    response = evolu.get_delegated_identity_key(
         session=session,
+        rotation_index=rotation_index,
         thp_credential=thp_credential,
-    ).hex()
+        rotate=rotate,
+    )
+
+    return {
+        "key": response.private_key.hex(),
+        "rotation_index": response.rotation_index,
+    }
+
+
+@cli.command()
+@click.option("--rotation_index", "-i", type=int)
+@with_session
+def index_management(
+    session: Session,
+    rotation_index: int | None = None,
+) -> str:
+    """
+    Read the rotation index for the delegated identity key.
+    If the index is not set and `--rotation_index` is provided, initialize it to that value.
+    Returns the current index, or None if unset.
+    """
+    return str(
+        evolu.index_management(
+            session,
+            rotation_index=rotation_index,
+        ).rotation_index
+    )

@@ -48,11 +48,13 @@ if __debug__:
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
+    from collections.abc import Callable, Coroutine
     from trezorio import WireInterface
     from types import TracebackType
-    from typing import Any, Callable, Coroutine, Generic, Type, TypeVar
+    from typing import Any, Generic, TypeVar
 
     from trezor.wire.thp.channel import Channel
+    from trezor.wire.thp.interface_context import InterfaceContext
 
     T = TypeVar("T")
     Msg = TypeVar("Msg", bound=protobuf.MessageType)
@@ -75,7 +77,7 @@ class _HighSpeed:
 
     def __exit__(
         self,
-        exc_type: Type[BaseException] | None,
+        exc_type: type[BaseException] | None,
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> bool:
@@ -109,15 +111,17 @@ if utils.USE_THP:
     THP_BUFFERS_PROVIDER = Provider((ThpBuffer(), ThpBuffer()))
 
     if __debug__:
-        _THP_CHANNELS = []
+        _THP_IFACES: list[InterfaceContext] = []
 
         def find_thp_channel(channel_id: AnyBytes) -> Channel | None:
-            """Used by `DebugLinkGetPairingInfo` (only for tests)."""
-            key = int.from_bytes(channel_id, "big")
-            for channels in _THP_CHANNELS:
-                result = channels.get(key)
-                if result is not None:
-                    return result
+            """Used by `DebugLinkGetPairingInfo` (only for tests). Currently only
+            works with channels that have active workflow (e.g. pairing)."""
+            for ifctx in _THP_IFACES:
+                if (
+                    ifctx.active_channel
+                    and ifctx.active_channel.channel_id_bytes() == channel_id
+                ):
+                    return ifctx.active_channel
             return None
 
     def setup(*ifaces: WireInterface) -> None:
@@ -127,15 +131,23 @@ if utils.USE_THP:
     async def handle_session_thp(*ifaces: WireInterface) -> None:
         ctx = ThpContext(*ifaces)
         if __debug__:
-            _THP_CHANNELS.extend(iface_ctx._channels for iface_ctx in ctx._iface_ctxs)
+            _THP_IFACES[:] = ctx._iface_ctxs
 
         try:
-            while (channel := await ctx.get_next_message()) is None:
-                # wait until a new channel is established (on any interface)
-                pass
+            # wait until channel activity (on any interface)
+            channel = await ctx.get_active_channel()
 
+            # at this point channel has valid message waiting
+            # process messages until it returns do_not_restart=False
             while await received_message_handler.handle_received_message(channel):
-                pass
+                if __debug__:
+                    log.debug(
+                        __name__,
+                        "Skipping THP session restart on channel %04x",
+                        channel.channel_id,
+                        iface=channel.iface,
+                    )
+
         finally:
             if __debug__:
                 log.debug(__name__, "Finished THP session: %s", ifaces)
@@ -145,10 +157,11 @@ if utils.USE_THP:
                 import apps.debug
 
                 await apps.debug.close_session()
+            # Send out any queued messages.
+            await ctx.close()
             loop.clear()
 
 else:
-
     # Reallocated once per session and shared between all wire interfaces.
     # Acquired by the first call to `CodecContext.read_from_wire()`.
     WIRE_BUFFER_PROVIDER = Provider(bytearray(8192))

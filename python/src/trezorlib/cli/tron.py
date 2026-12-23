@@ -1,3 +1,19 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 from typing import TYPE_CHECKING
 
 import click
@@ -43,13 +59,14 @@ def get_address(
     help=PATH_HELP,
 )
 @click.argument("raw_data_hex", type=str)
+@click.option("-C", "--chunkify", is_flag=True)
 @with_session
-def sign_tx(session: "Session", address: str, raw_data_hex: str) -> str:
+def sign_tx(session: "Session", address: str, raw_data_hex: str, chunkify: bool) -> str:
     """Sign a raw transaction."""
 
     raw_data = bytes.fromhex(raw_data_hex)
     tx, contract = tron.from_raw_data(raw_data)
     address_n = tools.parse_path(address)
-    signed_tx = tron.sign_tx(session, tx, contract, address_n)
+    signed_tx = tron.sign_tx(session, tx, contract, address_n, chunkify)
 
     return signed_tx.signature.hex()

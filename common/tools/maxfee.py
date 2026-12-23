@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Updates maxfee_kb in given JSON coin definitions."""
+
 import glob
 import json
 import logging
@@ -16,6 +17,7 @@ import marketcap
 DEFAULT_SKIP_RE = (
     r"^Bitcoin$",
     r"^Regtest$",
+    r"^Signet$",
     r"Testnet",
 )
 MAX_DELTA_PERCENT = 25
@@ -58,8 +60,8 @@ def setup_logging(verbose):
     root.addHandler(handler)
 
 
-@click.command()
 # fmt: off
+@click.command()
 @click.argument("filename", nargs=-1, type=click.Path(writable=True))
 @click.option("-m", "--cost", type=float, default=10.0, show_default=True, help="Maximum transaction fee in USD")
 @click.option("-s", "--txsize", type=int, default=250, show_default=True, help="Transaction size in bytes")

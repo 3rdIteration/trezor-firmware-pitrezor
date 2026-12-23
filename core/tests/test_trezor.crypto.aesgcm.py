@@ -1,11 +1,12 @@
 # flake8: noqa: F403,F405
 from common import *  # isort:skip
 
-from trezor.crypto import aesgcm
+if utils.USE_AES_GCM:
+    from trezor.crypto import AuthenticationError, aesgcm_decrypt, aesgcm_encrypt
 
 
+@unittest.skipUnless(utils.USE_AES_GCM, "AES-GCM not supported")
 class TestCryptoAes(unittest.TestCase):
-
     # test vectors from
     # https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/mac/gcmtestvectors.zip
 
@@ -46,29 +47,29 @@ class TestCryptoAes(unittest.TestCase):
 
     def test_gcm(self):
         for vector in self.vectors:
-            key, iv, pt, aad, ct, tag = map(unhexlify, vector)
+            key, iv, pt, aad, ct, tag = map(bytes.fromhex, vector)
 
             # Test encryption.
-            ctx = aesgcm(key, iv)
+            ctx = aesgcm_encrypt(key, iv)
             if aad:
                 ctx.auth(aad)
             self.assertEqual(ctx.encrypt(pt), ct)
             self.assertEqual(ctx.finish(), tag)
 
             # Test decryption.
-            ctx.reset(iv)
+            ctx = aesgcm_decrypt(key, iv)
             if aad:
                 ctx.auth(aad)
             self.assertEqual(ctx.decrypt(ct), pt)
-            self.assertEqual(ctx.finish(), tag)
+            self.assertIsNone(ctx.finish(tag))
 
     def test_gcm_in_place(self):
         for vector in self.vectors:
-            key, iv, pt, aad, ct, tag = map(unhexlify, vector)
+            key, iv, pt, aad, ct, tag = map(bytes.fromhex, vector)
             buffer = bytearray(pt)
 
             # Test encryption.
-            ctx = aesgcm(key, iv)
+            ctx = aesgcm_encrypt(key, iv)
             if aad:
                 ctx.auth(aad)
             returned = ctx.encrypt_in_place(buffer)
@@ -77,30 +78,30 @@ class TestCryptoAes(unittest.TestCase):
             self.assertEqual(ctx.finish(), tag)
 
             # Test decryption.
-            ctx.reset(iv)
+            ctx = aesgcm_decrypt(key, iv)
             if aad:
                 ctx.auth(aad)
             returned = ctx.decrypt_in_place(buffer)
             self.assertEqual(buffer, pt)
             self.assertEqual(returned, len(buffer))
-            self.assertEqual(ctx.finish(), tag)
+            self.assertIsNone(ctx.finish(tag))
 
     def test_gcm_chunks(self):
         for vector in self.vectors:
-            key, iv, pt, aad, ct, tag = map(unhexlify, vector)
+            key, iv, pt, aad, ct, tag = map(bytes.fromhex, vector)
 
             chunk1 = len(pt) // 3
 
             # Decrypt by chunks and add authenticated data by chunks.
-            ctx = aesgcm(key, iv)
+            ctx = aesgcm_decrypt(key, iv)
             self.assertEqual(ctx.decrypt(ct[:chunk1]), pt[:chunk1])
             ctx.auth(aad[:17])
             self.assertEqual(ctx.decrypt(ct[chunk1:]), pt[chunk1:])
             ctx.auth(aad[17:])
-            self.assertEqual(ctx.finish(), tag)
+            self.assertIsNone(ctx.finish(tag))
 
             # Encrypt by chunks and add authenticated data by chunks.
-            ctx.reset(iv)
+            ctx = aesgcm_encrypt(key, iv)
             ctx.auth(aad[:7])
             self.assertEqual(ctx.encrypt(pt[:chunk1]), ct[:chunk1])
             ctx.auth(aad[7:])
@@ -109,13 +110,13 @@ class TestCryptoAes(unittest.TestCase):
 
     def test_gcm_chunks_in_place(self):
         for vector in self.vectors:
-            key, iv, pt, aad, ct, tag = map(unhexlify, vector)
+            key, iv, pt, aad, ct, tag = map(bytes.fromhex, vector)
             buffer = bytearray(ct)
             chunk1_length = len(pt) // 3
             chunk2_length = len(pt) - chunk1_length
 
             # Decrypt by chunks and add authenticated data by chunks.
-            ctx = aesgcm(key, iv)
+            ctx = aesgcm_decrypt(key, iv)
             returned = ctx.decrypt_in_place(memoryview(buffer)[:chunk1_length])
             self.assertEqual(returned, chunk1_length)
             ctx.auth(aad[:17])
@@ -123,10 +124,10 @@ class TestCryptoAes(unittest.TestCase):
             ctx.auth(aad[17:])
             self.assertEqual(returned, chunk2_length)
             self.assertEqual(buffer, pt)
-            self.assertEqual(ctx.finish(), tag)
+            self.assertIsNone(ctx.finish(tag))
 
             # Encrypt by chunks and add authenticated data by chunks.
-            ctx.reset(iv)
+            ctx = aesgcm_encrypt(key, iv)
             ctx.auth(aad[:7])
             returned = ctx.encrypt_in_place(memoryview(buffer)[:chunk1_length])
             self.assertEqual(returned, chunk1_length)
@@ -135,6 +136,48 @@ class TestCryptoAes(unittest.TestCase):
             self.assertEqual(returned, chunk2_length)
             self.assertEqual(buffer, ct)
             self.assertEqual(ctx.finish(), tag)
+
+    def test_gcm_invalid_tag_len(self):
+        for vector in self.vectors:
+            key, iv, pt, aad, ct, _tag = map(bytes.fromhex, vector)
+            invalid_tags = [
+                b"",
+                b"\x00",
+                _tag[:15],
+                b"\x00" + _tag,
+                _tag + _tag,
+            ]
+
+            for tag in invalid_tags:
+                ctx = aesgcm_decrypt(key, iv)
+                if aad:
+                    ctx.auth(aad)
+                self.assertEqual(ctx.decrypt(ct), pt)
+
+                # Try finishing the decryption with an invalid-length tag
+                with self.assertRaises(ValueError) as e:
+                    ctx.finish(tag)
+                self.assertEqual(
+                    e.value.value,
+                    "Invalid length of the tag. It has to be 16 bytes.",
+                )
+
+    def test_gcm_invalid_tag(self):
+        invalid_tag = b"\xab" * 16
+        for vector in self.vectors:
+            key, iv, pt, aad, ct, _ = map(bytes.fromhex, vector)
+            ctx = aesgcm_decrypt(key, iv)
+            if aad:
+                ctx.auth(aad)
+            self.assertEqual(ctx.decrypt(ct), pt)
+
+            # Try finishing the decryption with an invalid tag
+            with self.assertRaises(AuthenticationError) as e:
+                ctx.finish(invalid_tag)
+            self.assertEqual(
+                e.value.value,
+                "Authentication failed.",
+            )
 
 
 if __name__ == "__main__":

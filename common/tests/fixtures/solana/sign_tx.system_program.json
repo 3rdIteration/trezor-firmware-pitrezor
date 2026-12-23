@@ -79,6 +79,41 @@
       }
     },
     {
+      "description": "Assign Self",
+      "parameters": {
+        "address": "m/44'/501'/0'/0'",
+        "construct": {
+          "version": null,
+          "header": {
+            "signers": 1,
+            "readonly_signers": 0,
+            "readonly_non_signers": 1
+          },
+          "accounts": [
+            "14CCvQzQzHCVgZM3j9soPnXuJXh1RmCfwLVUcdfbZVBS",
+            "11111111111111111111111111111111"
+          ],
+          "blockhash": "2p4rYZAaFfV5Uk5ugdG5KPNty9Uda9B3b4gWB8qnNqak",
+          "instructions": [
+            {
+              "program_index": 1,
+              "accounts": {
+                "assigned_account": 0
+              },
+              "data": {
+                "instruction_id": 1,
+                "owner": "14CCvQzQzHCVgZM3j9soPnXuJXh1RmCfwLVUcdfbZVBS"
+              }
+            }
+          ],
+          "luts": []
+        }
+      },
+      "result": {
+        "expected_signature": "6b6500c68b37d7374ab4839f020e132faaaec78fd83be6dc91127595b8d28f81263511797ca474c8d4610e796cde10f163541bf15411bc343746e71536b39301"
+      }
+    },
+    {
       "description": "Transfer",
       "parameters": {
         "address": "m/44'/501'/0'/0'",
@@ -115,6 +150,120 @@
         "expected_signature": "7d9b551808a878b6dd6255c7b775b7afcd2edb011a1918611d9b72c3fd2f5fe89d8bf30ea41fa6dc91f33e20e9eb07527aadf1e082eb746880167d102a76270c"
       }
     },
+    {
+  "description": "Transfer Multisig",
+  "parameters": {
+    "address": "m/44'/501'/0'/0'",
+    "construct": {
+      "version": null,
+      "header": {
+        "signers": 2,
+        "readonly_signers": 1,
+        "readonly_non_signers": 7
+      },
+      "accounts": [
+        "14CCvQzQzHCVgZM3j9soPnXuJXh1RmCfwLVUcdfbZVBS",
+        "trfb53BmkHNeoqaa3REgqnrbwUZqAFYdjTkivkJ6aWg",
+        "2FzZfvRfBLmFdyXwVot1My2yAQDoMsSqsSZS9TLLdanw",
+        "2JppYtSRJ2q1tnmWsBQkWYxTM7Z6abf4empLDeeHcd91",
+        "ENtKjeSm15ru7StFLuCoqPLgXyKTYnziZ3ddTuCcwdSy",
+        "11111111111111111111111111111111",
+        "A6bw9sMV7UFYimybXRUggj79j3p44VtASJZLqir7syx3",
+        "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+        "ComputeBudget111111111111111111111111111111",
+        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "So11111111111111111111111111111111111111112",
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+      ],
+      "blockhash": "HeVbzYMZVQ6vShvi8rwG6on5W1xKBiX8E8vKrLGXsaj8",
+      "instructions": [
+        {
+          "program_index": 8,
+          "accounts": {},
+          "data": {
+            "instruction_id": 2,
+            "units": 90000
+          }
+        },
+        {
+          "program_index": 8,
+          "accounts": {},
+          "data": {
+            "instruction_id": 3,
+            "lamports": 560773
+          }
+        },
+        {
+          "program_index": 7,
+          "accounts": {
+            "funding_account": 0,
+            "associated_token_account": 3,
+            "wallet_addr": 0,
+            "token_mint": 9,
+            "system_program": 5,
+            "spl_token": 11
+          },
+          "data": {
+            "instruction_id": 1
+          }
+        },
+        {
+          "program_index": 7,
+          "accounts": {
+            "funding_account": 0,
+            "associated_token_account": 4,
+            "wallet_addr": 6,
+            "token_mint": 9,
+            "system_program": 5,
+            "spl_token": 11
+          },
+          "data": {
+            "instruction_id": 1
+          }
+        },
+        {
+          "program_index": 7,
+          "accounts": {
+            "funding_account": 0,
+            "associated_token_account": 2,
+            "wallet_addr": 6,
+            "token_mint": 10,
+            "system_program": 5,
+            "spl_token": 11
+          },
+          "data": {
+            "instruction_id": 1
+          }
+        },
+        {
+          "program_index": 5,
+          "accounts": {
+            "funding_account": 0,
+            "recipient_account": 2,
+            "trailing_accounts": [1]
+          },
+          "data": {
+            "instruction_id": 2,
+            "lamports": 500000000
+          }
+        },
+        {
+          "program_index": 11,
+          "accounts": {
+            "token_account": 2
+          },
+          "data": {
+            "instruction_id": 17
+          }
+        }
+      ],
+      "luts": []
+    }
+  },
+  "result": {
+    "expected_signature": "4ef75f6d929d80390cd0de863a8d24011bdb8fdea528f95472ddb6ab9021ca1609128c4f0e647d384a7e4d0cfc45b39ff488bc31a936a394cea813d60c92680a"
+  }
+},
     {
       "description": "Create Account With Seed",
       "parameters": {
@@ -157,6 +306,52 @@
       },
       "result": {
         "expected_signature": "7a84a43d6397d8e8ae8fc508c78a02edde84e9a027e74545e9fa338757ffee165adc41c32f56b023fa6e1ce1f0b6e5a2723ddcf84e2bac2bfaccad786d1f310a"
+      }
+    },
+    {
+      "description": "Create Account With Seed - Foreign Base",
+      "parameters": {
+        "address": "m/44'/501'/0'/0'",
+        "construct": {
+          "version": null,
+          "header": {
+            "signers": 2,
+            "readonly_signers": 1,
+            "readonly_non_signers": 1
+          },
+          "accounts": [
+            "14CCvQzQzHCVgZM3j9soPnXuJXh1RmCfwLVUcdfbZVBS",
+            "AeDJ1BqA7ruBbd6mEcS1QNxFbT8FQbiBVuN9NqK94Taq",
+            "B7vnagyh1HqtJ1eLtGreFWnLspGr9e1opCidTE8JPpXS",
+            "11111111111111111111111111111111"
+          ],
+          "blockhash": "2p4rYZAaFfV5Uk5ugdG5KPNty9Uda9B3b4gWB8qnNqak",
+          "instructions": [
+            {
+              "program_index": 3,
+              "accounts": {
+                "funding_account": 0,
+                "created_account": 2,
+                "base_account": 1
+              },
+              "data": {
+                "instruction_id": 3,
+                "base": "AeDJ1BqA7ruBbd6mEcS1QNxFbT8FQbiBVuN9NqK94Taq",
+                "seed": {
+                  "length": 6,
+                  "chars": "seed:1"
+                },
+                "lamports": 20000000,
+                "space": 0,
+                "owner": "11111111111111111111111111111111"
+              }
+            }
+          ],
+          "luts": []
+        }
+      },
+      "result": {
+        "expected_signature": "dcb9fa87f5b69a6aa64535b4946ae3df19f4b2c9d2afb666d628dd2057ab661bdb16b21a6068a6255083d128824bea3557530afc0d8b52983a5b785d283b940d"
       }
     },
     {

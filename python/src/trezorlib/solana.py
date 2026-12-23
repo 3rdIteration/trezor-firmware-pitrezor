@@ -14,9 +14,11 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
-from typing import TYPE_CHECKING, Any, List, Optional
+from __future__ import annotations
 
-from . import messages
+from typing import TYPE_CHECKING, Any
+
+from . import exceptions, messages
 from .tools import workflow
 
 if TYPE_CHECKING:
@@ -25,8 +27,8 @@ if TYPE_CHECKING:
 
 @workflow(capability=messages.Capability.Solana)
 def get_public_key(
-    session: "Session",
-    address_n: List[int],
+    session: Session,
+    address_n: list[int],
     show_display: bool,
 ) -> bytes:
     return session.call(
@@ -41,8 +43,8 @@ def get_address(*args: Any, **kwargs: Any) -> str:
 
 @workflow(capability=messages.Capability.Solana)
 def get_authenticated_address(
-    session: "Session",
-    address_n: List[int],
+    session: Session,
+    address_n: list[int],
     show_display: bool,
     chunkify: bool = False,
 ) -> messages.SolanaAddress:
@@ -58,11 +60,12 @@ def get_authenticated_address(
 
 @workflow(capability=messages.Capability.Solana)
 def sign_tx(
-    session: "Session",
-    address_n: List[int],
+    session: Session,
+    address_n: list[int],
     serialized_tx: bytes,
-    additional_info: Optional[messages.SolanaTxAdditionalInfo],
-    payment_req: Optional[messages.PaymentRequest] = None,
+    additional_info: messages.SolanaTxAdditionalInfo | None,
+    payment_req: messages.PaymentRequest | None = None,
+    chunkify: bool = False,
 ) -> bytes:
     return session.call(
         messages.SolanaSignTx(
@@ -70,6 +73,41 @@ def sign_tx(
             serialized_tx=serialized_tx,
             additional_info=additional_info,
             payment_req=payment_req,
+            chunkify=chunkify,
         ),
         expect=messages.SolanaTxSignature,
     ).signature
+
+
+@workflow(capability=messages.Capability.Solana)
+def sign_message(
+    session: Session,
+    address_n: list[int],
+    message: messages.SolanaOffchainMessageV1,
+    chunkify: bool = False,
+) -> messages.SolanaMessageSignature:
+    return session.call(
+        messages.SolanaSignMessage(
+            address_n=address_n, message=message, chunkify=chunkify
+        ),
+        expect=messages.SolanaMessageSignature,
+    )
+
+
+@workflow(capability=messages.Capability.Solana)
+def verify_message(
+    session: Session,
+    message: messages.SolanaOffchainMessageV1,
+    signatures: list[bytes],
+    chunkify: bool = False,
+) -> bool:
+    try:
+        session.call(
+            messages.SolanaVerifyMessage(
+                message=message, signatures=signatures, chunkify=chunkify
+            ),
+            expect=messages.Success,
+        )
+        return True
+    except exceptions.TrezorFailure:
+        return False

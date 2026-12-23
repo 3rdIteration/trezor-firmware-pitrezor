@@ -24,6 +24,10 @@
 #include <sys/sysevent.h>
 #include <sys/systick.h>
 
+#ifdef USE_APP_LOADING
+#include <io/app_arena.h>
+#endif
+
 #ifdef USE_BLE
 #include <io/ble.h>
 #endif
@@ -36,6 +40,10 @@
 #include <io/power_manager.h>
 #endif
 
+#ifdef USE_NFC
+#include <io/nfc.h>
+#endif
+
 #ifdef USE_IPC
 #include <sys/ipc.h>
 #endif
@@ -43,7 +51,9 @@
 #define POLL_READ (0x0000)
 #define POLL_WRITE (0x0100)
 
-extern uint32_t last_touch_sample_time;
+#ifdef USE_TOUCH
+static uint32_t last_touch_sample_time = 0;
+#endif
 
 #ifdef USE_BLE
 
@@ -87,7 +97,7 @@ static mp_obj_t parse_ble_event_data(const ble_event_t *event) {
 ///
 ///     If timeout occurs, False is returned, True otherwise.
 ///     """
-STATIC mp_obj_t mod_trezorio_poll(mp_obj_t ifaces, mp_obj_t list_ref,
+static mp_obj_t mod_trezorio_poll(mp_obj_t ifaces, mp_obj_t list_ref,
                                   mp_obj_t timeout_ms) {
   mp_obj_list_t *ret = MP_OBJ_TO_PTR(list_ref);
   if (!MP_OBJ_IS_TYPE(list_ref, &mp_type_list) || ret->len < 2) {
@@ -135,11 +145,9 @@ STATIC mp_obj_t mod_trezorio_poll(mp_obj_t ifaces, mp_obj_t list_ref,
     if (signalled.read_ready & (1 << SYSHANDLE_IPC2)) {
       ipc_message_t message = {.remote = 2};
       if (ipc_try_receive(&message)) {
-        mp_obj_IpcMessage_t *o =
-            mp_obj_malloc(mp_obj_IpcMessage_t, &mod_trezorio_IpcMessage_type);
-        o->message = message;
         ret->items[0] = MP_OBJ_NEW_SMALL_INT(SYSHANDLE_IPC2);
-        ret->items[1] = MP_OBJ_FROM_PTR(o);
+        // calls `ipc_message_free` internally
+        ret->items[1] = mod_trezorio_ipc_message_move_to_obj(&message);
         return mp_const_true;
       }
     }
@@ -245,6 +253,26 @@ STATIC mp_obj_t mod_trezorio_poll(mp_obj_t ifaces, mp_obj_t list_ref,
     }
 #endif
 
+#ifdef USE_NFC
+    if (signalled.read_ready & (1 << SYSHANDLE_NFC)) {
+      nfc_event_t nfc_event = NFC_NO_EVENT;
+      if (nfc_get_event(&nfc_event)) {
+        ret->items[0] = MP_OBJ_NEW_SMALL_INT(SYSHANDLE_NFC);
+        ret->items[1] = MP_OBJ_NEW_SMALL_INT(nfc_event);
+        return mp_const_true;
+      }
+    }
+#endif
+
+#ifdef USE_APP_LOADING
+    if (signalled.read_ready & (1 << SYSHANDLE_APP_ARENA)) {
+      app_arena_clear_event();
+      ret->items[0] = MP_OBJ_NEW_SMALL_INT(SYSHANDLE_APP_ARENA);
+      ret->items[1] = mp_const_none;
+      return mp_const_true;
+    }
+#endif
+
     if (signalled.read_ready & (1 << SYSHANDLE_USB)) {
       usb_event_t event = usb_get_event();
       ret->items[0] = MP_OBJ_NEW_SMALL_INT(SYSHANDLE_USB);
@@ -268,4 +296,4 @@ STATIC mp_obj_t mod_trezorio_poll(mp_obj_t ifaces, mp_obj_t list_ref,
     }
   }
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_3(mod_trezorio_poll_obj, mod_trezorio_poll);
+static MP_DEFINE_CONST_FUN_OBJ_3(mod_trezorio_poll_obj, mod_trezorio_poll);

@@ -15,60 +15,80 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 
-env:
-  CARGOLOCK_COMMENT: Looks like you changed `Cargo.lock`. Please make sure to review the dependencies and update [internal version list](https://www.notion.so/satoshilabs/Rust-dependencies-a9cc6e8dab934def8eb27896c001e6e2).
-
 jobs:
   block-fixup:
     name: Block fixup
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # actions/checkout@v6.0.2
       - name: Block Fixup Commit Merge
-        uses: 13rac1/block-fixup-merge-action@v2.0.0
+        uses: 13rac1/block-fixup-merge-action@bd5504fb9ca0253e109d98eb86b7debc01970cdc  # 13rac1/block-fixup-merge-action@v2.0.0
 
   # Check the code for style correctness and perform some static code analysis.
-  # Biggest part is the python one - using `flake8`, `isort`, `black`, `pylint` and `pyright`,
+  # Biggest part is the python one - using `ruff`, `flake8`, `pylint` and `pyright`,
   # also checking Rust files by `rustfmt` and C files by `clang-format`.
   # Changelogs formats are checked.
   style_check:
     name: Style check
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # actions/checkout@v6.0.2
       - name: Initialize and update ts-tvl
         run: |
           git submodule update --init --recursive vendor/ts-tvl
-      - uses: ./.github/actions/environment
+      - name: Initialize and update QR-Code-generator (needed for cargo fmt)
+        run: git submodule update --init --recursive vendor/QR-Code-generator
+      - name: Initialize and update stabby (needed for cargo fmt)
+        run: git submodule update --init --recursive vendor/stabby
+      - uses: $/.github/actions/environment
       - name: "Run style check"
-        run: nix-shell --run "uv run make style_check"
+        run: $UV_RUN make style_check
       - name: "Run .editorconfig check"
-        run: nix-shell --run "uv run make editor_check"
+        run: $UV_RUN make editor_check
 
   # Check validity of coin definitions and protobuf files.
   defs_check:
     name: Defs check
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # actions/checkout@v6.0.2
         with:
           submodules: "recursive"
-      - uses: ./.github/actions/environment
+      - uses: $/.github/actions/environment
       - name: "Run defs check"
-        run: nix-shell --run "uv run make defs_check"
+        run: $UV_RUN make defs_check
 
   # Check validity of auto-generated files.
   gen_check:
     name: Gen check
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # actions/checkout@v6.0.2
         with:
           submodules: "recursive"
-      - uses: ./.github/actions/environment
+      - uses: $/.github/actions/environment
       - name: "Run gen check"
-        run: nix-shell --run "uv run make gen_check"
+        run: $UV_RUN make gen_check
+
+  # Check uv.lock is up-to-date
+  uvlock_check:
+    name: uv.lock check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # actions/checkout@v6.0.2
+        with:
+          submodules: "recursive"
+      - uses: $/.github/actions/environment
+        with:
+          pre-download: false
+      - name: "Run uv.lock check"
+        run: $NIX_RUN make uvlock_check
 
   # Verifying that all commits changing some functionality have a changelog entry
   # or contain `[no changelog]` in the commit message.
@@ -76,56 +96,11 @@ jobs:
     name: Changelog check
     if: ${{ github.ref != 'main' && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # actions/checkout@v6.0.2
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
       - name: "Run changelog check"
         run: ./ci/check_changelog.sh
-
-  # Checking the format of release commit messages.
-  release_commit_msg_check:
-    name: Release commit message check
-    if: ${{ github.event_name == 'push' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/environment
-      - name: "Check release commit message format"
-        run: ./ci/check_release_commit_messages.sh
-
-  # Warn if core/embed/rust/Cargo.lock changed
-  cargolock_check:
-    name: Cargo.lock check
-    if: ${{ github.ref != 'main' && github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
-
-      - name: Ask git
-        run: |
-          git diff --exit-code origin/main -- core/embed/rust/Cargo.lock || echo cargo_modified=1 > $GITHUB_ENV
-          cat $GITHUB_OUTPUT
-
-      - name: Find Comment
-        uses: peter-evans/find-comment@v3
-        if: ${{ env.cargo_modified == '1' }}
-        id: fc
-        with:
-          issue-number: ${{ github.event.pull_request.number }}
-          comment-author: 'github-actions[bot]'
-          body-includes: cargolock-comment-${{ github.workflow }}
-
-      - name: Create comment
-        uses: peter-evans/create-or-update-comment@v4
-        if: ${{ env.cargo_modified == '1' && steps.fc.outputs.comment-id == '' }}
-        with:
-          issue-number: ${{ github.event.pull_request.number }}
-          body: |
-            <!-- cargolock-comment-${{ github.workflow }} -->
-            ${{ env.CARGOLOCK_COMMENT }}
-          edit-mode: replace

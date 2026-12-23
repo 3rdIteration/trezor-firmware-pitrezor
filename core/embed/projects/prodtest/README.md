@@ -14,6 +14,18 @@ Pressing the ENTER key twice switches the interface to interactive mode, enablin
 
 To exit from interactive mode type `.+ENTER`.
 
+### Console transport
+
+The CLI runs over USB VCP; the emulator keeps its console on a UDP-backed VCP
+(port `TREZOR_UDP_PORT + 3`, 21327 by default). `core/tools/console.py` is a
+standalone terminal for it (`--serial` for the USB VCP, `--udp` for the
+emulator; needs only `click` and `bleak`, plus `pyserial` for `--serial`; no
+trezorlib).
+Its `--serve` mode keeps the connection up, reconnecting across device reboots,
+and exposes the console as a pseudo-terminal at `/tmp/ttyVCP0` for any terminal
+or serial tool; for the emulator this replaces the former socat step. The tool
+also speaks the BLE console service of boards that route the CLI over BLE.
+
 ### Commands
 These commands begin with the command name and may optionally include parameters separated by spaces.
 Parameters are marked with angle brackets (`<...>`), square brackets (`[<...>]`) indicate optional parameters.
@@ -38,22 +50,28 @@ Example:
 OK 2.1.7
 ```
 
-An `ERROR` response includes an error code and an optional error description enclosed in quotation marks.
+An `ERROR` response includes a numeric error code and an optional error description enclosed in quotation marks.
 
 Example:
 ```
-ERROR invalid-arg "Expecting x-coordinate."
+ERROR 11 "Expecting x-coordinate."
 ```
 
-#### Predefined Error Codes:
+#### Error Codes:
 
-While commands may define custom error codes as needed, the following are predefined:
+Error codes are non-negative integers split into two groups:
 
-* `error` - Unspecified error; additional details may be provided in the error description.
-* `invalid-cmd` - The command name is invalid.
-* `invalid-arg` - Invalid command argument.
-* `abort` - Operation aborted by the user (e.g., pressing CTRL+C).
-* `timeout` - The command execution timed out.
+* **Framework codes** are emitted by the CLI engine itself:
+
+  | Code | Name | Meaning |
+  |------|------|---------|
+  | 10 | `CLI_ERROR_INVALID_CMD` | The command name is invalid. |
+  | 11 | `CLI_ERROR_INVALID_ARG` | Invalid command argument. |
+  | 12 | `CLI_ERROR_ABORT` | Operation aborted by the user (e.g., pressing CTRL+C). |
+  | 13 | `CLI_ERROR_FATAL` | Unspecified fatal error; additional details may be provided in the description. |
+  | 14 | `CLI_ERROR_INVALID_CRC` | The CRC checksum of the command is missing or invalid. |
+
+* **Command-specific codes** (≥ 1000) are returned by individual command handlers, with each module owning a numeric range. The authoritative list of codes, their symbolic names, and owning modules is maintained in [`error_codes.json`](error_codes.json).
 
 ### Progress response
 
@@ -260,6 +278,41 @@ ble-unpair 1
 OK
 ```
 
+### ble-monitor
+Starts advertising under the given name and enters a monitoring loop that reports BLE connect, disconnect and pairing events as `#` traces. Advertising is automatically restarted after a disconnect (in the currently selected mode) so the device keeps accepting new connections.
+
+While the loop runs, the advertising mode can be changed by sending a single character:
+
+* `p` - pairing mode (advertise and accept new pairings)
+* `c` - connectable mode (advertise to bonded devices only)
+* `o` - advertising off
+
+When a pairing request arrives, the 6-digit pairing code is displayed and the command waits for the operator to confirm it: send `y` to accept the pairing (`ble_allow_pairing`) or `n` to reject it (`ble_reject_pairing`). The loop runs until interrupted with CTRL+C, after which advertising is stopped.
+
+`ble-monitor [<name>]`
+
+* `name` - The advertising name to use. Defaults to `Trezor BLE` if omitted or empty.
+
+Example:
+```
+ble-monitor TrezorTest
+# Initializing the BLE...
+# Advertising as 'TrezorTest'.
+# Monitoring BLE events. Controls:
+#   p = pairing mode, c = connectable mode, o = advertising off
+#   CTRL+C = stop
+# Connected.
+# Pairing requested, code: 123456
+# Confirm pairing? [y/n]
+y
+# Pairing confirmed.
+# Pairing completed.
+# Disconnected.
+# Pairing mode.
+# Monitoring stopped.
+OK
+```
+
 ### ble-radio-test
 Runs radio test proxy-client. It requires special nRF radio test firmware, see https://docs.nordicsemi.com/bundle/sdk_nrf5_v17.0.2/page/nrf_radio_test_example.html for usage.
 
@@ -276,7 +329,7 @@ The `button-test` command tests the functionality of the device's hardware butto
 * `button` specifies the expected button or combination of buttons, with possible values: `left`, `right`, `left+right`, `power`.
 * `timeout` specifies the timeout duration in milliseconds
 
-If the specified button or button combination is not detected within the timeout, the command will respond with `timeout` error.
+If the specified button or button combination is not detected within the timeout, the command will respond with a timeout error (`4010` `PRODTEST_ERR_BUTTON_PRESS_TIMEOUT`).
 
 Example (to wait for 5 seconds for the left button):
 ```
@@ -374,14 +427,14 @@ OK 2F0079001951354861125762
 ```
 
 ### haptic-test
-Test the functionality of the device's haptic actuator. It takes one input parameter, representing the duration of the vibration in milliseconds.
+Test the functionality of the device's haptic actuator. It takes one mandatory input parameter, representing the duration of the vibration in milliseconds and second optional parameter setting the vibration amplitude
 
 The device only vibrates if there is motor connected to the haptic driver, otherwise the effect needs to be measured by an oscilloscope.
 
 Example (runs the driver for 3s):
 ```
-haptic-test 3000
-# Running haptic feedback test for 3000 ms...
+haptic-test 3000 50
+# Running haptic feedback test for 3000 ms with amplitude 50 ...
 OK
 ```
 
@@ -447,7 +500,7 @@ Starts a drawing canvas, where user can draw with finger on pen. Canvas is exite
 touch-draw
 # Starting drawing canvas...
 # Press CTRL+C for exit.
-ERROR abort
+ERROR 12
 ```
 
 ### touch-test
@@ -458,7 +511,7 @@ Tests the functionality of the display's touch screen. It draws a filled rectang
 * `quadrant` - A value between 0 and 3, determining the quadrant where the rectangle will be drawn.
 * `timeout` - The timeout duration in milliseconds.
 
-If the display is not touched within the specified timeout, the command will return a `timeout` error.
+If the display is not touched within the specified timeout, the command will return a timeout error (`19011` `PRODTEST_ERR_TOUCH_QUADRANT_TIMEOUT`).
 
 The command does not check whether the touch point lies within the quadrant or not. It only returns the x and y coordinate of the touch point.
 
@@ -481,7 +534,7 @@ Tests the functionality of the display's touch screen by drawing a filled rectan
 * `height` - The height of the rectangle.
 * `timeout` - The timeout duration in milliseconds.
 
-If the display is not touched within the specified timeout, the command returns a `timeout` error.
+If the display is not touched within the specified timeout, the command returns a timeout error (`19012` `PRODTEST_ERR_TOUCH_CUSTOM_TIMEOUT`).
 
 The device reports touch events, including coordinates and timestamps (in milliseconds). The correctness of the touch point is not validated and is left to the test equipment.
 
@@ -507,7 +560,7 @@ Tests the functionality of the display's touch screen by verifying that no touch
 
 * `timeout` - The duration to wait, in milliseconds, during which no touch input should be detected.
 
-If any touch activity is detected within the specified timeout, the command returns an error.
+If any touch activity is detected within the specified timeout, the command returns an error (`19013` `PRODTEST_ERR_TOUCH_UNEXPECTED_ACTIVITY`).
 
 Example (wait 10 seconds to ensure no touch input is detected):
 ```
@@ -549,7 +602,7 @@ touch-test-sensitivity 12
 # Setting touch controller sensitivity to 12...
 # Running touch controller test...
 # Press CTRL+C for exit.
-ERROR abort
+ERROR 12
 ```
 
 ### touch-version
@@ -568,8 +621,8 @@ Initiates a basic test of the SD card by writing a few blocks of data, reading t
 
 Possible error return codes are:
 
-- `no-card` - Indicates that no SD card is present
-- `error` - An I/O error occured (with additional details provided in the description field)
+- `14010` (`PRODTEST_ERR_SDCARD_NO_CARD`) - Indicates that no SD card is present
+- `14011`–`14015` - An I/O error occurred (with additional details provided in the description field)
 
 Example:
 ```
@@ -627,14 +680,14 @@ OK
 ### otp-batch-read
 Retrieves the batch string from the device's OTP memory. The batch string identifies the model and production batch of the device.
 
-If the OTP memory has not been written yet, it returns error code `no-data`.
+If the OTP memory has not been written yet, it returns error code `10012` (`PRODTEST_ERR_OTP_EMPTY`).
 
 Example:
 ```
 otp-batch-read
 # Reading device OTP memory...
 # Bytes read: <hexadecimal string>
-ERROR no-data "OTP block is empty."
+ERROR 10012 "OTP block is empty."
 ```
 
 ### otp-batch-write
@@ -661,14 +714,14 @@ otp-batch-write T2B1-231231 --dry-run
 Retrieves the device's serial number from the device's OTP memory. The device serial number is unique for each device.
 A QR code with the serial number is displayed on the prodtest screen and printed on the packaging.
 
-If the OTP memory has not been written yet, it returns error code `no-data`.
+If the OTP memory has not been written yet, it returns error code `10012` (`PRODTEST_ERR_OTP_EMPTY`).
 
 Example:
 ```
 otp-device-sn-read
 # Reading device OTP memory...
 # Bytes read: <hexadecimal string>
-ERROR no-data "OTP block is empty."
+ERROR 10012 "OTP block is empty."
 ```
 
 ### otp-device-sn-write
@@ -691,13 +744,48 @@ otp-device-sn-write 123456ABCD --dry-run
 # Locking OTP block...
 ```
 
+### manufacturing-lock-write
+Writes the manufacturing lock into OTP memory, transitioning the device from manufacturing mode to normal mode. Once written, this lock is permanent and cannot be reverted.
+
+In non-production firmware, you must include `--execute` as the last parameter to write the data to the OTP memory. Conversely, in production firmware, you can use `--dry-run` as the last parameter to simulate the command without actually writing to the OTP memory.
+
+Example:
+```
+manufacturing-lock-write --dry-run
+#
+# !!! It's a dry run, OTP will be left unchanged.
+# !!! Use '--execute' switch to write to OTP memory.
+#
+# Writing manufacturing lock into OTP memory...
+OK
+```
+
+### manufacturing-lock-read
+Reads the current manufacturing lock status from OTP memory. Returns `locked` if the device has exited manufacturing mode, or `unlocked` if it is still in manufacturing mode.
+
+Example:
+```
+manufacturing-lock-read
+OK locked
+```
+
 ### otp-variant-write
 Writes up to 31 decimal values, each representing device variant options, to device's OTP memory. Each value must range from 0 to 255.
 
 This command should be called after the `optiga-lock` command was successfully completed.
 
-Currently, three values are required during production:
-`otp-variant-write <unit_color> <unit_btconly> <unit_packaging>`.
+The values are written in this order:
+`otp-variant-write <unit_color> <unit_btconly> <unit_packaging> <battery_type> [<manufacturing_lock_present>]`.
+
+| Value | Description |
+|-------|-------------|
+| `unit_color` | Color code of the unit; opaque to the firmware, interpreted by Trezor Suite. |
+| `unit_btconly` | `1` for a Bitcoin-only unit, `0` otherwise. |
+| `unit_packaging` | Packaging variant code; opaque to the firmware, interpreted by Trezor Suite. |
+| `battery_type` | Battery type, model-specific. On T3W1: `0` = JYHPFL333838, `1` = HCF343837NCZ. Write `0` on models without a battery. |
+| `manufacturing_lock_present` | T3W1 only. Newer units must write `1`: manufacturing then ends with the separate manufacturing lock OTP block (see `manufacturing-lock-write`). `0` is only for early units, where the locked variant block marks the end of manufacturing. |
+
+Values left out are written as `0`. Do not omit `manufacturing_lock_present` on newer T3W1 units, as `0` would make them leave manufacturing mode as soon as the variant block is locked.
 
 In non-production firmware, you must include `--execute` as the last parameter to write the data to the OTP memory. Conversely, in production firmware, you can use `--dry-run` as the last parameter to simulate the command without actually writing to the OTP memory.
 You can also use `--rework` to fix an incorrectly written value. This is only usable once.
@@ -773,6 +861,15 @@ Example:
 ```
 prodtest-mem-read
 OK 01020304
+```
+
+### prodtest-uptime
+Returns the device uptime (time elapsed since the last boot) in milliseconds.
+
+Example:
+```
+prodtest-uptime
+OK 123456
 ```
 
 ### secrets-init
@@ -1104,7 +1201,7 @@ the following criteria to pass the test
  - Every sample NTC temperature is within range <-10, 65> °C
 
 In case any sample fails the test, the line is marked with `!` and test
-ends up with `ERROR error "Battery test failed."`.
+ends up with `ERROR 12020 "Battery test failed."` (`PRODTEST_ERR_PM_BATTERY_TEST`).
 
 Example:
 ```
@@ -1167,20 +1264,17 @@ OK 00000001000000000000000000000000000000000000000000000000000000000000000001000
 ### tropic-update-fw
 
 Updates Tropic firmware to the embedded version.
+Only chips matching the silicon revision bundled in the build are supported: ACAB by default, or ABAB when built with `TROPIC_SILICON_REVISION=ABAB`.
 
 Example:
 ```
 tropic-update-fw
-# Silicon revision: ABAB
-# Rebooting into Maintenance mode
-# Chip is executing bootloader
-# Updating RISC-V FW
-# Updating SPECT FW
-# Rebooting into Application mode
+# Silicon revision: ACAB
+# Updating RISC-V and SPECT FW
 # Reading RISC-V FW version
-# Chip is executing RISC-V application FW version: 1.0.0 (+ .0)
+# Chip is executing RISC-V application FW version: 2.1.0 (+ .0)
 # Reading SPECT FW version
-# Chip is executing SPECT FW version: 1.0.0 (+ .0)
+# Chip is executing SPECT FW version: 1.3.0 (+ .0)
 OK
 ```
 
@@ -1318,7 +1412,9 @@ OK <hexadecimal string>
 
 ### tropic-set-sensors
 
-Erases all ECC key slots, data slots and MAC & Destroy slots and then sets the reversible configuration of Tropic sensors to the input value.
+Erases all ECC key slots, data slots and MAC & Destroy slots if Tropic is paired. Sets the reversible configuration of Tropic sensors to the input value and reboots the chip so the new configuration takes effect.
+
+The optional argument defaults to `00000000`, which enables all sensors.
 
 Example:
 ```
@@ -1437,9 +1533,62 @@ secure-channel-handshake-2 e08e84b91413ad8f7b07853c8ce4c1b5547a12d9dd65f30e3adaa
 OK
 ```
 
-### tropic-stress-test
+### tropic-stress-* and tropic-test-*
 
-Runs a Tropic stress test that repeatedly calls `lt_session_start()`, `lt_mac_and_destroy()` and `lt_ecc_key_generate()` to test that Tropic doesn't enter alarm mode.
+The `tropic-stress-*` commands hammer an operation without checking its results, to test that Tropic doesn't enter alarm mode. The `tropic-test-*` commands verify that an operation produces correct results.
+
+The commands that test multiple slots select them pseudorandomly deterministically (seeded with the command and the requested slot count), so a given invocation always tests the same slots. Such a command also accepts an optional trailing `<slot>` argument that pins the exact slot to use; it is only valid together with a slot count of 1. `<iterations>` is the number of test iterations performed *per slot*.
+
+| Command | Arguments | Description |
+|---|---|---|
+| `tropic-stress-init` | `[<iterations> [<delay-ms>]]` | Repeatedly reinitialize the chip, waiting `<delay-ms>` between deinit and init. |
+| `tropic-stress-session` | `[<iterations>]` | Repeatedly tear down and re-establish the secure session. |
+| `tropic-stress-mac-and-destroy` | `[<iterations> <slot-count> [<slot>]]` | Hammer MAC-and-destroy on a sample of slots with random inputs. |
+| `tropic-test-mac-and-destroy` | `[<iterations> <slot-count> [<slot>]]` | Verify MAC-and-destroy produces consistent results; one consistency check per iteration against the first result. |
+| `tropic-test-sign` | `[<iterations>]` | Generate EdDSA signatures with verification; one sign & verify per iteration. |
+| `tropic-test-counter` | `[<iterations> <slot-count> [<slot>]]` | Verify monotonic counters set, read back, and decrement correctly; one decrement & check per iteration. |
+| `tropic-test-rmem` | `[<iterations> <slot-count> [<slot>]]` | Write random data to a sample of R-memory slots and read it back; one write & read cycle per iteration. |
+| `tropic-test-rng` | `[<iterations>]` | Sanity-check the TRNG output (non-zero, non-repeating). |
+| `tropic-stress-test` | `[<init-iterations> <start-session-iterations> <mac-and-destroy-slot-count> <mac-and-destroy-per-slot-iterations> <signing-iterations> <rng-iterations>]` | **Deprecated** — the original combined stress test; will be removed. |
+
+Several resources are partitioned by pairing-key privilege, so the available slot range depends on the session. A privileged session (or, on an unprovisioned device, the factory key) grants the full range; an unprivileged session is restricted:
+
+| Command         | Full range | Unprivileged range |
+|-----------------|------------|--------------------|
+| MAC-and-destroy | `0`–`127`  | `64`–`127`         |
+| counter         | `0`–`15`   | `4`–`15`           |
+| R-memory        | `6`–`511`  | `256`–`511`        |
+
+The R-memory test never touches the certificate slots (`0`–`5`).
+
+### tropic-tests-cleanup
+
+Ensures that the slots written by the `tropic-test-*` commands are reset to a clean state. Run this if one of the test commands reports a problem, so the device is not shipped with stray data left in a slot.
+
+Example:
+```
+tropic-tests-cleanup
+OK
+```
+
+### tropic-benchmark
+
+Measures the actual average duration of individual Tropic operations over 25 iterations and prints the results.
+
+Example:
+```
+tropic-benchmark
+# session_start()    204 ms
+# mac_and_destroy()  28 ms
+# r_mem_data_write() 37 ms
+# r_mem_data_read()  33 ms
+# r_mem_data_erase() 4 ms
+# mcounter_init()    9 ms
+# mcounter_get()     4 ms
+# mcounter_update()  4 ms
+# random_value_get() 10 ms
+OK
+```
 
 ### wpc-info
 Retrieves detailed information from the wireless power receiver, including chip identification, firmware version, configuration settings, and error status.
@@ -1523,6 +1672,255 @@ nfc-write-card [<timeout_ms>]
 # Writting URI to NFC tag 7AF403
 OK
 ```
+
+### nfc-backup commands
+
+The NFC backup command group performs secure communication with the NFC backup
+card over ISO-DEP. Most commands run this sequence:
+
+1. Enable NFC discovery and wait for card tap.
+2. Run secure handshake (applet select, PSK exchange, Noise XXpsk3).
+3. Run one or more APDU commands.
+
+The operation can be aborted at any time by pressing `CTRL+C`.
+
+Common runtime traces:
+
+- Step traces:
+  - `# STEP 1/3: Waiting for NFC backup card tap.`
+  - `# STEP 2/3: NFC card detected.`
+  - `# STEP 3/3: Command finished in <ms> ms.`
+- Handshake traces:
+  - `# Handshake: start`
+  - `# Handshake step 1/4: selecting backup applet.`
+  - `# Handshake step 2/4: exchanging PSK.`
+  - `# Handshake step 3/4: running Noise XXpsk3.`
+  - `# Handshake step 4/4: secure channel established.`
+- APDU traces for API calls:
+  - `# APDU <name>: TX INS=0x.. (<bytes> bytes)`
+  - `# APDU <name>: RX SW=0x.... (<bytes> bytes)`
+
+By default, sensitive values are printed in shortened form (head/tail preview).
+
+#### nfc-backup-handshake
+Runs only the secure handshake and prints card certificate details.
+
+Arguments: none
+
+Example:
+```
+nfc-backup-handshake
+# STEP 1/3: Waiting for NFC backup card tap.
+# Instruction: place card flat on antenna and hold still. Press Ctrl+C to abort.
+# STEP 2/3: NFC card detected.
+# Handshake: start
+# Handshake step 1/4: selecting backup applet.
+# Handshake step 2/4: exchanging PSK.
+#   Exchanged PSK: 9EE49A8672C0FED1...1829FFE14929C558 (32 bytes)
+# Handshake step 3/4: running Noise XXpsk3.
+# Certificate details:
+#   Version: v3
+#   Serial: 0x00000001 (1)
+#   Subject CN: NFC Backup Card
+#   Issuer CN: Trezor NFC CA
+#   Valid from: 26-06-15 15:41:43 UTC
+#   Valid to: 36-06-15 15:41:43 UTC
+#   Public key: 1122334455667788...99AABBCCDDEEFF00 (32 bytes)
+# Card welcome message: Hello
+# Handshake step 4/4: secure channel established.
+# Handshake: completed
+# STEP 3/3: Command finished in 245 ms.
+OK
+```
+
+#### nfc-backup-authenticate
+Runs handshake and sends `AUTHENTICATE` APDU. If `pin` is omitted, empty PIN is used.
+
+Arguments: `[pin]`
+
+Example:
+```
+nfc-backup-authenticate 1234
+# ... handshake traces ...
+# APDU authenticate: TX INS=0x03 (9 bytes)
+# APDU authenticate: RX SW=0x9000 (2 bytes)
+# STEP 3/3: Command finished in 312 ms.
+OK
+```
+
+#### nfc-backup-set-pin
+Runs handshake, authenticates with `old_pin` (or empty PIN if omitted), then sends `SET PIN` using `new_pin`.
+
+Arguments: `[new_pin] [old_pin]`
+
+Example:
+```
+nfc-backup-set-pin 9876 1234
+# ... handshake traces ...
+# APDU authenticate: TX INS=0x03 (9 bytes)
+# APDU authenticate: RX SW=0x9000 (2 bytes)
+# APDU set-pin: TX INS=0x04 (9 bytes)
+# APDU set-pin: RX SW=0x9000 (2 bytes)
+OK
+```
+
+#### nfc-backup-wipe
+Runs handshake and sends `WIPE` APDU. Erases card content according to card-side implementation.
+
+Arguments: none
+
+Example:
+```
+nfc-backup-wipe
+# ... handshake traces ...
+# APDU wipe: TX INS=0x05 (5 bytes)
+# APDU wipe: RX SW=0x9000 (2 bytes)
+OK
+```
+
+#### nfc-backup-read-pin-counter
+Reads current PIN counter value from card.
+
+Arguments: none
+
+Example:
+```
+nfc-backup-read-pin-counter
+# APDU read-pin-counter: TX INS=0x08 (5 bytes)
+# APDU read-pin-counter: RX SW=0x9000 (3 bytes)
+# PIN counter: 10
+OK
+```
+
+#### nfc-backup-read-success-log
+Reads success log record.
+
+Arguments: none
+
+Example:
+```
+nfc-backup-read-success-log
+# APDU read-success-log: TX INS=0x09 (5 bytes)
+# APDU read-success-log: RX SW=0x9000 (34 bytes)
+# Success log (32 bytes): 00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF
+OK
+```
+
+If empty:
+```
+# Success log: empty
+```
+
+#### nfc-backup-read-failure-logs
+Reads failure log records. Each entry is 32 bytes.
+
+Arguments: none
+
+Example:
+```
+nfc-backup-read-failure-logs
+# APDU read-failure-logs: TX INS=0x0A (5 bytes)
+# APDU read-failure-logs: RX SW=0x9000 (66 bytes)
+# Failure log entries: 2
+#   Entry 1/2: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+#   Entry 2/2: BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+OK
+```
+
+If empty:
+```
+# Failure log: empty
+```
+
+#### nfc-backup-read-seed-metadata
+Reads seed metadata blob.
+
+Arguments: none
+
+Example:
+```
+nfc-backup-read-seed-metadata
+# APDU read-seed-metadata: TX INS=0x0B (5 bytes)
+# APDU read-seed-metadata: RX SW=0x9000 (258 bytes)
+#   Seed metadata: 0001020304050607...F8F9FAFBFCFDFEFF (256 bytes)
+OK
+```
+
+If empty:
+```
+# Seed metadata: empty
+```
+
+#### nfc-backup-write-seed-metadata
+Runs handshake, authenticates, then writes metadata.
+
+Current implementation writes a test pattern `0x00..0xFF` (256 bytes).
+
+Arguments: `[pin]`
+
+Example:
+```
+nfc-backup-write-seed-metadata 1234
+# ... handshake traces ...
+# APDU authenticate: TX INS=0x03 (... bytes)
+# APDU authenticate: RX SW=0x9000 (2 bytes)
+# APDU write-seed-metadata: TX INS=0x0C (263 bytes)
+# APDU write-seed-metadata: RX SW=0x9000 (2 bytes)
+OK
+```
+
+#### nfc-backup-read-seed
+Runs handshake, authenticates, reads encrypted seed, decrypts it via Noise transport state, and prints a shortened preview.
+
+Arguments: `[pin]`
+
+Example:
+```
+nfc-backup-read-seed 1234
+# ... handshake traces ...
+# APDU authenticate: TX INS=0x03 (... bytes)
+# APDU authenticate: RX SW=0x9000 (2 bytes)
+# APDU read-seed: TX INS=0x0D (5 bytes)
+# APDU read-seed: RX SW=0x9000 (274 bytes)
+#   Seed: AAAAAAAAAAAAAAAA...AAAAAAAAAAAAAAAA (256 bytes)
+OK
+```
+
+If empty:
+```
+# Seed: empty
+```
+
+#### nfc-backup-write-seed
+Runs handshake, authenticates, encrypts and writes seed.
+
+Current implementation writes a test seed filled with `0xAA` (256 bytes).
+
+Arguments: `[pin]`
+
+Example:
+```
+nfc-backup-write-seed 1234
+# ... handshake traces ...
+# APDU authenticate: TX INS=0x03 (... bytes)
+# APDU authenticate: RX SW=0x9000 (2 bytes)
+# APDU write-seed: TX INS=0x0E (... bytes)
+# APDU write-seed: RX SW=0x9000 (2 bytes)
+OK
+```
+
+#### nfc-backup-activate-flashloader
+Sends flashloader activation command to the currently connected card/session.
+
+Arguments: none
+
+Example:
+```
+nfc-backup-activate-flashloader
+OK
+```
+
+
 
 ### unit-test-run
 Prodtest have capability to verify the overall firmware functionality by running built-in unit tests which should excercise the basic
@@ -1608,3 +2006,5 @@ Example:
 telemetry-reset
 OK
 ```
+
+

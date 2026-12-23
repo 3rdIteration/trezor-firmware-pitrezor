@@ -1,59 +1,45 @@
-use core::{
-    cell::{RefCell, RefMut},
-    convert::{TryFrom, TryInto},
-    marker::PhantomData,
-    ops::{Deref, DerefMut},
-};
-use num_traits::FromPrimitive;
+use core::cell::{RefCell, RefMut};
+use core::convert::{TryFrom, TryInto};
+use core::marker::PhantomData;
+use core::ops::{Deref, DerefMut};
 
-#[cfg(feature = "touch")]
-use crate::ui::{event::TouchEvent, geometry::Direction};
+use num_traits::FromPrimitive;
 #[cfg(feature = "touch")]
 use num_traits::ToPrimitive;
+use sys::time::Duration;
 
+use super::base::{Layout, LayoutState, PaintOutOfBounds};
+use crate::maybe_trace::MaybeTrace;
+use crate::micropython::buffer::StrBuffer;
+use crate::micropython::gc::{self, Gc, GcBox};
+use crate::micropython::macros::{
+    obj_dict, obj_fn_1, obj_fn_2, obj_fn_3, obj_fn_var, obj_map, obj_type,
+};
+use crate::micropython::map::Map;
+use crate::micropython::obj::{Obj, ObjBase};
+use crate::micropython::qstr::Qstr;
+use crate::micropython::simple_type::SimpleTypeObj;
+use crate::micropython::typ::{FullType, Type};
+use crate::micropython::{util, Error};
+#[cfg(feature = "button")]
+use crate::trezorhal::button::{PhysicalButton, PhysicalButtonEvent};
+use crate::ui::button_request::ButtonRequest;
+use crate::ui::component::base::{AttachType, ParamsObj, TimerToken};
+use crate::ui::component::{Component, Event, EventCtx, Never};
+use crate::ui::display::{self, Color};
 #[cfg(feature = "ble")]
 use crate::ui::event::BLEEvent;
-
 #[cfg(feature = "button")]
-use crate::{
-    trezorhal::button::{PhysicalButton, PhysicalButtonEvent},
-    ui::event::ButtonEvent,
-};
-
+use crate::ui::event::ButtonEvent;
 #[cfg(feature = "power_manager")]
 use crate::ui::event::PMEvent;
-
-use super::base::{Layout, LayoutState};
-use crate::{
-    error::Error,
-    maybe_trace::MaybeTrace,
-    micropython::{
-        buffer::StrBuffer,
-        gc::{self, Gc, GcBox},
-        macros::{obj_dict, obj_fn_1, obj_fn_2, obj_fn_3, obj_fn_var, obj_map, obj_type},
-        map::Map,
-        obj::{Obj, ObjBase},
-        qstr::Qstr,
-        simple_type::SimpleTypeObj,
-        typ::Type,
-        util,
-    },
-    time::Duration,
-    ui::{
-        button_request::ButtonRequest,
-        component::{
-            base::{AttachType, TimerToken},
-            Component, Event, EventCtx, Never,
-        },
-        display::{self, Color},
-        event::USBEvent,
-        shape::render_on_display,
-        CommonUI, ModelUI,
-    },
-};
-
+use crate::ui::event::USBEvent;
+use crate::ui::shape::render_on_display;
 #[cfg(any(feature = "rgb_led", feature = "ui_debug"))]
 use crate::ui::shape::Renderer;
+#[cfg(feature = "touch")]
+use crate::ui::{event::TouchEvent, geometry::Direction};
+use crate::ui::{CommonUI, ModelUI};
 
 impl AttachType {
     fn to_obj(self) -> Obj {
@@ -82,7 +68,7 @@ impl AttachType {
     }
 }
 
-static ATTACH_TYPE: Type = obj_type! {
+static ATTACH_TYPE: FullType = obj_type! {
     name: Qstr::MP_QSTR_AttachType,
     locals: &obj_dict!(obj_map! {
         Qstr::MP_QSTR_INITIAL => Obj::small_int(0u16),
@@ -129,10 +115,12 @@ where
     }
 }
 
-impl<T> Layout<Result<Obj, Error>> for RootComponent<T, ModelUI>
+impl<T> Layout for RootComponent<T, ModelUI>
 where
     T: Component + ComponentMsgObj,
 {
+    type Value = Result<Obj, Error>;
+
     fn place(&mut self) {
         self.inner.place(ModelUI::SCREEN);
     }
@@ -148,11 +136,11 @@ where
         }
     }
 
-    fn value(&self) -> Option<&Result<Obj, Error>> {
-        self.returned_value.as_ref()
+    fn take_value(&mut self) -> Option<Self::Value> {
+        self.returned_value.take()
     }
 
-    fn paint(&mut self) -> Result<(), Error> {
+    fn paint(&mut self) -> Result<(), PaintOutOfBounds> {
         #[cfg(feature = "ui_debug")]
         let mut overflow: bool = false;
         render_on_display(None, Some(Color::black()), |target| {
@@ -182,8 +170,8 @@ where
     }
 }
 
-pub trait LayoutMaybeTrace: Layout<Result<Obj, Error>> + MaybeTrace {}
-impl<T> LayoutMaybeTrace for T where T: Layout<Result<Obj, Error>> + MaybeTrace {}
+pub trait LayoutMaybeTrace: Layout<Value = Result<Obj, Error>> + MaybeTrace {}
+impl<T> LayoutMaybeTrace for T where T: Layout<Value = Result<Obj, Error>> + MaybeTrace {}
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "debug", derive(ufmt::derive::uDebug))]
@@ -210,7 +198,10 @@ struct LayoutObjInner {
     repaint: Repaint,
     transition_out: AttachType,
     button_request: Option<ButtonRequest>,
+    params_requested: bool,
 }
+
+const NO_LAYOUT: Error = Error::RuntimeError(c"No layout");
 
 impl LayoutObjInner {
     /// Create a new `LayoutObj`, wrapping a root component.
@@ -226,10 +217,11 @@ impl LayoutObjInner {
             repaint: Repaint::Full,
             transition_out: AttachType::Initial,
             button_request: None,
+            params_requested: false,
         };
 
         // invoke the initial placement
-        new.root_mut().place();
+        new.root_mut()?.place();
         // cause a repaint pass to update the number of pages
         let msg = new.obj_event(Event::RequestPaint);
         assert!(matches!(msg, Ok(s) if s == Obj::const_none()));
@@ -247,22 +239,23 @@ impl LayoutObjInner {
         self.timer_fn = timer_fn;
     }
 
-    fn root(&self) -> &impl Deref<Target = dyn LayoutMaybeTrace> {
-        unwrap!(self.root.as_ref())
+    fn root(&self) -> Result<&impl Deref<Target = dyn LayoutMaybeTrace>, Error> {
+        self.root.as_ref().ok_or(NO_LAYOUT)
     }
 
-    fn root_mut(&mut self) -> &mut impl DerefMut<Target = dyn LayoutMaybeTrace> {
-        unwrap!(self.root.as_mut())
+    fn root_mut(&mut self) -> Result<&mut impl DerefMut<Target = dyn LayoutMaybeTrace>, Error> {
+        self.root.as_mut().ok_or(NO_LAYOUT)
     }
 
-    fn obj_request_repaint(&mut self) {
+    fn obj_request_repaint(&mut self) -> Result<(), Error> {
         self.repaint = Repaint::Full;
         let mut event_ctx = EventCtx::new();
-        let paint_msg = self.root_mut().event(&mut event_ctx, Event::RequestPaint);
+        let paint_msg = self.root_mut()?.event(&mut event_ctx, Event::RequestPaint);
         // paint_msg must not change the state
         assert!(paint_msg.is_none());
         // there must be no timers set
         assert!(event_ctx.pop_timer().is_none());
+        Ok(())
     }
 
     /// Run an event pass over the component tree. After the traversal, any
@@ -270,7 +263,7 @@ impl LayoutObjInner {
     /// in case the timer callback raises or one of the components returns
     /// an error, `Ok` with the message otherwise.
     fn obj_event(&mut self, event: Event) -> Result<Obj, Error> {
-        let root = unwrap!(self.root.as_mut());
+        let root = self.root.as_mut().ok_or(NO_LAYOUT)?;
 
         // Get the event context ready for a new event
         self.event_ctx.clear();
@@ -279,7 +272,7 @@ impl LayoutObjInner {
         let msg = root.event(&mut self.event_ctx, event);
 
         match msg {
-            Some(LayoutState::Done) => return Ok(msg.into()), // short-circuit
+            Some(LayoutState::Done) => return msg.try_into(), // short-circuit
             Some(LayoutState::Attached(br)) => {
                 assert!(self.button_request.is_none());
                 self.button_request = br;
@@ -295,7 +288,7 @@ impl LayoutObjInner {
 
         // Check if we should repaint next time
         if self.event_ctx.needs_repaint_root() {
-            self.obj_request_repaint();
+            self.obj_request_repaint()?;
         } else if self.event_ctx.needs_repaint() && self.repaint == Repaint::None {
             self.repaint = Repaint::Partial;
         }
@@ -319,7 +312,13 @@ impl LayoutObjInner {
             self.page_count = count;
         }
 
-        Ok(msg.into())
+        // Remember a request for fresh construction parameters, to be picked up by
+        // the application layer after this event is handled.
+        if self.event_ctx.params_requested() {
+            self.params_requested = true;
+        }
+
+        msg.try_into()
     }
 
     /// Run a paint pass over the component tree. Returns true if any component
@@ -329,7 +328,8 @@ impl LayoutObjInner {
 
         if self.repaint != Repaint::None {
             self.repaint = Repaint::None;
-            self.root_mut().paint().map(|_| true)
+            self.root_mut()?.paint().map_err(|_| Error::OutOfRange)?;
+            Ok(true)
         } else {
             Ok(false)
         }
@@ -339,7 +339,7 @@ impl LayoutObjInner {
     /// with each piece of tracing information. Panics in case the callback
     /// raises an exception.
     #[cfg(feature = "ui_debug")]
-    fn obj_trace(&self, callback: Obj) {
+    fn obj_trace(&self, callback: Obj) -> Result<(), Error> {
         use crate::trace::JsonTracer;
 
         let mut tracer = JsonTracer::new(|text: &str| {
@@ -354,9 +354,9 @@ impl LayoutObjInner {
         // to claim that it implements `Trace`, and we also can't upcast it to
         // `&dyn Trace` because trait upcasting is unstable.
         // Luckily, calling `root.trace()` works perfectly fine in spite of the above.)
-        tracer.root(&|t| {
-            self.root().trace(t);
-        });
+        let root = self.root()?;
+        tracer.root(&|t| root.trace(t));
+        Ok(())
     }
 
     fn obj_page_count(&self) -> Obj {
@@ -366,18 +366,41 @@ impl LayoutObjInner {
     fn obj_button_request(&mut self) -> Result<Obj, Error> {
         match self.button_request.take() {
             None => Ok(Obj::const_none()),
-            Some(ButtonRequest { code, name }) => (code.num().into(), name.try_into()?).try_into(),
+            Some(ButtonRequest { code, name }) => (code.num(), name).try_into(),
         }
+    }
+
+    /// Whether a component is waiting for fresh construction parameters.
+    ///
+    /// The request stays pending until `obj_update_params` serves it, so a
+    /// layout that asks while no parameters can be supplied keeps asking.
+    fn obj_needs_params_refresh(&self) -> Obj {
+        self.params_requested.into()
+    }
+
+    fn obj_update_params(&mut self, params: Obj) -> Result<Obj, Error> {
+        // A component may ask for another round while handling `UpdateParams`,
+        // and `obj_event` raises the flag at the end of the pass - so the
+        // pending request is cleared before the event is sent.
+        let pending = core::mem::replace(&mut self.params_requested, false);
+
+        let result = self.obj_event(Event::UpdateParams(ParamsObj::new(params)));
+
+        if result.is_err() {
+            // The pass did not complete, so the parameters were never delivered.
+            // Leave the request standing rather than dropping it silently.
+            self.params_requested = pending;
+        }
+        result
     }
 
     fn obj_get_transition_out(&self) -> Obj {
         self.transition_out.to_obj()
     }
 
-    fn obj_return_value(&self) -> Result<Obj, Error> {
-        self.root()
-            .value()
-            .cloned()
+    fn obj_return_value(&mut self) -> Result<Obj, Error> {
+        self.root_mut()?
+            .take_value()
             .unwrap_or(Ok(Obj::const_none()))
     }
 }
@@ -399,12 +422,12 @@ impl LayoutObj {
         }
     }
 
-    fn inner_mut(&self) -> RefMut<LayoutObjInner> {
+    fn inner_mut(&self) -> RefMut<'_, LayoutObjInner> {
         self.inner.borrow_mut()
     }
 
     fn obj_type() -> &'static Type {
-        static TYPE: Type = obj_type! {
+        static TYPE: FullType = obj_type! {
             name: Qstr::MP_QSTR_LayoutObj,
             locals: &obj_dict!(obj_map! {
                 Qstr::MP_QSTR_attach_timer_fn => obj_fn_3!(ui_layout_attach_timer_fn).as_obj(),
@@ -421,8 +444,14 @@ impl LayoutObj {
                 Qstr::MP_QSTR___del__ => obj_fn_1!(ui_layout_delete).as_obj(),
                 Qstr::MP_QSTR_page_count => obj_fn_1!(ui_layout_page_count).as_obj(),
                 Qstr::MP_QSTR_button_request => obj_fn_1!(ui_layout_button_request).as_obj(),
+                Qstr::MP_QSTR_needs_params_refresh => obj_fn_1!(ui_layout_needs_params_refresh).as_obj(),
+                Qstr::MP_QSTR_update_params => obj_fn_2!(ui_layout_update_params).as_obj(),
                 Qstr::MP_QSTR_get_transition_out => obj_fn_1!(ui_layout_get_transition_out).as_obj(),
                 Qstr::MP_QSTR_return_value => obj_fn_1!(ui_layout_return_value).as_obj(),
+
+                // Allow using LayoutObj as context manager for explicit deallocation.
+                Qstr::MP_QSTR___enter__ => obj_fn_1!(ui_layout_enter).as_obj(),
+                Qstr::MP_QSTR___exit__ => obj_fn_var!(4, 4, ui_layout_exit).as_obj(),
             }),
         };
         &TYPE
@@ -542,7 +571,7 @@ extern "C" fn ui_layout_button_event(n_args: usize, args: *const Obj) -> Obj {
         let event_type = unwrap!(PhysicalButtonEvent::from_u8(event_type_num));
         let button = unwrap!(PhysicalButton::from_u8(button_num));
 
-        let event = ButtonEvent::new(event_type, button)?;
+        let event = ButtonEvent::new(event_type, button);
         let msg = this.inner_mut().obj_event(Event::Button(event))?;
         Ok(msg)
     };
@@ -635,11 +664,11 @@ extern "C" fn ui_layout_timer(this: Obj, token: Obj) -> Obj {
 extern "C" fn ui_layout_paint(this: Obj) -> Obj {
     let block = || {
         let this: Gc<LayoutObj> = this.try_into()?;
-        let painted = this.inner_mut().obj_paint_if_requested();
-        if painted? {
+        let painted = this.inner_mut().obj_paint_if_requested()?;
+        if painted {
             display::refresh();
         }
-        Ok(painted?.into())
+        Ok(painted.into())
     };
     unsafe { util::try_or_raise(block) }
 }
@@ -647,7 +676,7 @@ extern "C" fn ui_layout_paint(this: Obj) -> Obj {
 extern "C" fn ui_layout_request_complete_repaint(this: Obj) -> Obj {
     let block = || {
         let this: Gc<LayoutObj> = this.try_into()?;
-        this.inner_mut().obj_request_repaint();
+        this.inner_mut().obj_request_repaint()?;
         Ok(Obj::const_none())
     };
     unsafe { util::try_or_raise(block) }
@@ -667,6 +696,24 @@ extern "C" fn ui_layout_button_request(this: Obj) -> Obj {
         let this: Gc<LayoutObj> = this.try_into()?;
         let button_request = this.inner_mut().obj_button_request();
         button_request
+    };
+    unsafe { util::try_or_raise(block) }
+}
+
+extern "C" fn ui_layout_needs_params_refresh(this: Obj) -> Obj {
+    let block = || {
+        let this: Gc<LayoutObj> = this.try_into()?;
+        let requested = this.inner_mut().obj_needs_params_refresh();
+        Ok(requested)
+    };
+    unsafe { util::try_or_raise(block) }
+}
+
+extern "C" fn ui_layout_update_params(this: Obj, params: Obj) -> Obj {
+    let block = || {
+        let this: Gc<LayoutObj> = this.try_into()?;
+        let msg = this.inner_mut().obj_update_params(params);
+        msg
     };
     unsafe { util::try_or_raise(block) }
 }
@@ -699,7 +746,7 @@ pub extern "C" fn ui_debug_layout_type() -> &'static Type {
 extern "C" fn ui_layout_trace(this: Obj, callback: Obj) -> Obj {
     let block = || {
         let this: Gc<LayoutObj> = this.try_into()?;
-        this.inner_mut().obj_trace(callback);
+        this.inner_mut().obj_trace(callback)?;
         Ok(Obj::const_none())
     };
     unsafe { util::try_or_raise(block) }
@@ -717,4 +764,29 @@ extern "C" fn ui_layout_delete(this: Obj) -> Obj {
         Ok(Obj::const_none())
     };
     unsafe { util::try_or_raise(block) }
+}
+
+extern "C" fn ui_layout_enter(this: Obj) -> Obj {
+    let block = || {
+        let obj: Gc<LayoutObj> = this.try_into()?;
+        // Raise an exception if the root layout has been already dropped.
+        obj.inner_mut()
+            .root
+            .as_ref()
+            .ok_or(Error::RuntimeError(c"No root layout on enter"))?;
+        Ok(this)
+    };
+    unsafe { util::try_or_raise(block) }
+}
+
+extern "C" fn ui_layout_exit(n_args: usize, args: *const Obj) -> Obj {
+    let block = |args: &[Obj], _kwargs: &Map| {
+        if args.len() != 4 {
+            return Err(Error::TypeError);
+        }
+        let this: Gc<LayoutObj> = args[0].try_into()?;
+        this.inner_mut().obj_delete();
+        Ok(Obj::const_none())
+    };
+    unsafe { util::try_with_args_and_kwargs(n_args, args, &Map::EMPTY, block) }
 }

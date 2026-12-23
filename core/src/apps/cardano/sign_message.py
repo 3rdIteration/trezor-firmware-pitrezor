@@ -6,8 +6,9 @@ from trezor.wire.context import call as ctx_call
 
 from apps.cardano.helpers.credential import Credential
 from apps.cardano.helpers.paths import SCHEMA_MINT, SCHEMA_PUBKEY
-from apps.cardano.helpers.utils import derive_public_key, is_printable_ascii
+from apps.cardano.helpers.utils import derive_public_key, validate_network_info
 from apps.common import cbor
+from apps.common.signverify import is_printable_ascii
 
 from . import addresses, seed
 
@@ -46,6 +47,7 @@ async def _validate_message_init(
             raise ProcessError(
                 "Must specify network_id and protocol_magic if using address_parameters"
             )
+        validate_network_info(msg.network_id, msg.protocol_magic)
         addresses.validate_message_address_parameters(msg.address_parameters)
 
     await _validate_message_signing_path(msg.signing_path, keychain)

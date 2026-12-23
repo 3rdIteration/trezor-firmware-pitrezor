@@ -30,10 +30,6 @@
 
 #include <sys/bootargs.h>
 
-void bootargs_set(boot_command_t command, const void *args, size_t args_size) {
-  smcall_invoke3(command, (uint32_t)args, args_size, SMCALL_BOOTARGS_SET);
-}
-
 void bootargs_get_args(boot_args_t *args) {
   smcall_invoke1((uint32_t)args, SMCALL_BOOTARGS_GET_ARGS);
 }
@@ -71,38 +67,37 @@ void get_boardloader_version(boardloader_version_t *version) {
 
 void reboot_to_bootloader(void) {
   smcall_invoke0(SMCALL_REBOOT_TO_BOOTLOADER);
-  while (1)
-    ;
+  while (1);
+}
+
+void reboot_and_connect(void) {
+  smcall_invoke0(SMCALL_REBOOT_AND_CONNECT);
+  while (1);
 }
 
 void reboot_and_upgrade(const uint8_t hash[32]) {
   smcall_invoke1((uint32_t)hash, SMCALL_REBOOT_AND_UPGRADE);
-  while (1)
-    ;
+  while (1);
 }
 
 void reboot_device(void) {
   smcall_invoke0(SMCALL_REBOOT_DEVICE);
-  while (1)
-    ;
+  while (1);
 }
 
 void reboot_or_halt_after_rsod(void) {
   smcall_invoke0(SMCALL_REBOOT_DEVICE);
-  while (1)
-    ;
+  while (1);
 }
 
 void reboot_to_off(void) {
   smcall_invoke0(SMCALL_REBOOT_TO_OFF);
-  while (1)
-    ;
+  while (1);
 }
 
 void reboot_with_rsod(const systask_postmortem_t *pminfo) {
   smcall_invoke1((uint32_t)pminfo, SMCALL_REBOOT_WITH_RSOD);
-  while (1)
-    ;
+  while (1);
 }
 
 // =============================================================================
@@ -146,6 +141,7 @@ bool unit_properties_get_sn(uint8_t *device_sn, size_t max_device_sn_size,
 // secret.h
 // =============================================================================
 
+#ifdef USE_SECRET
 #ifdef LOCKABLE_BOOTLOADER
 
 #include <sec/secret.h>
@@ -155,6 +151,7 @@ secbool secret_bootloader_locked(void) {
 }
 
 #endif  // LOCKABLE_BOOTLOADER
+#endif
 
 // =============================================================================
 // random_delays.h
@@ -205,7 +202,7 @@ void optiga_init_and_configure(void) {
   smcall_invoke0(SMCALL_OPTIGA_INIT_AND_CONFIGURE);
 }
 
-#if PYOPT == 0
+#if USE_OPTIGA_TESTING
 void optiga_set_sec_max(void) { smcall_invoke0(SMCALL_OPTIGA_SET_SEC_MAX); }
 
 #endif
@@ -216,12 +213,40 @@ void optiga_set_sec_max(void) { smcall_invoke0(SMCALL_OPTIGA_SET_SEC_MAX); }
 // secret_keys.h
 // =============================================================================
 
+#ifdef USE_SECRET_KEYS
 #include <sec/secret_keys.h>
 
-secbool secret_key_delegated_identity(uint8_t dest[ECDSA_PRIVATE_KEY_SIZE]) {
-  return (secbool)smcall_invoke1((uint32_t)dest,
+secbool secret_key_delegated_identity(uint16_t rotation_index,
+                                      uint8_t dest[ECDSA_PRIVATE_KEY_SIZE]) {
+  return (secbool)smcall_invoke2(rotation_index, (uint32_t)dest,
                                  SMCALL_SECRET_KEYS_GET_DELEGATED_IDENTITY_KEY);
 }
+
+#endif
+
+#ifdef USE_MCU_ATTESTATION
+#include <sec/mcu_attestation.h>
+
+secbool mcu_attestation_cert_size(size_t *cert_size) {
+  return (secbool)smcall_invoke1((uint32_t)cert_size,
+                                 SMCALL_MCU_ATTESTATION_CERT_SIZE);
+}
+
+secbool mcu_attestation_cert_read(uint8_t *cert, size_t max_cert_size,
+                                  size_t *cert_size) {
+  return (secbool)smcall_invoke3((uint32_t)cert, (uint32_t)max_cert_size,
+                                 (uint32_t)cert_size,
+                                 SMCALL_MCU_ATTESTATION_CERT_READ);
+}
+
+secbool mcu_attestation_sign(const uint8_t *challenge, size_t challenge_size,
+                             uint8_t signature[MCU_ATTESTATION_SIG_SIZE]) {
+  return (secbool)smcall_invoke3((uint32_t)challenge, (uint32_t)challenge_size,
+                                 (uint32_t)signature,
+                                 SMCALL_MCU_ATTESTATION_SIGN);
+}
+
+#endif  // USE_MCU_ATTESTATION
 
 // =============================================================================
 // storage.h
@@ -319,9 +344,8 @@ void rng_fill_buffer(void *buffer, size_t buffer_size) {
   smcall_invoke2((uint32_t)buffer, buffer_size, SMCALL_RNG_FILL_BUFFER);
 }
 
-bool rng_fill_buffer_strong(void *buffer, size_t buffer_size) {
-  return (bool)smcall_invoke2((uint32_t)buffer, buffer_size,
-                              SMCALL_RNG_FILL_BUFFER_STRONG);
+void rng_fill_buffer_strong(void *buffer, size_t buffer_size) {
+  smcall_invoke2((uint32_t)buffer, buffer_size, SMCALL_RNG_FILL_BUFFER_STRONG);
 }
 
 // =============================================================================
@@ -330,21 +354,24 @@ bool rng_fill_buffer_strong(void *buffer, size_t buffer_size) {
 
 #include <sec/fwutils.h>
 
-secbool firmware_get_vendor(char *buff, size_t buff_size) {
-  return smcall_invoke2((uint32_t)buff, buff_size, SMCALL_FIRMWARE_GET_VENDOR);
+ts_t firmware_get_vendor(char *buff, size_t buff_size) {
+  return ts_make(
+      smcall_invoke2((uint32_t)buff, buff_size, SMCALL_FIRMWARE_GET_VENDOR));
 }
 
-int firmware_hash_start(const uint8_t *challenge, size_t challenge_len) {
-  return (int)smcall_invoke2((uint32_t)challenge, challenge_len,
-                             SMCALL_FIRMWARE_HASH_START);
+ts_t firmware_hash_start(const uint8_t *challenge, size_t challenge_len) {
+  return ts_make(smcall_invoke2((uint32_t)challenge, challenge_len,
+                                SMCALL_FIRMWARE_HASH_START));
 }
 
-int firmware_hash_continue(uint8_t *hash, size_t hash_len) {
-  return (int)smcall_invoke2((uint32_t)hash, hash_len,
-                             SMCALL_FIRMWARE_HASH_CONTINUE);
+ts_t firmware_hash_continue(firmware_hash_t *hash, int32_t *progress) {
+  return ts_make(smcall_invoke2((uint32_t)hash, (uint32_t)progress,
+                                SMCALL_FIRMWARE_HASH_CONTINUE));
 }
 
 #ifdef USE_TROPIC
+
+#include <sec/tropic.h>
 
 bool tropic_ping(const uint8_t *msg_in, uint8_t *msg_out, uint16_t msg_len) {
   return (bool)smcall_invoke3((uint32_t)msg_in, (uint32_t)msg_out, msg_len,
@@ -365,6 +392,15 @@ bool tropic_ecc_sign(uint16_t key_slot_index, const uint8_t *dig,
 bool tropic_data_read(uint16_t udata_slot, uint8_t *data, uint16_t *size) {
   return (bool)smcall_invoke3((uint32_t)udata_slot, (uint32_t)data,
                               (uint32_t)size, SMCALL_TROPIC_DATA_READ);
+}
+
+secbool tropic_ensure_fw_updated(void) {
+  return (secbool)smcall_invoke0(SMCALL_TROPIC_ENSURE_FW_UPDATED);
+}
+
+tropic_fw_update_state_t tropic_get_update_state(void) {
+  return (tropic_fw_update_state_t)smcall_invoke0(
+      SMCALL_TROPIC_GET_UPDATE_STATE);
 }
 
 #endif
@@ -395,7 +431,7 @@ bool backup_ram_write(uint16_t key, backup_ram_item_type_t type,
 
 #endif  // USE_BACKUP_RAM
 
-#ifdef USE_NRF
+#ifdef USE_NRF_AUTH
 
 #include <sec/secret.h>
 
@@ -433,5 +469,21 @@ bool telemetry_get(telemetry_data_t *out) {
 }
 
 #endif
+
+// =============================================================================
+// mldsa44.h
+// =============================================================================
+
+#ifdef USE_MLDSA44
+
+#include <sec/mldsa44.h>
+
+ts_t mldsa44_verify(const mldsa44_signature_t *sig, const void *m, size_t mlen,
+                    const mldsa44_public_key_t *pk, secbool *valid) {
+  return ts_make(smcall_invoke5((uint32_t)sig, (uint32_t)m, mlen, (uint32_t)pk,
+                                (uint32_t)valid, SMCALL_MLDSA44_VERIFY));
+}
+
+#endif  // USE_MLDSA44
 
 #endif  // defined(KERNEL) && defined(USE_SECMON_LAYOUT)

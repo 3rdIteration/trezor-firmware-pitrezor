@@ -33,11 +33,11 @@ from pathlib import Path
 import click
 from typing_extensions import Self
 
-from .. import exceptions, messages, protocol_v1, transport, ui
+from .. import exceptions, messages, protocol_v1, transport
 from ..client import AppManifest, PassphraseSetting, Session, TrezorClient, get_client
 from ..thp import client as thp_client
 from ..transport import Transport
-from . import credentials
+from . import credentials, ui
 
 LOG = logging.getLogger(__name__)
 
@@ -53,10 +53,7 @@ if t.TYPE_CHECKING:
 
 
 class ChoiceType(click.Choice):
-
-    def __init__(
-        self, typemap: t.Dict[str, t.Any], case_sensitive: bool = True
-    ) -> None:
+    def __init__(self, typemap: dict[str, t.Any], case_sensitive: bool = True) -> None:
         super().__init__(list(typemap.keys()))
         self.case_sensitive = case_sensitive
         if case_sensitive:
@@ -169,7 +166,7 @@ class SessionIdentifier:
 
     def to_session_str(self) -> str:
         session_str_plain = json.dumps(dataclasses.asdict(self))
-        LOG.info(f"Decoded ession string: {session_str_plain}")
+        LOG.info(f"Decoded session string: {session_str_plain}")
         return base64.b64encode(session_str_plain.encode()).decode()
 
     def resume(self, client: TrezorClient) -> Session:
@@ -198,7 +195,6 @@ class TrezorConnection:
     _features: messages.Features | None = None
     _version: tuple[int, int, int] | None = None
     _transport: Transport | None = None
-    _standard_session: Session | None = None
 
     def __init__(
         self,
@@ -212,12 +208,20 @@ class TrezorConnection:
     ) -> None:
         self.session_str = session_str
 
-        if session_str is None:
+        decoded_session = None
+        if session_str is not None:
+            try:
+                decoded_session = SessionIdentifier.from_session_str(session_str)
+            except Exception:
+                LOG.warning("Failed to decode session string, not resuming.")
+                LOG.debug("Exception details:", exc_info=True)
+
+        if decoded_session is None:
             self.session = None
             self.path = path
         else:
-            self.session = SessionIdentifier.from_session_str(session_str)
-            if path is not None and self.session.path != path:
+            self.session = decoded_session
+            if path is not None and decoded_session.path != path:
                 click.echo("Attempting to resume a session on a different device.")
                 click.echo(
                     "Hint: omit -p or unset TREZOR_PATH to use the appropriate device for this session."
@@ -229,7 +233,7 @@ class TrezorConnection:
                 raise click.ClickException(
                     "Session path does not match the provided path"
                 )
-            self.path = self.session.path
+            self.path = decoded_session.path
 
         self.passphrase_source = passphrase_source
         self.script = script
@@ -244,36 +248,12 @@ class TrezorConnection:
             self.app.button_callback = click_ui.button_request
             self.app.pin_callback = click_ui.get_pin
 
-    def ensure_unlocked(self) -> None:
-        """Ensure that the device is unlocked.
-
-        Separate from `client.ensure_unlocked()` because we want to reuse the
-        standard session.
-        """
-        with self.client_context() as client:
-            if not client.features.initialized:
-                # uninitialized device cannot be locked
-                return
-            # query the standard session instead
-            self.standard_session.ensure_unlocked()
-
-    @property
-    def standard_session(self) -> Session:
-        if self._standard_session is None:
-            with self.client_context() as client:
-                self._standard_session = client.get_session(
-                    passphrase=PassphraseSetting.STANDARD_WALLET
-                )
-        # seems to be a weird typechecker limitation that it still thinks that
-        # session could be None here
-        return self._standard_session  # type: ignore ["None" is not assignable]
-
     @property
     def features(self) -> messages.Features:
         if self._features is None:
-            self.ensure_unlocked()
-            assert self._client is not None  # after ensure_unlocked
-            self._features = self._client.features
+            with self.client_context() as client:
+                client.ensure_unlocked()
+                self._features = client.features
         return self._features
 
     @property
@@ -300,6 +280,15 @@ class TrezorConnection:
         assert self._transport is not None
         record_screen(self._transport, self.record_dir if start else None)
 
+    def is_present(self) -> bool:
+        """Whether the device enumerates right now, without opening it (opening
+        would claim the interface and toggle screen recording)."""
+        try:
+            self._get_transport()
+            return True
+        except click.ClickException:
+            return False
+
     def open(self) -> None:
         if self._transport is None:
             self._transport = self._get_transport()
@@ -314,19 +303,25 @@ class TrezorConnection:
         self._client = None
         self._features = None
         self._version = None
-        self._standard_session = None
 
-    def _passphrase_source_resolved(self) -> PassphraseSource:
+    def _passphrase_source_resolved(
+        self, prompt_passphrase: bool = True
+    ) -> PassphraseSource:
         """Resolve PassphraseSource.AUTO to a concrete PassphraseSource.
 
         Assumes that `self.features` is already populated.
 
         Returns:
+        * `PassphraseSource.EMPTY` if `prompt_passphrase` is False, indicating that
+           the caller does not ask for passphrase entry.
         * `self.passphrase_source` if it is not `PassphraseSource.AUTO`
         * `PassphraseSource.EMPTY` if passphrase protection is disabled
         * `PassphraseSource.DEVICE` if passphrase entry is supported
         * `PassphraseSource.PROMPT` otherwise
         """
+        if not prompt_passphrase:
+            return PassphraseSource.EMPTY
+
         if (
             not self.features.passphrase_protection
             and not self.passphrase_source.ok_if_disabled()
@@ -343,14 +338,14 @@ class TrezorConnection:
 
     def get_session(
         self,
-        use_passphrase: bool = True,
+        prompt_passphrase: bool = True,
         seedless: bool = False,
         derive_cardano: bool = False,
     ) -> Session:
         """Get a session from this connection.
 
         Arguments:
-        - use_passphrase: if True, user should get a passphrase prompt
+        - prompt_passphrase: if True, user should get a passphrase prompt
           (either on host or on device)
         - seedless: if True, create a session without a derived seed
         - derive_cardano: whether to derive a Cardano session
@@ -361,14 +356,8 @@ class TrezorConnection:
         if seedless:
             return client.get_session(passphrase=None)
 
-        passphrase_source = self._passphrase_source_resolved()
-
-        # if empty passphrase is requested, do not try to resume and just use
-        # the standard session that we already have
-        if not use_passphrase or passphrase_source == PassphraseSource.EMPTY:
-            return self.standard_session
-
-        # Try resume session from id
+        # Try to resume session from id first. A previous `get-session` call might have
+        # derived an unlocked session for us already.
         if self.session is not None:
             try:
                 return self.session.resume(client)
@@ -376,11 +365,16 @@ class TrezorConnection:
                 LOG.error("Failed to resume session", exc_info=True)
                 raise
 
-        # if all else fails, allocate a new session
-        return self.get_new_session(derive_cardano=derive_cardano)
+        # nothing to resume, allocate a new session
+        return self.get_new_session(
+            prompt_passphrase=prompt_passphrase, derive_cardano=derive_cardano
+        )
 
     def get_new_session(
-        self, derive_cardano: bool = False, randomize_id: bool = False
+        self,
+        prompt_passphrase: bool = True,
+        derive_cardano: bool = False,
+        randomize_id: bool = False,
     ) -> Session:
         """Allocate a new session.
 
@@ -401,7 +395,7 @@ class TrezorConnection:
                 random_value = random.randint(128, 255)
             client._session_id_counter = random_value - 1
 
-        passphrase_source = self._passphrase_source_resolved()
+        passphrase_source = self._passphrase_source_resolved(prompt_passphrase)
         if passphrase_source == PassphraseSource.EMPTY:
             return client.get_session(
                 passphrase=PassphraseSetting.STANDARD_WALLET,
@@ -424,15 +418,7 @@ class TrezorConnection:
 
     def _get_transport(self) -> Transport:
         try:
-            # look for transport without prefix search
-            return transport.get_transport(self.path, prefix_search=False)
-        except Exception:
-            # most likely not found. try again below.
-            pass
-
-        # look for transport with prefix search
-        try:
-            return transport.get_transport(self.path, prefix_search=True)
+            return transport._get_transport_prefer_full(self.path)
         except Exception:
             if self.path:
                 raise click.ClickException(
@@ -451,6 +437,8 @@ class TrezorConnection:
             )
             if credential is not None:
                 self.credentials.add(credential)
+
+        client.pairing.finish()
 
         return client
 
@@ -509,13 +497,13 @@ class TrezorConnection:
     def session_context(
         self,
         *,
-        use_passphrase: bool = True,
+        prompt_passphrase: bool = True,
         derive_cardano: bool = False,
         seedless: bool = False,
     ) -> t.Generator[Session, None, None]:
         yield from self._connection_context(
             self.get_session,
-            use_passphrase=use_passphrase,
+            prompt_passphrase=prompt_passphrase,
             derive_cardano=derive_cardano,
             seedless=seedless,
         )
@@ -554,7 +542,7 @@ def with_session(
     """Provides a Click command with parameter `session=obj.get_session(...)`
     based on the parameters provided:
 
-    * if `passphrase` is set to False, a standard wallet is always used for this session
+    * if `passphrase` is set to False, the user will not be prompted for a passphrase
     * if `cardano` is set to True, Cardano-specific operations are enabled for this session
     * if `seedless` is set to True, a seedless session is used for this session
 
@@ -563,15 +551,15 @@ def with_session(
 
     def decorator(
         func: FuncWithSession,
-    ) -> "t.Callable[P, R]":
+    ) -> t.Callable[P, R]:
 
         @click.pass_obj
         @functools.wraps(func)
         def function_with_session(
-            obj: TrezorConnection, *args: "P.args", **kwargs: "P.kwargs"
-        ) -> "R":
+            obj: TrezorConnection, *args: P.args, **kwargs: P.kwargs
+        ) -> R:
             with obj.session_context(
-                use_passphrase=passphrase,
+                prompt_passphrase=passphrase,
                 derive_cardano=cardano,
                 seedless=seedless,
             ) as session:
@@ -632,7 +620,7 @@ class AliasedGroup(click.Group):
 
     def __init__(
         self,
-        aliases: t.Dict[str, click.Command] | None = None,
+        aliases: dict[str, click.Command] | None = None,
         *args: t.Any,
         **kwargs: t.Any,
     ) -> None:

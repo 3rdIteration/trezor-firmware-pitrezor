@@ -10,9 +10,10 @@ import os
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Callable, Iterator
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, Callable, Iterator, TextIO, cast
+from typing import Any, TextIO, cast
 
 import click
 
@@ -20,8 +21,14 @@ import coin_info
 from coin_info import Coin, CoinBuckets, Coins, CoinsInfo, FidoApps, SupportInfo
 
 DEFINITIONS_TIMESTAMP_PATH = (
-    coin_info.DEFS_DIR / "ethereum" / "released-definitions-timestamp.txt"
+    coin_info.DEFS_DIR / "ethereum" / "released-definitions-timestamp.json"
 )
+# Definitions format versions, kept in sync with ACTIVE_VERSIONS in
+# trezor/definitions. When a version is retired there, prune it here too,
+# otherwise MIN_DATA_VERSION for that version would freeze at its stale
+# timestamp.
+DEFINITIONS_FORMAT_VERSIONS: tuple[int, ...] = (1, 2)
+DEFINITIONS_METADATA_URL_TEMPLATE = "https://raw.githubusercontent.com/trezor/definitions/signed/definitions-latest-metadata-v{version}.json"
 DEFINITIONS_LATEST_URL = "https://raw.githubusercontent.com/trezor/definitions/signed/definitions-latest.json"
 
 HERE = Path(__file__).parent.resolve()
@@ -140,16 +147,13 @@ MAKO_FILTERS = {
 
 ALTCOIN_PREFIXES = (
     "cardano",
-    "eos",
     "ethereum",
     "fido",
     "monero",
-    "nem",
     "nostr",
     "ripple",
     "solana",
     "stellar",
-    "tezos",
     "tron",
     "u2f",
 )
@@ -157,22 +161,30 @@ ALTCOIN_PREFIXES = (
 DEBUG_PREFIXES = ("debug",)
 
 
+def load_definitions_timestamps() -> dict[int, int]:
+    """Read per-version definitions timestamps, in unix seconds, keyed by version.
+
+    The timestamp file is a JSON object mapping format version (as string) to
+    an ISO 8601 datetime, written by the `new-definitions` command.
+    """
+    datetimes = json.loads(DEFINITIONS_TIMESTAMP_PATH.read_text())
+    return {
+        int(version): int(datetime.datetime.fromisoformat(dt).timestamp())
+        for version, dt in datetimes.items()
+    }
+
+
 def render_file(
     src: Path, dst: Path, coins: CoinsInfo, support_info: SupportInfo, models: list[str]
 ) -> None:
-    """Renders `src` template into `dst`.
-
-    `src` is a filename, `dst` is an open file object.
-    """
+    """Renders `src` template into `dst`."""
     template = mako.template.Template(filename=str(src.resolve()))
-    eth_defs_date = datetime.datetime.fromisoformat(
-        DEFINITIONS_TIMESTAMP_PATH.read_text().strip()
-    )
+    defs_timestamps = load_definitions_timestamps()
     this_file = Path(src)
     result = template.render(
         support_info=support_info,
         supported_on=make_support_filter(support_info),
-        defs_timestamp=int(eth_defs_date.timestamp()),
+        defs_timestamps=defs_timestamps,
         THIS_FILE=this_file,
         ROOT=ROOT,
         ALTCOIN_PREFIXES=ALTCOIN_PREFIXES,
@@ -181,9 +193,14 @@ def render_file(
         **MAKO_FILTERS,
         ALL_MODELS=models,
     )
-    dst.write_text(str(result))
-    src_stat = src.stat()
-    os.utime(dst, ns=(src_stat.st_atime_ns, src_stat.st_mtime_ns))
+
+    try:
+        orig_content = dst.read_text()
+    except FileNotFoundError:
+        orig_content = None
+
+    if orig_content != str(result):
+        dst.write_text(str(result))
 
 
 # ====== validation functions ======
@@ -614,8 +631,8 @@ def cli(colors: bool) -> None:
     USE_COLORS = colors
 
 
-@cli.command()
 # fmt: off
+@cli.command()
 @click.option("--backend/--no-backend", "-b", default=False, help="Check blockbook/bitcore responses")
 @click.option("--icons/--no-icons", default=True, help="Check icon files")
 # fmt: on
@@ -626,8 +643,7 @@ def check(backend: bool, icons: bool) -> None:
     missing or invalid icons, backend responses, and uniform key information --
     i.e., that all coins of the same type have the same fields in their JSON data.
 
-    Uniformity check ignores NEM mosaics and ERC20 tokens, where non-uniformity is
-    expected.
+    Uniformity check ignores ERC20 tokens, where non-uniformity is expected.
 
     All shortcut collisions are shown, including colliding ERC20 tokens.
 
@@ -691,7 +707,7 @@ def check(backend: bool, icons: bool) -> None:
 
     print("Checking key uniformity...")
     for cointype, coinlist in defs.items():
-        if cointype in ("erc20", "nem"):
+        if cointype == "erc20":
             continue
         if not check_key_uniformity(coinlist):
             all_checks_passed = False
@@ -707,12 +723,12 @@ def check(backend: bool, icons: bool) -> None:
         print("Everything is OK.")
 
 
-type_choice = click.Choice(["bitcoin", "eth", "erc20", "nem", "misc"])
+type_choice = click.Choice(["bitcoin", "eth", "erc20", "misc"])
 device_choice = click.Choice(["connect", "suite", "T1B1", "T2T1", "T2B1"])
 
 
-@cli.command()
 # fmt: off
+@cli.command()
 @click.option("-o", "--outfile", type=click.File(mode="w"), default="-")
 @click.option("-s/-S", "--support/--no-support", default=True, help="Include support data for each coin")
 @click.option("-p", "--pretty", is_flag=True, help="Generate nicely formatted JSON")
@@ -720,7 +736,7 @@ device_choice = click.Choice(["connect", "suite", "T1B1", "T2T1", "T2B1"])
 @click.option("-i", "--include", metavar="FIELD", multiple=True, help="Include only these fields (-i shortcut -i name)")
 @click.option("-e", "--exclude", metavar="FIELD", multiple=True, help="Exclude these fields (-e blockchain_link)")
 @click.option("-I", "--include-type", metavar="TYPE", multiple=True, type=type_choice, help="Include only these categories (-I bitcoin -I erc20)")
-@click.option("-E", "--exclude-type", metavar="TYPE", multiple=True, type=type_choice, help="Exclude these categories (-E nem -E misc)")
+@click.option("-E", "--exclude-type", metavar="TYPE", multiple=True, type=type_choice, help="Exclude these categories (-E erc20 -E misc)")
 @click.option("-f", "--filter", metavar="FIELD=FILTER", multiple=True, help="Include only coins that match a filter (-f taproot=true -f maintainer='*stick*')")
 @click.option("-F", "--filter-exclude", metavar="FIELD=FILTER", multiple=True, help="Exclude coins that match a filter (-F 'blockbook=[]' -F 'slip44=*')")
 @click.option("-t", "--exclude-tokens", is_flag=True, help="Exclude ERC20 tokens. Equivalent to '-E erc20'")
@@ -747,7 +763,7 @@ def dump(
     By default prints to stdout, specify an output file with '-o file.json'.
 
     This file is structured the same as the internal data. That is, top-level object
-    is a dict with keys: 'bitcoin', 'eth', 'erc20', 'nem' and 'misc'. Value for each
+    is a dict with keys: 'bitcoin', 'eth', 'erc20' and 'misc'. Value for each
     key is a list of dicts, each describing a known coin.
 
     If '--list' is specified, the top-level object is instead a flat list of coins.
@@ -859,8 +875,8 @@ def dump(
         outfile.write("\n")
 
 
-@cli.command()
 # fmt: off
+@cli.command()
 @click.argument("paths", type=click.Path(path_type=Path), metavar="[path]...", nargs=-1)
 @click.option("-o", "--outfile", type=click.Path(dir_okay=False, writable=True, path_type=Path), help="Alternate output file")
 @click.option("-v", "--verbose", is_flag=True, help="Print rendered file names")
@@ -869,7 +885,7 @@ def dump(
 # fmt: on
 def render(
     paths: tuple[Path, ...],
-    outfile: Path,
+    outfile: Path | None,
     verbose: bool,
     bitcoin_only: bool,
     model_exclude: tuple[str, ...],
@@ -899,7 +915,7 @@ def render(
         defs["bitcoin"] = [
             x
             for x in defs["bitcoin"]
-            if x["coin_name"] in ("Bitcoin", "Testnet", "Regtest")
+            if x["coin_name"] in ("Bitcoin", "Testnet", "Regtest", "Signet")
         ]
 
     # munch dicts - make them attribute-accessible
@@ -942,23 +958,73 @@ def render(
             do_render(file, file.parent / file.stem)
 
 
-@cli.command()
+def _fetch_json(url: str) -> Any:
+    assert requests is not None
+    response = requests.get(url)
+    response.raise_for_status()
+    return response.json()
+
+
+def _fetch_definitions_metadata() -> dict[int, Any]:
+    """Fetch per-version definitions metadata from the `signed` branch.
+
+    Returns a dict of metadata objects keyed by definitions format version.
+    """
+    assert requests is not None
+    metadata: dict[int, Any] = {}
+    missing: list[int] = []
+    for version in DEFINITIONS_FORMAT_VERSIONS:
+        url = DEFINITIONS_METADATA_URL_TEMPLATE.format(version=version)
+        response = requests.get(url)
+        if response.status_code == 404:
+            missing.append(version)
+            continue
+        response.raise_for_status()
+        metadata[version] = response.json()
+
+    if not missing:
+        return metadata
+
+    if metadata:
+        raise click.ClickException(
+            "Some per-version metadata files are missing from the `signed` branch "
+            f"(versions: {', '.join(map(str, missing))}). "
+            "This is an inconsistent state -- check the trezor/definitions repo."
+        )
+
+    # MIGRATION FALLBACK: the `signed` branch does not carry per-version
+    # metadata yet (definitions-latest-metadata-v*.json were introduced in
+    # trezor/definitions PR #113). The upcoming release is the last one
+    # reading the old all-in-one definitions-latest.json; once it is cut and
+    # the `signed` branch is re-signed, remove this fallback.
+    print_log(
+        logging.WARNING,
+        "Per-version definitions metadata not found on the `signed` branch, "
+        f"falling back to legacy {DEFINITIONS_LATEST_URL}",
+    )
+    legacy_metadata = _fetch_json(DEFINITIONS_LATEST_URL)["metadata"]
+    return {version: legacy_metadata for version in DEFINITIONS_FORMAT_VERSIONS}
+
+
 # fmt: off
+@cli.command()
 @click.option("-v", "--verbose", is_flag=True, help="Print timestamp and merkle root")
 # fmt: on
 def new_definitions(verbose: bool) -> None:
     """Update timestamp of external coin definitions."""
-    assert requests is not None
-    eth_defs = requests.get(DEFINITIONS_LATEST_URL).json()
-    eth_defs_date = eth_defs["metadata"]["datetime"]
-    if verbose:
-        click.echo(
-            f"Latest definitions from {eth_defs_date}: {eth_defs['metadata']['merkle_root']}"
-        )
-    eth_defs_date = datetime.datetime.fromisoformat(eth_defs_date)
-    DEFINITIONS_TIMESTAMP_PATH.write_text(
-        eth_defs_date.isoformat(timespec="seconds") + "\n"
-    )
+    metadata = _fetch_definitions_metadata()
+    datetimes = {}
+    for version in DEFINITIONS_FORMAT_VERSIONS:
+        eth_defs_date = metadata[version]["datetime"]
+        if verbose:
+            click.echo(
+                f"Latest definitions v{version} from {eth_defs_date}: "
+                f"{metadata[version]['merkle_root']}"
+            )
+        # normalize to whole seconds
+        parsed_date = datetime.datetime.fromisoformat(eth_defs_date)
+        datetimes[str(version)] = parsed_date.isoformat(timespec="seconds")
+    DEFINITIONS_TIMESTAMP_PATH.write_text(json.dumps(datetimes) + "\n")
 
 
 if __name__ == "__main__":

@@ -67,7 +67,7 @@ bool syslog_start_record__verified(const log_source_t *source,
 ssize_t syslog_write_chunk__verified(const char *text, size_t text_len,
                                      bool end_record);
 
-bool syslog_set_filter__verified(const char *module_name, log_level_t level);
+bool syslog_set_filter__verified(const char *filter, size_t filter_len);
 
 #endif  // USE_DBG_CONSOLE
 
@@ -83,7 +83,8 @@ bool ipc_try_receive__verified(ipc_message_t *msg);
 
 void ipc_message_free__verified(ipc_message_t *msg);
 
-bool ipc_send__verified(systask_id_t remote, uint32_t fn, const void *data,
+bool ipc_send__verified(systask_id_t remote, uint16_t service,
+                        uint16_t message_id, const void *data,
                         size_t data_size);
 
 #endif  // USE_IPC
@@ -162,10 +163,24 @@ bool __wur optiga_read_sec__verified(uint8_t *sec);
 #endif  // USE_OPTIGA
 
 // ---------------------------------------------------------------------
+#ifdef USE_SECRET_KEYS
 #include <sec/secret_keys.h>
 
 secbool secret_key_delegated_identity__verified(
-    uint8_t dest[ECDSA_PRIVATE_KEY_SIZE]);
+    uint16_t index, uint8_t dest[ECDSA_PRIVATE_KEY_SIZE]);
+#endif
+
+#ifdef USE_MCU_ATTESTATION
+#include <sec/mcu_attestation.h>
+secbool mcu_attestation_cert_size__verified(size_t *cert_size);
+
+secbool mcu_attestation_cert_read__verified(uint8_t *cert, size_t max_cert_size,
+                                            size_t *cert_size);
+
+secbool mcu_attestation_sign__verified(const uint8_t *challenge,
+                                       size_t challenge_size,
+                                       uint8_t *signature);
+#endif
 
 // ---------------------------------------------------------------------
 #ifdef USE_TELEMETRY
@@ -207,7 +222,7 @@ secbool storage_next_counter__verified(const uint16_t key, uint32_t *count);
 
 void rng_fill_buffer__verified(void *buffer, size_t buffer_size);
 
-bool rng_fill_buffer_strong__verified(void *buffer, size_t buffer_size);
+void rng_fill_buffer_strong__verified(void *buffer, size_t buffer_size);
 
 // ---------------------------------------------------------------------
 #include <io/translations.h>
@@ -220,12 +235,12 @@ const uint8_t *translations_read__verified(uint32_t *len, uint32_t offset);
 // ---------------------------------------------------------------------
 #include <sec/fwutils.h>
 
-int firmware_hash_start__verified(const uint8_t *challenge,
-                                  size_t challenge_len);
+ts_t firmware_hash_start__verified(const uint8_t *challenge,
+                                   size_t challenge_len);
 
-int firmware_hash_continue__verified(uint8_t *hash, size_t hash_len);
+ts_t firmware_hash_continue__verified(firmware_hash_t *hash, int32_t *progress);
 
-secbool firmware_get_vendor__verified(char *buff, size_t buff_size);
+ts_t firmware_get_vendor__verified(char *buff, size_t buff_size);
 
 // ---------------------------------------------------------------------
 #ifdef USE_BLE
@@ -262,8 +277,22 @@ bool nrf_update_required__verified(const uint8_t *data, size_t len);
 bool nrf_update__verified(const uint8_t *data, size_t len);
 
 #endif
-// ---------------------------------------------------------------------
 
+// ---------------------------------------------------------------------
+#ifdef USE_NFC
+
+#include <io/nfc.h>
+
+bool nfc_get_event__verified(nfc_event_t *event);
+
+ts_t nfc_get_device_info__verified(nfc_dev_info_t *dev_info);
+
+ts_t nfc_transceive__verified(const nfc_apdu_message_t *cmd,
+                              nfc_apdu_message_t *resp);
+
+#endif
+
+// ---------------------------------------------------------------------
 #ifdef USE_POWER_MANAGER
 
 #include <io/power_manager.h>
@@ -333,6 +362,8 @@ bool button_get_event__verified(button_event_t *event);
 // ---------------------------------------------------------------------
 #ifdef USE_TROPIC
 
+#include <sec/tropic.h>
+
 bool tropic_ping__verified(const uint8_t *msg_out, uint8_t *msg_in,
                            uint16_t msg_len);
 
@@ -344,23 +375,44 @@ bool tropic_ecc_sign__verified(uint16_t key_slot_index, const uint8_t *dig,
 bool tropic_data_read__verified(uint16_t udata_slot, uint8_t *data,
                                 uint16_t *size);
 
+secbool tropic_ensure_fw_updated__verified(void);
+
+tropic_fw_update_state_t tropic_get_update_state__verified(void);
+
 #endif
 
 #ifdef USE_APP_LOADING
 
-#include <io/app_loader.h>
+#include <io/app_root.h>
 
-ts_t app_task_spawn__verified(const app_hash_t *hash, systask_id_t *task_id);
+ts_t app_root_update__verified(const void *root_packet, size_t root_packet_size,
+                               app_root_state_t *state);
 
-ts_t app_task_get_pminfo__verified(systask_id_t task_id,
-                                   systask_postmortem_t *pminfo);
+ts_t app_root_get_timestamp__verified(app_ring_t ring, int64_t *timestamp);
 
-app_cache_handle_t app_cache_create_image__verified(const app_hash_t *hash,
-                                                    size_t image_size);
+#include <io/app_arena.h>
 
-ts_t app_cache_write_image__verified(app_cache_handle_t handle,
-                                     uintptr_t offset, const void *data,
-                                     size_t data_size);
+ts_t app_arena_get_info__verified(app_arena_info_t *info);
+
+ts_t app_arena_create_image__verified(const void *header, size_t header_size,
+                                      const sha256_digest_t *proof,
+                                      size_t proof_size,
+                                      app_image_handle_t *handle);
+
+ts_t app_arena_next_image__verified(app_image_iter_t *state,
+                                    app_image_handle_t *handle);
+
+ts_t app_image_get_info__verified(app_image_handle_t handle,
+                                  app_image_info_t *info);
+
+ts_t app_image_write_chunk__verified(app_image_handle_t handle,
+                                     const void *data, size_t size,
+                                     const sha256_digest_t *hash);
+
+ts_t app_image_run__verified(app_image_handle_t handle, systask_id_t *task_id);
+
+ts_t app_image_get_pminfo__verified(app_image_handle_t handle,
+                                    systask_postmortem_t *pminfo);
 
 #endif
 

@@ -1,23 +1,21 @@
+#[cfg(feature = "haptic")]
+use io::haptic::{play, HapticEffect};
+use sys::time::{Duration, Instant, ShortDuration};
+
+use super::super::component::ConnectionIndicator;
+use super::super::theme::{self, Gradient};
+use crate::strutil::TString;
 #[cfg(feature = "translations")]
 use crate::translations::TR;
-#[cfg(feature = "haptic")]
-use crate::trezorhal::haptic::{play, HapticEffect};
-
-use crate::{
-    strutil::TString,
-    time::{Duration, Instant, ShortDuration},
-    ui::{
-        component::{text::TextStyle, Component, Event, EventCtx, Marquee, Timer},
-        constant,
-        display::{toif::Icon, Color, Font},
-        event::TouchEvent,
-        geometry::{Alignment, Alignment2D, Insets, Offset, Point, Rect},
-        shape::{self, Renderer},
-        util::split_two_lines,
-    },
-};
-
-use super::super::theme::{self, Gradient};
+use crate::ui::component::text::TextStyle;
+use crate::ui::component::{Component, Event, EventCtx, Marquee, Timer};
+use crate::ui::constant;
+use crate::ui::display::toif::Icon;
+use crate::ui::display::{Color, Font};
+use crate::ui::event::TouchEvent;
+use crate::ui::geometry::{Alignment, Alignment2D, Insets, Offset, Point, Rect};
+use crate::ui::shape::{self, Renderer};
+use crate::ui::util::split_two_lines;
 
 pub enum ButtonMsg {
     Pressed,
@@ -32,6 +30,16 @@ enum RadiusOrGradient {
     None,
 }
 
+#[derive(Clone, Copy)]
+pub enum HapticMode {
+    /// Vibrate on TouchStart (default)
+    OnPress,
+    /// Vibrate only on confirmed click
+    OnClick,
+    /// No haptic feedback
+    Off,
+}
+
 pub struct Button {
     area: Rect,
     touch_expand: Insets,
@@ -44,8 +52,9 @@ pub struct Button {
     long_press: ShortDuration, // long press requires non-zero duration
     long_press_danger: bool,
     long_timer: Timer,
-    haptic: bool,
+    haptic: HapticMode,
     subtext_marquee: Option<Marquee>,
+    connection_indicator: Option<ConnectionIndicator>,
     #[cfg(feature = "ui_debug")]
     skip_test_visit: bool, // used by debuglink
 }
@@ -55,6 +64,7 @@ impl Button {
     const MENU_ITEM_ALIGNMENT: Alignment = Alignment::Start;
     pub const MENU_ITEM_CONTENT_OFFSET: Offset = Offset::x(12);
     const CONN_ICON_WIDTH: i16 = 34;
+    const SUBTEXT_GAP: i16 = 4; // extra pixels between text and subtext
 
     #[cfg(feature = "micropython")]
     const DEFAULT_STYLESHEET: ButtonStyleSheet = theme::firmware::button_default();
@@ -75,6 +85,13 @@ impl Button {
             )),
             _ => None,
         };
+        let connection_indicator = match content {
+            ButtonContent::TextAndSubtext {
+                connection_indicator: true,
+                ..
+            } => Some(ConnectionIndicator::new()),
+            _ => None,
+        };
         Self {
             content,
             content_offset: Offset::zero(),
@@ -87,8 +104,9 @@ impl Button {
             long_press: ShortDuration::ZERO,
             long_press_danger: false,
             long_timer: Timer::new(),
-            haptic: true,
+            haptic: HapticMode::OnPress,
             subtext_marquee,
+            connection_indicator,
             #[cfg(feature = "ui_debug")]
             skip_test_visit: false,
         }
@@ -152,23 +170,22 @@ impl Button {
         stylesheet: ButtonStyleSheet,
         connected: bool,
     ) -> Self {
-        let (subtext, subtext_style) = if connected {
-            (
-                TR::words__connected.into(),
-                &theme::TEXT_MENU_ITEM_SUBTITLE_GREEN,
-            )
+        let subtext = if connected {
+            TR::words__connected.into()
         } else {
-            (
-                TR::words__disconnected.into(),
-                &theme::TEXT_MENU_ITEM_SUBTITLE,
-            )
+            TR::words__disconnected.into()
         };
 
-        Self::with_clipped_text_and_subtext(text, subtext, subtext_style)
-            .with_text_align(Self::MENU_ITEM_ALIGNMENT)
-            .with_content_offset(Self::MENU_ITEM_CONTENT_OFFSET)
-            .styled(stylesheet)
-            .with_radius(Self::MENU_ITEM_RADIUS)
+        Self::with_clipped_text_and_subtext(
+            text,
+            subtext,
+            &theme::TEXT_MENU_ITEM_SUBTITLE,
+            connected,
+        )
+        .with_text_align(Self::MENU_ITEM_ALIGNMENT)
+        .with_content_offset(Self::MENU_ITEM_CONTENT_OFFSET)
+        .styled(stylesheet)
+        .with_radius(Self::MENU_ITEM_RADIUS)
     }
 
     pub const fn with_single_line_text(text: TString<'static>) -> Self {
@@ -195,12 +212,18 @@ impl Button {
         text: TString<'static>,
         subtext: TString<'static>,
         subtext_style: &'static TextStyle,
+        connected_indicator: bool,
     ) -> Self {
-        Self::new(ButtonContent::clipped_text_and_subtext(
+        let mut button = Self::new(ButtonContent::clipped_text_and_subtext(
             text,
             subtext,
             subtext_style,
-        ))
+            connected_indicator,
+        ));
+        if connected_indicator {
+            button.connection_indicator = Some(ConnectionIndicator::new_polled());
+        }
+        button
     }
 
     pub fn with_single_line_text_and_subtext(
@@ -261,11 +284,6 @@ impl Button {
 
     pub fn with_radius(mut self, radius: u8) -> Self {
         self.radius_or_gradient = RadiusOrGradient::Radius(radius);
-        self
-    }
-
-    pub fn without_haptics(mut self) -> Self {
-        self.haptic = false;
         self
     }
 
@@ -385,7 +403,7 @@ impl Button {
             self.style().font.line_height()
         } else if break_words {
             if self.stylesheet.normal.font.text_width(text) <= width {
-                return self.style().font.line_height();
+                self.style().font.line_height()
             } else {
                 self.style().font.line_height() * 2 - constant::LINE_SPACE
             }
@@ -414,6 +432,7 @@ impl Button {
                 ..
             } => text.map(|t| {
                 self.text_height(t, *single_line, *break_words, width)
+                    + Self::SUBTEXT_GAP
                     + self.baseline_subtext_height()
             }),
             #[cfg(feature = "micropython")]
@@ -454,6 +473,10 @@ impl Button {
         }
     }
 
+    pub fn set_haptic_mode(&mut self, mode: HapticMode) {
+        self.haptic = mode;
+    }
+
     pub fn render_background<'s>(
         &self,
         target: &mut impl Renderer<'s>,
@@ -465,7 +488,7 @@ impl Button {
                 shape::Bar::new(self.area)
                     .with_bg(style.button_color)
                     .with_fg(style.button_color)
-                    .with_radius(radius as i16)
+                    .with_radius(i16::from(radius))
                     .with_thickness(2)
                     .with_alpha(alpha)
                     .render(target);
@@ -631,6 +654,9 @@ impl Button {
                     }
                 });
 
+                if let Some(ci) = &self.connection_indicator {
+                    ci.render(target);
+                }
                 if let Some(m) = &self.subtext_marquee {
                     m.render(target);
                 } else {
@@ -646,23 +672,42 @@ impl Button {
             }
             #[cfg(feature = "micropython")]
             ButtonContent::HomeBar(text) => {
-                let baseline = self.area.center();
+                let center = self.area.center();
                 if let Some(text) = text {
                     const OFFSET_Y: Offset = Offset::y(16);
-                    text.map(|text| {
-                        shape::Text::new(baseline, text, stylesheet.font)
-                            .with_fg(stylesheet.text_color)
-                            .with_align(Alignment::Center)
-                            .with_alpha(alpha)
-                            .render(target);
+                    let fits_one_line = text.map(|t| {
+                        let (t1, t2) = split_two_lines(t, stylesheet.font, self.area.width());
+                        t1.is_empty() || t2.is_empty()
                     });
-                    shape::ToifImage::new(self.area.center() + OFFSET_Y, theme::ICON_MINUS.toif)
-                        .with_fg(stylesheet.icon_color)
-                        .with_align(Alignment2D::CENTER)
-                        .render(target);
+                    if fits_one_line {
+                        // The text fits on one line, show it with the icon below.
+                        text.map(|t| show_text(t, render_origin(Offset::zero())));
+                        shape::ToifImage::new(center + OFFSET_Y, theme::ICON_MINUS.toif)
+                            .with_fg(stylesheet.icon_color)
+                            .with_align(Alignment2D::CENTER)
+                            .render(target);
+                    } else {
+                        // The text needs two lines, the icon is omitted.
+                        let text_baseline_height = self.baseline_text_height();
+                        text.map(|t| {
+                            let (t1, t2) = split_two_lines(t, stylesheet.font, self.area.width());
+                            show_text(
+                                t1,
+                                render_origin(Offset::y(
+                                    -(text_baseline_height / 2 + constant::LINE_SPACE),
+                                )),
+                            );
+                            show_text(
+                                t2,
+                                render_origin(Offset::y(
+                                    text_baseline_height + constant::LINE_SPACE * 2,
+                                )),
+                            );
+                        });
+                    }
                 } else {
                     // Menu icon in the middle
-                    shape::ToifImage::new(baseline, theme::ICON_MENU.toif)
+                    shape::ToifImage::new(center, theme::ICON_MENU.toif)
                         .with_fg(stylesheet.icon_color)
                         .with_align(Alignment2D::CENTER)
                         .render(target);
@@ -684,14 +729,41 @@ impl Component for Button {
     fn place(&mut self, bounds: Rect) -> Rect {
         self.area = bounds;
 
-        if let ButtonContent::TextAndSubtext { .. } = self.content {
+        if let ButtonContent::TextAndSubtext {
+            connection_indicator: connected_indicator,
+            ..
+        } = self.content
+        {
             let subtext_start = (bounds.height() + self.content_height(bounds.width())) / 2
                 - self.baseline_subtext_height();
+
+            // Place the connection indicator if present
+            if connected_indicator {
+                if let Some(ci) = self.connection_indicator.as_mut() {
+                    let ci_size = ConnectionIndicator::AREA_SIZE_NEEDED;
+                    let ci_area = Rect::from_top_left_and_size(
+                        Point::new(
+                            bounds.top_left().x + self.content_offset.x,
+                            bounds.top_left().y + subtext_start,
+                        ),
+                        Offset::new(ci_size, ci_size),
+                    );
+                    ci.place(ci_area);
+                }
+            }
+
             if let Some(m) = self.subtext_marquee.as_mut() {
+                const INDICATOR_SUBTEXT_GAP: i16 = 12;
+                let indicator_offset = if let Some(ci) = &self.connection_indicator {
+                    ci.content_width() + INDICATOR_SUBTEXT_GAP
+                } else {
+                    0
+                };
                 let marquee_area = self
                     .area
                     .inset(Insets::top(subtext_start))
-                    .inset(Insets::sides(self.content_offset.x));
+                    .inset(Insets::sides(self.content_offset.x))
+                    .inset(Insets::left(indicator_offset));
                 m.place(marquee_area);
             }
         }
@@ -703,6 +775,7 @@ impl Component for Button {
         if let Some(m) = &mut self.subtext_marquee {
             m.event(ctx, event);
         }
+
         let touch_area = self.touch_area();
         match event {
             Event::Touch(TouchEvent::TouchStart(pos)) => {
@@ -714,8 +787,8 @@ impl Component for Button {
                         // Touch started in our area, transform to `Pressed` state.
                         if touch_area.contains(pos) {
                             #[cfg(feature = "haptic")]
-                            if self.haptic {
-                                play(HapticEffect::ButtonPress);
+                            if matches!(self.haptic, HapticMode::OnPress) {
+                                let _ = play(HapticEffect::ButtonPress);
                             }
                             self.set(ctx, State::Pressed);
                             if let Some((duration, _danger)) = self.long_press() {
@@ -745,6 +818,10 @@ impl Component for Button {
                     }
                     State::Pressed if touch_area.contains(pos) => {
                         // Touch finished in our area, we got clicked.
+                        #[cfg(feature = "haptic")]
+                        if matches!(self.haptic, HapticMode::OnClick) {
+                            let _ = play(HapticEffect::ButtonPress);
+                        }
                         self.set(ctx, State::Initial);
                         return Some(ButtonMsg::Clicked);
                     }
@@ -784,8 +861,8 @@ impl Component for Button {
             Event::Timer(_) if self.long_timer.expire(event) => {
                 if matches!(self.state, State::Pressed) {
                     #[cfg(feature = "haptic")]
-                    if self.haptic {
-                        play(HapticEffect::ButtonPress);
+                    if !matches!(self.haptic, HapticMode::Off) {
+                        let _ = play(HapticEffect::ButtonPress);
                     }
                     self.set(ctx, State::Initial);
                     return Some(ButtonMsg::LongPressed);
@@ -853,6 +930,7 @@ pub enum ButtonContent {
         break_words: bool,
         subtext: TString<'static>,
         subtext_style: &'static TextStyle,
+        connection_indicator: bool,
     },
     Icon(Icon),
     #[cfg(feature = "micropython")]
@@ -885,6 +963,7 @@ impl ButtonContent {
             break_words: false,
             subtext,
             subtext_style,
+            connection_indicator: false,
         }
     }
 
@@ -892,6 +971,7 @@ impl ButtonContent {
         text: TString<'static>,
         subtext: TString<'static>,
         subtext_style: &'static TextStyle,
+        connected_indicator: bool,
     ) -> Self {
         Self::TextAndSubtext {
             text,
@@ -899,6 +979,7 @@ impl ButtonContent {
             break_words: true,
             subtext,
             subtext_style,
+            connection_indicator: connected_indicator,
         }
     }
 
@@ -913,6 +994,7 @@ impl ButtonContent {
             break_words: false,
             subtext,
             subtext_style,
+            connection_indicator: false,
         }
     }
 }

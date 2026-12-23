@@ -19,8 +19,6 @@
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
-#include "SDL_blendmode.h"
-#include "SDL_render.h"
 #endif
 
 #include <trezor_bsp.h>
@@ -30,12 +28,15 @@
 #include <io/display.h>
 #include <io/unix/sdl_display.h>
 #include <sys/logging.h>
+#include <sys/profile.h>
 #include <sys/systask.h>
 
-#include <SDL.h>
-#include <SDL_image.h>
-
-#include "profile.h"
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_blendmode.h>
+#include <SDL3/SDL_render.h>
+#include <SDL3_image/SDL_image.h>
+#include <limits.h>
+#include <stdlib.h>
 
 #ifdef USE_POWER_MANAGER
 #include "suspend_overlay.h"
@@ -44,6 +45,11 @@
 LOG_DECLARE(display_driver)
 
 #define EMULATOR_BORDER 16
+
+// Limits for the emulator window scale factor. Factors below 1 shrink the
+// window, which is useful for the models with a large window.
+#define EMULATOR_MIN_SCALE 0.25f
+#define EMULATOR_MAX_SCALE 16.0f
 
 #ifdef UI_COLOR_32BIT
 
@@ -80,6 +86,7 @@ typedef struct {
   SDL_Surface *buffer;
   SDL_Texture *texture;
   SDL_Texture *background;
+  SDL_Texture *foreground;
   SDL_Surface *prev_saved;
 
 #if DISPLAY_MONO
@@ -98,9 +105,32 @@ static display_driver_t g_display_driver = {
     .initialized = false,
 };
 
-//!@# TODO get rid of this...
 int sdl_display_res_x = DISPLAY_RESX, sdl_display_res_y = DISPLAY_RESY;
 int sdl_touch_offset_x, sdl_touch_offset_y;
+
+#ifndef TREZOR_EMULATOR_RASPI
+// Returns the factor by which the emulator window is scaled, as requested
+// through `TREZOR_EMULATOR_SCALE`. Returns 1, i.e. no scaling, when the
+// variable is unset or does not hold a valid value.
+static float emulator_scale(void) {
+  const char *env_scale = getenv("TREZOR_EMULATOR_SCALE");
+  if (env_scale == NULL || env_scale[0] == '\0') {
+    return 1.0f;
+  }
+
+  char *end = NULL;
+  const float scale = strtof(env_scale, &end);
+  // Negated comparisons so that NaN, which compares false either way, is
+  // rejected as well.
+  if (end == NULL || *end != '\0' || !(scale >= EMULATOR_MIN_SCALE) ||
+      !(scale <= EMULATOR_MAX_SCALE)) {
+    LOG_WARN("ignoring out-of-range TREZOR_EMULATOR_SCALE '%s'", env_scale);
+    return 1.0f;
+  }
+
+  return scale;
+}
+#endif
 
 bool display_init(display_content_mode_t mode) {
   display_driver_t *drv = &g_display_driver;
@@ -109,7 +139,7 @@ bool display_init(display_content_mode_t mode) {
     return true;
   }
 
-  if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_HAPTIC | SDL_INIT_EVENTS)) {
     LOG_ERR("%s", SDL_GetError());
     error_shutdown("SDL_Init error");
   }
@@ -123,59 +153,181 @@ bool display_init(display_content_mode_t mode) {
     window_title_alloc = NULL;
   }
 
-  drv->window =
-      SDL_CreateWindow(window_title, SDL_WINDOWPOS_UNDEFINED,
-                       SDL_WINDOWPOS_UNDEFINED, WINDOW_WIDTH, WINDOW_HEIGHT,
+  Uint32 window_flags =
 #ifdef TREZOR_EMULATOR_RASPI
-                       SDL_WINDOW_SHOWN | SDL_WINDOW_FULLSCREEN
+      SDL_WINDOW_FULLSCREEN;
 #else
-                       SDL_WINDOW_SHOWN
+      // Windows are visible by default in SDL3. Keep this one hidden until its
+      // final size is known, otherwise it is mapped at the unscaled size first
+      // and visibly resized once the scale factor has been applied below.
+      SDL_WINDOW_HIDDEN;
 #endif
-      );
+
+  // SDL3 renderer creation can fail on Wayland.
+  // On failure falls back to X11 via XWayland.
+  for (int attempt = 1; attempt <= 2; attempt++) {
+    if (attempt == 2) {
+      // Second attempt: tear down Wayland, reinit with X11
+      LOG_WARN("Renderer failed on Wayland (%s), retrying with X11",
+               SDL_GetError());
+      SDL_DestroyWindow(drv->window);
+      drv->window = NULL;
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
+
+      SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "x11", SDL_HINT_OVERRIDE);
+      if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+        free(window_title_alloc);
+        LOG_ERR("X11 fallback: %s", SDL_GetError());
+        error_shutdown("SDL_Init error");
+      }
+    }
+
+    drv->window = SDL_CreateWindow(window_title, WINDOW_WIDTH, WINDOW_HEIGHT,
+                                   window_flags);
+    if (!drv->window) {
+      break;
+    }
+
+    drv->renderer = SDL_CreateRenderer(drv->window, NULL);
+    if (drv->renderer) {
+      break;  // success
+    }
+
+    // Retry if we're on Wayland and this is the first attempt
+    const char *video_driver = SDL_GetCurrentVideoDriver();
+    if (attempt == 1 && video_driver && strcmp(video_driver, "wayland") == 0) {
+      continue;  // try fallback with x11
+    }
+    break;  // no fallback possible
+  }
+
   free(window_title_alloc);
+
   if (!drv->window) {
     LOG_ERR("%s", SDL_GetError());
     error_shutdown("SDL_CreateWindow error");
   }
-  drv->renderer = SDL_CreateRenderer(drv->window, -1, SDL_RENDERER_SOFTWARE);
+
   if (!drv->renderer) {
     LOG_ERR("%s", SDL_GetError());
     SDL_DestroyWindow(drv->window);
     error_shutdown("SDL_CreateRenderer error");
   }
+
   SDL_SetRenderDrawColor(drv->renderer, 0, 0, 0, 255);
   SDL_RenderClear(drv->renderer);
 
-  drv->buffer = SDL_CreateRGBSurface(0, DISPLAY_RESX, DISPLAY_RESY, COLOR_DEPTH,
-                                     COLOR_MASK_R, COLOR_MASK_G, COLOR_MASK_B,
-                                     COLOR_MASK_A);
+  drv->buffer = SDL_CreateSurface(
+      DISPLAY_RESX, DISPLAY_RESY,
+      SDL_GetPixelFormatForMasks(COLOR_DEPTH, COLOR_MASK_R, COLOR_MASK_G,
+                                 COLOR_MASK_B, COLOR_MASK_A));
   drv->texture = SDL_CreateTexture(drv->renderer, PIXEL_FORMAT,
                                    SDL_TEXTUREACCESS_STREAMING, DISPLAY_RESX,
                                    DISPLAY_RESY);
   SDL_SetTextureBlendMode(drv->texture, SDL_BLENDMODE_BLEND);
+  SDL_SetTextureScaleMode(drv->texture, SDL_SCALEMODE_NEAREST);
 #ifdef __APPLE__
   // macOS Mojave SDL black screen workaround
   SDL_PumpEvents();
   SDL_SetWindowSize(drv->window, WINDOW_WIDTH, WINDOW_HEIGHT);
 #endif
-#ifdef BACKGROUND_FILE
-#include BACKGROUND_FILE
 #define CONCAT_LEN_HELPER(name) name##_len
 #define CONCAT_LEN(name) CONCAT_LEN_HELPER(name)
-  drv->background = IMG_LoadTexture_RW(
+#ifdef BACKGROUND_FILE
+#include BACKGROUND_FILE
+  drv->background = IMG_LoadTexture_IO(
       drv->renderer,
-      SDL_RWFromMem(BACKGROUND_NAME, CONCAT_LEN(BACKGROUND_NAME)), 0);
+      SDL_IOFromMem(BACKGROUND_NAME, CONCAT_LEN(BACKGROUND_NAME)), true);
+#endif
+#ifdef FOREGROUND_FILE
+#include FOREGROUND_FILE
+  drv->foreground = IMG_LoadTexture_IO(
+      drv->renderer,
+      SDL_IOFromMem(FOREGROUND_NAME, CONCAT_LEN(FOREGROUND_NAME)), true);
+  if (drv->foreground) {
+    SDL_SetTextureBlendMode(drv->foreground, SDL_BLENDMODE_BLEND);
+    // check that foreground dimensions match the window size which is important
+    // for cutouts
+    float fw, fh;
+    if (SDL_GetTextureSize(drv->foreground, &fw, &fh)) {
+      if ((int)fw != WINDOW_WIDTH || (int)fh != WINDOW_HEIGHT) {
+        LOG_ERR(
+            "Foreground texture size (%dx%d) does not match window size "
+            "(%dx%d)",
+            (int)fw, (int)fh, WINDOW_WIDTH, WINDOW_HEIGHT);
+        error_shutdown("Foreground texture size mismatch");
+      }
+    } else {
+      LOG_ERR("SDL_GetTextureSize failed: %s", SDL_GetError());
+      error_shutdown("SDL_GetTextureSize error");
+    }
+  }
 #endif
   if (drv->background) {
     SDL_SetTextureBlendMode(drv->background, SDL_BLENDMODE_NONE);
+  }
+  // Size of the coordinate space all drawing is done in, and the window size at
+  // the default scale of 1.
+  int logical_width;
+  int logical_height;
+
+  if (drv->background || drv->foreground) {
+    logical_width = WINDOW_WIDTH;
+    logical_height = WINDOW_HEIGHT;
     sdl_touch_offset_x = TOUCH_OFFSET_X;
     sdl_touch_offset_y = TOUCH_OFFSET_Y;
   } else {
-    SDL_SetWindowSize(drv->window, DISPLAY_RESX + 2 * EMULATOR_BORDER,
-                      DISPLAY_RESY + 2 * EMULATOR_BORDER);
+    logical_width = DISPLAY_RESX + 2 * EMULATOR_BORDER;
+    logical_height = DISPLAY_RESY + 2 * EMULATOR_BORDER;
     sdl_touch_offset_x = EMULATOR_BORDER;
     sdl_touch_offset_y = EMULATOR_BORDER;
   }
+
+#ifdef TREZOR_EMULATOR_RASPI
+  // The window is fullscreen on the Raspberry Pi display, so scaling it would
+  // have no effect there.
+  const float scale = 1.0f;
+#else
+  const float scale = emulator_scale();
+#endif
+
+  // The requested factor is turned into a window size in whole pixels right
+  // away, so everything below reasons about integers only. Comparing the result
+  // against the unscaled size also avoids testing the factor itself for
+  // equality with 1.
+  const int window_width = (int)(logical_width * scale + 0.5f);
+  const int window_height = (int)(logical_height * scale + 0.5f);
+
+  // The window was created at `WINDOW_WIDTH` x `WINDOW_HEIGHT`, so it only
+  // needs resizing when the final size differs from that.
+  if (window_width != WINDOW_WIDTH || window_height != WINDOW_HEIGHT) {
+    SDL_SetWindowSize(drv->window, window_width, window_height);
+  }
+
+  if (window_width != logical_width || window_height != logical_height) {
+    // Keep drawing in unscaled display coordinates and let SDL scale the
+    // result to the window. Letterboxing keeps the aspect ratio intact when
+    // rounding to whole pixels does not divide evenly, and it also lets
+    // `sdl_display_window_to_display()` map input coordinates back.
+    SDL_SetRenderLogicalPresentation(drv->renderer, logical_width,
+                                     logical_height,
+                                     SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    // Nearest-neighbour sampling, set when the texture was created, keeps
+    // whole-number enlarging crisp. Any other factor needs interpolation,
+    // otherwise rows and columns of pixels are dropped outright.
+    if (window_width % logical_width != 0 ||
+        window_height % logical_height != 0) {
+      SDL_SetTextureScaleMode(drv->texture, SDL_SCALEMODE_LINEAR);
+    }
+  }
+
+  // The window size is final, so it is safe to map it now. Present the cleared
+  // renderer first so that the window does not appear with undefined contents.
+  // A no-op on the Raspberry Pi, where the window was never hidden.
+  SDL_RenderClear(drv->renderer);
+  SDL_RenderPresent(drv->renderer);
+  SDL_ShowWindow(drv->window);
+
 #if !USE_BACKLIGHT
   // some models do not have backlight capabilities in hardware, so
   // setting its value here for emulator to avoid
@@ -186,7 +338,7 @@ bool display_init(display_content_mode_t mode) {
 #endif
 #ifdef TREZOR_EMULATOR_RASPI
   drv->orientation_angle = 270;
-  SDL_ShowCursor(SDL_DISABLE);
+  SDL_HideCursor();
 #else
   drv->orientation_angle = 0;
 #endif
@@ -200,6 +352,22 @@ bool display_init(display_content_mode_t mode) {
   return true;
 }
 
+void sdl_display_window_to_display(float window_x, float window_y,
+                                   int *display_x, int *display_y) {
+  display_driver_t *drv = &g_display_driver;
+
+  float x = window_x;
+  float y = window_y;
+
+  // Undoes the window scaling; a no-op when the window is not scaled.
+  if (drv->initialized) {
+    SDL_RenderCoordinatesFromWindow(drv->renderer, window_x, window_y, &x, &y);
+  }
+
+  *display_x = (int)x;
+  *display_y = (int)y;
+}
+
 void display_deinit(display_content_mode_t mode) {
   display_driver_t *drv = &g_display_driver;
 
@@ -209,10 +377,14 @@ void display_deinit(display_content_mode_t mode) {
 
   gfx_bitblt_deinit();
 
-  SDL_FreeSurface(drv->prev_saved);
-  SDL_FreeSurface(drv->buffer);
+  SDL_DestroySurface(drv->prev_saved);
+  drv->prev_saved = NULL;
+  SDL_DestroySurface(drv->buffer);
   if (drv->background != NULL) {
     SDL_DestroyTexture(drv->background);
+  }
+  if (drv->foreground != NULL) {
+    SDL_DestroyTexture(drv->foreground);
   }
   if (drv->texture != NULL) {
     SDL_DestroyTexture(drv->texture);
@@ -369,10 +541,14 @@ void draw_rgb_led() {
   int center_x = DISPLAY_RESX / 2;
   int center_y = 0;
 
-  // Position based on background
-  if (drv->background) {
+  // Position based on background/foreground
+  if (drv->background || drv->foreground) {
     center_x += TOUCH_OFFSET_X;
-    center_y = TOUCH_OFFSET_Y / 2;
+#ifdef LED_OFFSET_Y
+    center_y = TOUCH_OFFSET_Y + LED_OFFSET_Y;
+#else
+    center_y = TOUCH_OFFSET_Y;
+#endif
   } else {
     center_x += EMULATOR_BORDER;
     center_y = EMULATOR_BORDER / 2;
@@ -383,7 +559,7 @@ void draw_rgb_led() {
   for (int y = -radius; y <= radius; y++) {
     for (int x = -radius; x <= radius; x++) {
       if (x * x + y * y <= radius * radius) {
-        SDL_RenderDrawPoint(drv->renderer, center_x + x, center_y + y);
+        SDL_RenderPoint(drv->renderer, center_x + x, center_y + y);
       }
     }
   }
@@ -391,14 +567,14 @@ void draw_rgb_led() {
 }
 #endif  // USE_RGB_LED
 
-static SDL_Rect screen_rect(void) {
+static SDL_FRect screen_rect(void) {
   display_driver_t *drv = &g_display_driver;
-  if (drv->background) {
-    return (SDL_Rect){TOUCH_OFFSET_X, TOUCH_OFFSET_Y, DISPLAY_RESX,
-                      DISPLAY_RESY};
+  if (drv->background || drv->foreground) {
+    return (SDL_FRect){TOUCH_OFFSET_X, TOUCH_OFFSET_Y, DISPLAY_RESX,
+                       DISPLAY_RESY};
   } else {
-    return (SDL_Rect){EMULATOR_BORDER, EMULATOR_BORDER, DISPLAY_RESX,
-                      DISPLAY_RESY};
+    return (SDL_FRect){EMULATOR_BORDER, EMULATOR_BORDER, DISPLAY_RESX,
+                       DISPLAY_RESY};
   }
 }
 
@@ -414,8 +590,8 @@ static void display_refresh_internal(void) {
 #endif
 
   if (drv->background) {
-    const SDL_Rect r = {0, 0, WINDOW_WIDTH, WINDOW_HEIGHT};
-    SDL_RenderCopy(drv->renderer, drv->background, NULL, &r);
+    const SDL_FRect r = {0, 0, WINDOW_WIDTH, WINDOW_HEIGHT};
+    SDL_RenderTexture(drv->renderer, drv->background, NULL, &r);
   } else {
     SDL_RenderClear(drv->renderer);
   }
@@ -425,15 +601,23 @@ static void display_refresh_internal(void) {
 #define BACKLIGHT_NORMAL 150
   SDL_SetTextureAlphaMod(
       drv->texture, MIN(255, 255 * drv->backlight_level / BACKLIGHT_NORMAL));
-  const SDL_Rect r = screen_rect();
-  SDL_RenderCopyEx(drv->renderer, drv->texture, NULL, &r,
-                   drv->orientation_angle, NULL, 0);
+  const SDL_FRect r = screen_rect();
+  SDL_RenderTextureRotated(drv->renderer, drv->texture, NULL, &r,
+                           drv->orientation_angle, NULL, 0);
+
+  if (drv->foreground) {
+    const SDL_FRect fr = {0, 0, WINDOW_WIDTH, WINDOW_HEIGHT};
+    SDL_RenderTexture(drv->renderer, drv->foreground, NULL, &fr);
+  }
+
 #ifdef USE_RGB_LED
   draw_rgb_led();
 #endif
 
   SDL_RenderPresent(drv->renderer);
 }
+
+#ifdef USE_APPLETS
 
 static void display_refresh_trampoline(uintptr_t arg1, uintptr_t arg2,
                                        uintptr_t arg3) {
@@ -451,6 +635,12 @@ void display_refresh(void) {
     systask_yield_to(systask_kernel());
   }
 }
+
+#else
+
+void display_refresh(void) { display_refresh_internal(); }
+
+#endif  // USE_APPLETS
 
 #ifndef DISPLAY_MONO
 
@@ -555,25 +745,29 @@ void display_save(const char *prefix) {
 #endif
 
   static int count;
-  static char filename[256];
+  static char filename[PATH_MAX];
   // take a cropped view of the screen contents
   const SDL_Rect rect = {0, 0, DISPLAY_RESX, DISPLAY_RESY};
-  SDL_Surface *crop = SDL_CreateRGBSurface(
-      drv->buffer->flags, rect.w, rect.h, drv->buffer->format->BitsPerPixel,
-      drv->buffer->format->Rmask, drv->buffer->format->Gmask,
-      drv->buffer->format->Bmask, drv->buffer->format->Amask);
+  SDL_Surface *crop = SDL_CreateSurface(rect.w, rect.h, drv->buffer->format);
+  if (crop == NULL) {
+    LOG_ERR("SDL_CreateSurface failed: %s", SDL_GetError());
+    return;
+  }
   SDL_BlitSurface(drv->buffer, &rect, crop, NULL);
   // compare with previous screen, skip if equal
   if (drv->prev_saved != NULL) {
     if (memcmp(drv->prev_saved->pixels, crop->pixels, crop->pitch * crop->h) ==
         0) {
-      SDL_FreeSurface(crop);
+      SDL_DestroySurface(crop);
       return;
     }
-    SDL_FreeSurface(drv->prev_saved);
+    SDL_DestroySurface(drv->prev_saved);
   }
   // save to png
-  snprintf(filename, sizeof(filename), "%s%08d.png", prefix, count++);
+  int len = snprintf(filename, sizeof(filename), "%s%08d.png", prefix, count++);
+  // A truncated filename would make the screenshots overwrite each other
+  ensure_true(len >= 0 && (size_t)len < sizeof(filename),
+              "Screenshot path too long");
   IMG_SavePNG(crop, filename);
   drv->prev_saved = crop;
 }
@@ -585,7 +779,7 @@ void display_clear_save(void) {
     return;
   }
 
-  SDL_FreeSurface(drv->prev_saved);
+  SDL_DestroySurface(drv->prev_saved);
   drv->prev_saved = NULL;
 }
 
@@ -597,11 +791,11 @@ static void display_draw_suspend_overlay_internal(void) {
     return;
   }
 
-  SDL_Rect screen = screen_rect();
+  SDL_FRect screen = screen_rect();
   // create a blue texture
   SDL_Texture *overlay =
       SDL_CreateTexture(drv->renderer, SDL_PIXELFORMAT_RGBA8888,
-                        SDL_TEXTUREACCESS_STATIC, screen.w, screen.h);
+                        SDL_TEXTUREACCESS_STATIC, (int)screen.w, (int)screen.h);
   SDL_SetTextureBlendMode(overlay, SDL_BLENDMODE_BLEND);
   SDL_SetRenderTarget(drv->renderer, overlay);
 
@@ -610,26 +804,37 @@ static void display_draw_suspend_overlay_internal(void) {
   SDL_RenderClear(drv->renderer);
 
   // draw the suspend overlay png in the middle of the texture
-  SDL_Texture *suspend_text = IMG_LoadTexture_RW(
+  SDL_Texture *suspend_text = IMG_LoadTexture_IO(
       drv->renderer,
-      SDL_RWFromMem(_suspend_overlay_text_data, _suspend_overlay_text_len), 0);
-  int text_width, text_height;
-  SDL_QueryTexture(suspend_text, NULL, NULL, &text_width, &text_height);
-  SDL_Rect middle = {(screen.w - text_width) / 2, (screen.h - text_height) / 2,
-                     text_width, text_height};
-  SDL_RenderCopy(drv->renderer, suspend_text, NULL, &middle);
+      SDL_IOFromMem(_suspend_overlay_text_data, _suspend_overlay_text_len),
+      true);
+  if (suspend_text == NULL) {
+    LOG_ERR("Failed to load suspend overlay texture: %s", SDL_GetError());
+    goto cleanup;
+  }
+  float text_width = 0.0f, text_height = 0.0f;
+  if (!SDL_GetTextureSize(suspend_text, &text_width, &text_height)) {
+    LOG_ERR("SDL_GetTextureSize failed: %s", SDL_GetError());
+    goto cleanup;
+  }
+  SDL_FRect middle = {(screen.w - text_width) / 2, (screen.h - text_height) / 2,
+                      text_width, text_height};
+  SDL_RenderTexture(drv->renderer, suspend_text, NULL, &middle);
   SDL_RenderPresent(drv->renderer);
 
   // render to the screen
   SDL_SetRenderTarget(drv->renderer, NULL);
-  SDL_RenderCopy(drv->renderer, overlay, NULL, &screen);
+  SDL_RenderTexture(drv->renderer, overlay, NULL, &screen);
   SDL_RenderPresent(drv->renderer);
 
-  // cleanup
+cleanup:
   SDL_DestroyTexture(suspend_text);
   SDL_DestroyTexture(overlay);
+  SDL_SetRenderTarget(drv->renderer, NULL);
   SDL_SetRenderDrawColor(drv->renderer, 0, 0, 0, 255);
 }
+
+#ifdef USE_APPLETS
 
 static void display_draw_suspend_overlay_trampoline(uintptr_t arg1,
                                                     uintptr_t arg2,
@@ -649,5 +854,13 @@ void display_draw_suspend_overlay(void) {
     systask_yield_to(systask_kernel());
   }
 }
+
+#else
+
+void display_draw_suspend_overlay(void) {
+  display_draw_suspend_overlay_internal();
+}
+
+#endif  // USE_APPLETS
 
 #endif

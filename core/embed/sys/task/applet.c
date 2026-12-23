@@ -17,13 +17,13 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#if defined(USE_APPLETS) && defined(KERNEL_MODE)
+
 #include <trezor_rtl.h>
 
 #include <sys/applet.h>
 #include <sys/sysevent_source.h>
 #include <sys/systask.h>
-
-#ifdef KERNEL
 
 void applet_init(applet_t* applet, const applet_privileges_t* privileges,
                  applet_unload_cb_t unload_cb) {
@@ -65,4 +65,12 @@ applet_t* applet_active(void) {
   return (applet_t*)task->applet;
 }
 
-#endif  // KERNEL
+void applet_exit_fatal(applet_t* applet, const char* message, const char* file,
+                       int line) {
+  systask_t* task = applet != NULL ? &applet->task : NULL;
+  size_t message_len = message != NULL ? strlen(message) : 0;
+  size_t file_len = file != NULL ? strlen(file) : 0;
+  systask_exit_fatal(task, message, message_len, file, file_len, line);
+}
+
+#endif  // USE_APPLETS && KERNEL_MODE

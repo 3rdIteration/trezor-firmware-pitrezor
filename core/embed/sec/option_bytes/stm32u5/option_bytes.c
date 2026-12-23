@@ -47,7 +47,7 @@
 #error "VDD_3V3 or VDD_1V8 must be defined"
 #endif
 
-#if defined STM32U5A9xx | defined STM32U5G9xx
+#if defined STM32U5A9xx || defined STM32U5G9xx || defined STM32U5A5xx
 #define WRP_DEFAULT_VALUE 0xFF00FFFF
 #define SEC_WM1R1_DEFAULT_VALUE 0xFF00FF00
 #define SEC_WM1R2_DEFAULT_VALUE 0x7F007F00
@@ -104,16 +104,16 @@ _Static_assert(SECRET_SECTOR_START == 0, "secret sector start must be 0");
   (FLASH_NSSR_PGSERR | FLASH_NSSR_PGAERR | FLASH_NSSR_WRPERR | FLASH_NSSR_EOP)
 
 static uint32_t flash_wait_and_clear_status_flags(void) {
-  while (FLASH->NSSR & FLASH_NSSR_BSY)
-    ;  // wait for all previous flash operations to complete
+  while (FLASH->NSSR & FLASH_NSSR_BSY);  // wait for all previous flash
+                                         // operations to complete
 
   uint32_t result =
       FLASH->NSSR & FLASH_STATUS_ALL_FLAGS;  // get the current status flags
   FLASH->NSSR |= FLASH_STATUS_ALL_FLAGS;     // clear all status flags
 
 #if defined(__ARM_FEATURE_CMSE) && (__ARM_FEATURE_CMSE == 3U)
-  while (FLASH->SECSR & FLASH_SECSR_BSY)
-    ;  // wait for all previous flash operations to complete
+  while (FLASH->SECSR & FLASH_SECSR_BSY);  // wait for all previous flash
+                                           // operations to complete
   result |=
       FLASH->SECSR & FLASH_STATUS_ALL_FLAGS;  // get the current status flags
   FLASH->SECSR |= FLASH_STATUS_ALL_FLAGS;     // clear all status flags
@@ -121,7 +121,7 @@ static uint32_t flash_wait_and_clear_status_flags(void) {
   return result;
 }
 
-secbool flash_check_option_bytes(void) {
+static secbool flash_check_option_bytes(void) {
   flash_wait_and_clear_status_flags();
   // check values stored in flash interface registers
   if (FLASH->OPTR !=
@@ -169,11 +169,11 @@ secbool flash_check_option_bytes(void) {
   return sectrue;
 }
 
-void flash_lock_option_bytes(void) {
+static void flash_lock_option_bytes(void) {
   FLASH->NSCR |= FLASH_NSCR_OPTLOCK;  // lock the option bytes
 }
 
-void flash_unlock_option_bytes(void) {
+static void flash_unlock_option_bytes(void) {
   if ((FLASH->NSCR & FLASH_NSCR_OPTLOCK) == 0) {
     return;  // already unlocked
   }
@@ -181,11 +181,11 @@ void flash_unlock_option_bytes(void) {
   // write the special sequence to unlock
   FLASH->OPTKEYR = FLASH_OPTKEY1;
   FLASH->OPTKEYR = FLASH_OPTKEY2;
-  while (FLASH->NSCR & FLASH_NSCR_OPTLOCK)
-    ;  // wait until the flash option control register is unlocked
+  while (FLASH->NSCR & FLASH_NSCR_OPTLOCK);  // wait until the flash option
+                                             // control register is unlocked
 }
 
-uint32_t flash_set_option_bytes(void) {
+static uint32_t flash_set_option_bytes(void) {
   if (flash_unlock_write() != sectrue) {
     return 0;
   }
@@ -244,12 +244,12 @@ uint32_t flash_set_option_bytes(void) {
   return result;
 }
 
-void check_oem_keys(void) {
+void option_bytes_check_oem_keys(void) {
   ensure(((FLASH->NSSR & FLASH_NSSR_OEM1LOCK) == 0) * sectrue, "OEM1 KEY SET");
   ensure(((FLASH->NSSR & FLASH_NSSR_OEM2LOCK) == 0) * sectrue, "OEM2 KEY SET");
 }
 
-secbool flash_configure_option_bytes(void) {
+secbool option_bytes_configure(void) {
   if (sectrue == flash_check_option_bytes()) {
     return sectrue;  // we DID NOT have to change the option bytes
   }
@@ -258,7 +258,7 @@ secbool flash_configure_option_bytes(void) {
     flash_set_option_bytes();
   } while (sectrue != flash_check_option_bytes());
 
-  check_oem_keys();
+  option_bytes_check_oem_keys();
 
   return secfalse;  // notify that we DID have to change the option bytes
 }

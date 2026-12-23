@@ -32,14 +32,30 @@ MP_REGISTER_MODULE(MP_QSTR_trezorproto, mp_module_trezorproto);
 MP_REGISTER_MODULE(MP_QSTR_trezortranslate, mp_module_trezortranslate);
 #endif
 
+#if MICROPY_PY_TREZORDEFINITIONS
+MP_REGISTER_MODULE(MP_QSTR_trezordefinitions, mp_module_trezordefinitions);
+#endif
+
 #ifdef USE_BLE
 MP_REGISTER_MODULE(MP_QSTR_trezorble, mp_module_trezorble);
+#endif
+
+#ifdef USE_THP
+MP_REGISTER_MODULE(MP_QSTR_trezorthp, mp_module_trezorthp);
 #endif
 
 #if defined(TREZOR_EMULATOR) && PYOPT == 0
 MP_REGISTER_MODULE(MP_QSTR_coveragedata, mp_module_coveragedata);
 #endif
 
-#if !PYOPT
+#if defined(USE_DBG_CONSOLE)
 MP_REGISTER_MODULE(MP_QSTR_trezorlog, mp_module_trezorlog);
+#endif
+
+#ifdef USE_MINISCRIPT
+MP_REGISTER_MODULE(MP_QSTR_trezorminiscript, mp_module_trezorminiscript);
+#endif
+
+#ifdef USE_WARD
+MP_REGISTER_MODULE(MP_QSTR_trezorward, mp_module_trezorward);
 #endif

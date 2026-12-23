@@ -9,19 +9,16 @@ from apps.common import backup_types
 from ..common import interact
 
 if TYPE_CHECKING:
-    from typing import Awaitable
-
     from trezor.enums import RecoveryType
 
     from apps.management.recovery_device.layout import RemainingSharesInfo
 
 
 async def request_word_count(recovery_type: RecoveryType) -> int:
-    count = await interact(
-        trezorui_api.select_word_count(recovery_type=recovery_type),
-        "recovery_word_count",
-        ButtonRequestType.MnemonicWordCount,
-    )
+    with trezorui_api.select_word_count(recovery_type=recovery_type) as layout:
+        count = await interact(
+            layout, "recovery_word_count", ButtonRequestType.MnemonicWordCount
+        )
     assert isinstance(count, (int, str))
     return int(count)
 
@@ -37,23 +34,20 @@ async def request_word(
     can_go_back = word_index > 0
 
     if is_slip39:
-        keyboard = trezorui_api.request_slip39(
+        ctx = trezorui_api.request_slip39(
             prompt=prompt, prefill_word=prefill_word, can_go_back=can_go_back
         )
     else:
-        keyboard = trezorui_api.request_bip39(
+        ctx = trezorui_api.request_bip39(
             prompt=prompt, prefill_word=prefill_word, can_go_back=can_go_back
         )
 
-    try:
-        word: str = await interact(
-            keyboard,
+    with ctx as obj:
+        return await interact(
+            obj,
             "mnemonic" if send_button_request else None,
             ButtonRequestType.MnemonicInput,
         )
-    finally:
-        keyboard.__del__()
-    return word
 
 
 def format_remaining_shares_info(
@@ -89,31 +83,27 @@ def format_remaining_shares_info(
     return pages
 
 
-def show_remaining_shares(
+async def show_remaining_shares(
     pages: list[tuple[str, str]],
-) -> Awaitable[trezorui_api.UiResult]:
-    return interact(
-        trezorui_api.show_remaining_shares(pages=pages),
-        "show_shares",
-        ButtonRequestType.Other,
-    )
+) -> trezorui_api.UiResult:
+    with trezorui_api.show_remaining_shares(pages=pages) as layout:
+        return await interact(layout, "show_shares", ButtonRequestType.Other)
 
 
-def show_group_share_success(
-    share_index: int, group_index: int
-) -> Awaitable[ui.UiResult]:
-    return interact(
-        trezorui_api.show_group_share_success(
-            lines=[
-                TR.recovery__you_have_entered,
-                TR.recovery__share_num_template.format(share_index + 1),
-                TR.words__from,
-                TR.recovery__group_num_template.format(group_index + 1),
-            ],
-        ),
-        "share_success",
-        ButtonRequestType.Other,
-    )
+async def show_group_share_success(share_index: int, group_index: int) -> ui.UiResult:
+    with trezorui_api.show_group_share_success(
+        lines=[
+            TR.recovery__you_have_entered,
+            TR.recovery__share_num_template.format(share_index + 1),
+            TR.words__from,
+            TR.recovery__group_num_template.format(group_index + 1),
+        ],
+    ) as layout:
+        return await interact(
+            layout,
+            "share_success",
+            ButtonRequestType.Other,
+        )
 
 
 async def _confirm_abort(dry_run: bool = False) -> None:
@@ -162,33 +152,33 @@ async def continue_recovery(
         if remaining_shares_info
         else None
     )
-    homepage = trezorui_api.continue_recovery_homepage(
+
+    with trezorui_api.continue_recovery_homepage(
         text=text,
         subtext=description,
         button=button_label,
         recovery_type=recovery_type,
         remaining_shares=remaining_shares,
-    )
+    ) as homepage:
+        while True:
+            result = await interact(
+                homepage,
+                "recovery",
+                ButtonRequestType.RecoveryHomepage,
+                raise_on_cancel=None,
+            )
 
-    while True:
-        result = await interact(
-            homepage,
-            "recovery",
-            ButtonRequestType.RecoveryHomepage,
-            raise_on_cancel=None,
-        )
-
-        if result is trezorui_api.CONFIRMED:
-            return True
-        elif result is trezorui_api.INFO and remaining_shares is not None:
-            await show_remaining_shares(remaining_shares)
-        else:
-            try:
-                await _confirm_abort(recovery_type != RecoveryType.NormalRecovery)
-            except ActionCancelled:
-                pass
+            if result is trezorui_api.CONFIRMED:
+                return True
+            elif result is trezorui_api.INFO and remaining_shares is not None:
+                await show_remaining_shares(remaining_shares)
             else:
-                return False
+                try:
+                    await _confirm_abort(recovery_type != RecoveryType.NormalRecovery)
+                except ActionCancelled:
+                    pass
+                else:
+                    return False
 
 
 async def show_invalid_mnemonic(word_count: int) -> None:
@@ -222,7 +212,7 @@ async def show_already_added() -> None:
     )
 
 
-async def show_group_thresholod() -> None:
+async def show_group_threshold() -> None:
     await show_recovery_warning(
         "warning_group_threshold",
         TR.recovery__group_threshold_reached,
@@ -230,25 +220,22 @@ async def show_group_thresholod() -> None:
     )
 
 
-def show_recovery_warning(
+async def show_recovery_warning(
     br_name: str,
     content: str,
     subheader: str | None = None,
     button: str | None = None,
     br_code: ButtonRequestType = ButtonRequestType.Warning,
-) -> Awaitable[ui.UiResult]:
+) -> ui.UiResult:
     button = button or TR.buttons__try_again  # def_arg
 
-    return interact(
-        trezorui_api.show_warning(
-            title=content,
-            description=subheader or "",
-            button=button,
-            allow_cancel=False,
-        ),
-        br_name,
-        br_code,
-    )
+    with trezorui_api.show_warning(
+        title=content,
+        description=subheader or "",
+        button=button,
+        allow_cancel=False,
+    ) as layout:
+        return await interact(layout, br_name, br_code)
 
 
 async def show_dry_run_result(result: bool, is_slip39: bool) -> None:

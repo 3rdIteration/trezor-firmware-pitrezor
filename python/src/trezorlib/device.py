@@ -18,16 +18,18 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import random
 import secrets
 import time
 import warnings
-from typing import TYPE_CHECKING, Callable, Iterable, Optional, Tuple
+from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING, Callable, overload
 
 from slip10 import SLIP10
 
 from . import messages
-from .exceptions import Cancelled, TrezorException
+from .exceptions import Cancelled, TrezorException, UnexpectedMessageError
 from .tools import Address, parse_path, workflow
 
 if TYPE_CHECKING:
@@ -38,24 +40,25 @@ RECOVERY_BACK = "\x08"  # backspace character, sent literally
 
 SLIP39_EXTENDABLE_MIN_VERSION = (2, 7, 1)
 ENTROPY_CHECK_MIN_VERSION = (2, 8, 7)
+ENTROPY_CHECK_MIN_VERSION_T1 = (1, 13, 1)
 HOMESCREEN_STREAMING_MIN_VERSION = (2, 8, 11)
 
 
-@workflow()
+@workflow(refresh_features=True)
 def apply_settings(
-    session: "Session",
-    label: Optional[str] = None,
-    language: Optional[str] = None,
-    use_passphrase: Optional[bool] = None,
-    homescreen: Optional[bytes] = None,
-    passphrase_always_on_device: Optional[bool] = None,
-    auto_lock_delay_ms: Optional[int] = None,
-    auto_lock_delay_battery_ms: Optional[int] = None,
-    display_rotation: Optional[messages.DisplayRotation] = None,
-    safety_checks: Optional[messages.SafetyCheckLevel] = None,
-    experimental_features: Optional[bool] = None,
-    hide_passphrase_from_host: Optional[bool] = None,
-    haptic_feedback: Optional[bool] = None,
+    session: Session,
+    label: str | None = None,
+    language: str | None = None,
+    use_passphrase: bool | None = None,
+    homescreen: bytes | None = None,
+    passphrase_always_on_device: bool | None = None,
+    auto_lock_delay_ms: int | None = None,
+    auto_lock_delay_battery_ms: int | None = None,
+    display_rotation: messages.DisplayRotation | None = None,
+    safety_checks: messages.SafetyCheckLevel | None = None,
+    experimental_features: bool | None = None,
+    hide_passphrase_from_host: bool | None = None,
+    haptic_feedback: bool | None = None,
 ) -> None:
     if language is not None:
         warnings.warn(
@@ -82,12 +85,11 @@ def apply_settings(
     else:
         settings.homescreen = homescreen
         session.call(settings, expect=messages.Success)
-    session.refresh_features()
 
 
 def _send_chunked_data(
-    session: "Session",
-    request: "messages.DataChunkRequest",
+    session: Session,
+    request: messages.DataChunkRequest,
     language_data: bytes,
 ) -> None:
     response = request
@@ -99,9 +101,9 @@ def _send_chunked_data(
         response = session.call(messages.DataChunkAck(data_chunk=chunk))
 
 
-@workflow()
+@workflow(refresh_features=True)
 def change_language(
-    session: "Session",
+    session: Session,
     language_data: bytes,
     show_display: bool | None = None,
 ) -> None:
@@ -114,53 +116,48 @@ def change_language(
         _send_chunked_data(session, response, language_data)
     else:
         messages.Success.ensure_isinstance(response)
-    session.refresh_features()  # changing the language in features
 
 
-@workflow()
-def apply_flags(session: "Session", flags: int) -> None:
+@workflow(refresh_features=True)
+def apply_flags(session: Session, flags: int) -> None:
     session.call(messages.ApplyFlags(flags=flags), expect=messages.Success)
-    session.refresh_features()
 
 
-@workflow()
-def change_pin(session: "Session", remove: bool = False) -> None:
+@workflow(refresh_features=True)
+def change_pin(session: Session, remove: bool = False) -> None:
     session.call(messages.ChangePin(remove=remove), expect=messages.Success)
-    session.refresh_features()
 
 
-@workflow()
-def change_wipe_code(session: "Session", remove: bool = False) -> None:
+@workflow(refresh_features=True)
+def change_wipe_code(session: Session, remove: bool = False) -> None:
     session.call(messages.ChangeWipeCode(remove=remove), expect=messages.Success)
-    session.refresh_features()
 
 
-@workflow()
-def sd_protect(session: "Session", operation: messages.SdProtectOperationType) -> None:
+@workflow(refresh_features=True)
+def sd_protect(session: Session, operation: messages.SdProtectOperationType) -> None:
     session.call(messages.SdProtect(operation=operation), expect=messages.Success)
-    session.refresh_features()
 
 
-@workflow()
-def wipe(session: "Session") -> None:
+@workflow(invalidate_client=True)
+def wipe(session: Session) -> None:
     session.call(messages.WipeDevice(), expect=messages.Success)
-    session.client._invalidate()
 
 
-@workflow()
+@workflow(refresh_features=True)
 def recover(
-    session: "Session",
+    session: Session,
     word_count: int = 24,
     passphrase_protection: bool = False,
     pin_protection: bool = True,
-    label: Optional[str] = None,
-    language: Optional[str] = None,
-    input_callback: Optional[Callable] = None,
+    label: str | None = None,
+    language: str | None = None,
+    input_callback: Callable | None = None,
     input_method: messages.RecoveryDeviceInputMethod = messages.RecoveryDeviceInputMethod.ScrambledWords,
-    dry_run: Optional[bool] = None,
-    u2f_counter: Optional[int] = None,
+    backup_method: messages.BackupMethod | None = None,
+    dry_run: bool | None = None,
+    u2f_counter: int | None = None,
     *,
-    type: Optional[messages.RecoveryType] = None,
+    type: messages.RecoveryType | None = None,
 ) -> None:
     if language is not None:
         warnings.warn(
@@ -188,6 +185,9 @@ def recover(
     if session.features.model == "1" and input_callback is None:
         raise RuntimeError("Input callback required for Trezor One")
 
+    if session.features.model == "1" and backup_method is not None:
+        raise RuntimeError("Backup method cannot be set for Trezor One")
+
     if word_count not in (12, 18, 24):
         raise ValueError("Invalid word count. Use 12/18/24")
 
@@ -203,6 +203,7 @@ def recover(
         word_count=word_count,
         enforce_wordlist=True,
         input_method=input_method,
+        backup_method=backup_method,
         type=type,
     )
 
@@ -224,9 +225,7 @@ def recover(
             res = session.call(messages.Cancel())
 
     # check that the result is a Success
-    res = messages.Success.ensure_isinstance(res)
-    # reinitialize the device
-    session.refresh_features()
+    messages.Success.ensure_isinstance(res)
 
 
 def is_slip39_backup_type(backup_type: messages.BackupType) -> bool:
@@ -270,13 +269,13 @@ def _seed_from_entropy(
 
 
 def reset(
-    session: "Session",
+    session: Session,
     display_random: bool = False,
-    strength: Optional[int] = None,
+    strength: int | None = None,
     passphrase_protection: bool = False,
     pin_protection: bool = True,
-    label: Optional[str] = None,
-    language: Optional[str] = None,
+    label: str | None = None,
+    language: str | None = None,
     u2f_counter: int = 0,
     skip_backup: bool = False,
     no_backup: bool = False,
@@ -315,26 +314,30 @@ def reset(
     )
 
 
+ENTROPY_SIZE = 32
+
+
 def _get_external_entropy() -> bytes:
-    return secrets.token_bytes(32)
+    return secrets.token_bytes(ENTROPY_SIZE)
 
 
-@workflow()
+@workflow(refresh_features=True)
 def setup(
-    session: "Session",
+    session: Session,
     *,
-    strength: Optional[int] = None,
+    strength: int | None = None,
     passphrase_protection: bool = True,
     pin_protection: bool = False,
-    label: Optional[str] = None,
+    label: str | None = None,
     u2f_counter: int = 0,
     skip_backup: bool = False,
     no_backup: bool = False,
-    backup_type: Optional[messages.BackupType] = None,
-    entropy_check_count: Optional[int] = None,
+    backup_type: messages.BackupType | None = None,
+    backup_method: messages.BackupMethod | None = None,
+    entropy_check_count: int | None = None,
     paths: Iterable[Address] = [],
     _get_entropy: Callable[[], bytes] = _get_external_entropy,
-) -> Iterable[Tuple[Address, str]]:
+) -> Iterable[tuple[Address, str]]:
     """Create a new wallet on device.
 
     On supporting devices, automatically performs the entropy check: for N rounds, ask
@@ -355,8 +358,9 @@ def setup(
     Returned XPUBs are in the form of tuples (derivation path, xpub).
 
     Specifying an entropy check count other than 0 on devices that don't support it,
-    such as Trezor Model One, will result in an error. If not specified, a random value
-    between 2 and 8 is chosen on supporting devices.
+    i.e. firmware older than 1.13.1 for Trezor Model One or older than 2.8.7 for the
+    core family, will result in an error. If not specified, a random value between 2 and
+    8 is chosen on supporting devices.
 
     Args:
      * client: TrezorClient instance.
@@ -399,8 +403,11 @@ def setup(
         paths = [parse_path("m/84h/0h/0h"), parse_path("m/44h/60h/0h")]
 
     if entropy_check_count is None:
-        if session.version < ENTROPY_CHECK_MIN_VERSION:
-            # includes Trezor One 1.x.x
+        if session.features.model == "1":
+            min_version = ENTROPY_CHECK_MIN_VERSION_T1
+        else:
+            min_version = ENTROPY_CHECK_MIN_VERSION
+        if session.version < min_version:
             entropy_check_count = 0
         else:
             entropy_check_count = random.randint(2, 8)
@@ -416,6 +423,7 @@ def setup(
         no_backup=bool(no_backup),
         backup_type=backup_type,
         entropy_check=entropy_check_count > 0,
+        backup_method=backup_method,
     )
     if entropy_check_count > 0:
         xpubs = _reset_with_entropycheck(
@@ -425,12 +433,11 @@ def setup(
         _reset_no_entropycheck(session, msg, _get_entropy)
         xpubs = []
 
-    session.refresh_features()
     return xpubs
 
 
 def _reset_no_entropycheck(
-    session: "Session",
+    session: Session,
     msg: messages.ResetDevice,
     get_entropy: Callable[[], bytes],
 ) -> None:
@@ -443,11 +450,16 @@ def _reset_no_entropycheck(
     """
     assert msg.entropy_check is False
     session.call(msg, expect=messages.EntropyRequest)
-    session.call(messages.EntropyAck(entropy=get_entropy()), expect=messages.Success)
+    external_entropy = get_entropy()
+    if len(external_entropy) < ENTROPY_SIZE:
+        raise ValueError(
+            f"External entropy must be at least {ENTROPY_SIZE} bytes, got {len(external_entropy)}"
+        )
+    session.call(messages.EntropyAck(entropy=external_entropy), expect=messages.Success)
 
 
 def _reset_with_entropycheck(
-    session: "Session",
+    session: Session,
     reset_msg: messages.ResetDevice,
     entropy_check_count: int,
     paths: Iterable[Address],
@@ -491,12 +503,22 @@ def _reset_with_entropycheck(
 
     def verify_entropy_commitment(
         internal_entropy: bytes | None,
+        prev_internal_entropy: bytes | None,
         external_entropy: bytes,
         entropy_commitment: bytes | None,
         xpubs: list[tuple[Address, str]],
     ) -> None:
         if internal_entropy is None or entropy_commitment is None:
             raise TrezorException("Invalid entropy check response.")
+        # Sanity-check the internal entropy the device revealed.
+        if len(internal_entropy) != ENTROPY_SIZE:
+            raise TrezorException(
+                f"Internal entropy must be {ENTROPY_SIZE} bytes, got {len(internal_entropy)}."
+            )
+        if internal_entropy == internal_entropy[:1] * ENTROPY_SIZE:
+            raise TrezorException("Internal entropy is a constant byte pattern.")
+        if internal_entropy == prev_internal_entropy:
+            raise TrezorException("Internal entropy is a repeat of the previous round.")
         calculated_commitment = hmac.HMAC(
             key=internal_entropy, msg=b"", digestmod=hashlib.sha256
         ).digest()
@@ -514,10 +536,15 @@ def _reset_with_entropycheck(
     xpubs = []
     resp = session.call(reset_msg, expect=messages.EntropyRequest)
     entropy_commitment = resp.entropy_commitment
+    prev_internal_entropy = None
 
     while True:
         # provide external entropy for this round
         external_entropy = get_entropy()
+        if len(external_entropy) < ENTROPY_SIZE:
+            raise ValueError(
+                f"External entropy must be at least {ENTROPY_SIZE} bytes, got {len(external_entropy)}"
+            )
         session.call(
             messages.EntropyAck(entropy=external_entropy),
             expect=messages.EntropyCheckReady,
@@ -544,10 +571,15 @@ def _reset_with_entropycheck(
 
         # Check the entropy commitment from the previous round.
         verify_entropy_commitment(
-            resp.prev_entropy, external_entropy, entropy_commitment, xpubs
+            resp.prev_entropy,
+            prev_internal_entropy,
+            external_entropy,
+            entropy_commitment,
+            xpubs,
         )
         # Update the entropy commitment for the next round.
         entropy_commitment = resp.entropy_commitment
+        prev_internal_entropy = resp.prev_entropy
 
     # TODO when we grow an API for auto-opening an empty passphrase session,
     # we should run the following piece:
@@ -558,11 +590,12 @@ def _reset_with_entropycheck(
     return xpubs
 
 
-@workflow()
+@workflow(refresh_features=True)
 def backup(
-    session: "Session",
-    group_threshold: Optional[int] = None,
+    session: Session,
+    group_threshold: int | None = None,
     groups: Iterable[tuple[int, int]] = (),
+    backup_method: messages.BackupMethod | None = None,
 ) -> None:
     session.call(
         messages.BackupDevice(
@@ -571,19 +604,19 @@ def backup(
                 messages.Slip39Group(member_threshold=t, member_count=c)
                 for t, c in groups
             ],
+            backup_method=backup_method,
         ),
         expect=messages.Success,
     )
-    session.refresh_features()
 
 
 @workflow()
-def cancel_authorization(session: "Session") -> None:
+def cancel_authorization(session: Session) -> None:
     session.call(messages.CancelAuthorization(), expect=messages.Success)
 
 
 @workflow()
-def unlock_path(session: "Session", n: "Address") -> bytes:
+def unlock_path(session: Session, n: Address) -> bytes:
     resp = session.call(
         messages.UnlockPath(address_n=n), expect=messages.UnlockedPathRequest
     )
@@ -599,9 +632,9 @@ def unlock_path(session: "Session", n: "Address") -> bytes:
 
 @workflow()
 def reboot_to_bootloader(
-    session: "Session",
+    session: Session,
     boot_command: messages.BootCommand = messages.BootCommand.STOP_AND_WAIT,
-    firmware_header: Optional[bytes] = None,
+    firmware_header: bytes | None = None,
 ) -> None:
     session.call(
         messages.RebootToBootloader(
@@ -613,45 +646,182 @@ def reboot_to_bootloader(
 
 
 @workflow()
-def show_device_tutorial(session: "Session") -> None:
+def show_device_tutorial(session: Session) -> None:
     session.call(messages.ShowDeviceTutorial(), expect=messages.Success)
 
 
 @workflow()
-def unlock_bootloader(session: "Session") -> None:
+def unlock_bootloader(session: Session) -> None:
     session.call(messages.UnlockBootloader(), expect=messages.Success)
 
 
-@workflow()
-def set_busy(session: "Session", expiry_ms: Optional[int]) -> None:
+@workflow(refresh_features=True)
+def set_busy(session: Session, expiry_ms: int | None) -> None:
     """Sets or clears the busy state of the device.
 
     In the busy state the device shows a "Do not disconnect" message instead of the homescreen.
     Setting `expiry_ms=None` clears the busy state.
     """
     session.call(messages.SetBusy(expiry_ms=expiry_ms), expect=messages.Success)
-    session.refresh_features()
 
 
-@workflow()
-def authenticate(session: "Session", challenge: bytes) -> messages.AuthenticityProof:
-    return session.call(
-        messages.AuthenticateDevice(challenge=challenge),
-        expect=messages.AuthenticityProof,
+# AuthenticityProof-related data cannot be too large.
+PROOF_BLOB_SIZE_LIMIT = 100 * 1024
+PROOF_CERTS_LEN_LIMIT = 10
+
+
+def _fetch_proof_chunks(
+    session: Session,
+    chunk_size: int,
+    proof_type: messages.AuthenticityProofType,
+    index: int | None,
+    size: int,
+) -> bytes:
+    result = io.BytesIO()
+    if size > PROOF_BLOB_SIZE_LIMIT:
+        raise ValueError("Unexpected blob size")
+
+    while size > 0:
+        req_size = min(size, chunk_size)
+        resp = session.call(
+            messages.GetAuthenticityProofChunk(
+                proof_type=proof_type,
+                index=index,
+                offset=result.tell(),
+                size=req_size,
+            ),
+            expect=messages.AuthenticityProofChunk,
+        )
+        if req_size != len(resp.chunk):
+            raise ValueError("Unexpected response size")
+
+        size -= len(resp.chunk)
+        result.write(resp.chunk)
+
+    assert size == 0
+    return result.getvalue()
+
+
+if TYPE_CHECKING:
+    # the fetched `signature` is None iff `signature_size` parameter is None.
+    # (needed since `optiga_signature` field is required)
+
+    @overload
+    def _fetch_proof_part(
+        session: Session,
+        chunk_size: int,
+        part: messages.AuthenticityProofType,
+        signature_size: int,
+        certificate_sizes: Sequence[int] | None,
+    ) -> tuple[bytes, list[bytes]]: ...
+
+    @overload
+    def _fetch_proof_part(
+        session: Session,
+        chunk_size: int,
+        part: messages.AuthenticityProofType,
+        signature_size: None,
+        certificate_sizes: Sequence[int] | None,
+    ) -> tuple[None, list[bytes]]: ...
+
+
+def _fetch_proof_part(
+    session: Session,
+    chunk_size: int,
+    part: messages.AuthenticityProofType,
+    signature_size: int | None,
+    certificate_sizes: Sequence[int] | None,
+) -> tuple[bytes | None, list[bytes]]:
+    signature = None
+    if signature_size is not None:
+        signature = _fetch_proof_chunks(
+            session, chunk_size, part, index=None, size=signature_size
+        )
+
+    certificate_sizes = certificate_sizes or []
+    if len(certificate_sizes) > PROOF_CERTS_LEN_LIMIT:
+        raise ValueError("Too many certificates")
+
+    certificates = [
+        _fetch_proof_chunks(session, chunk_size, part, index, size)
+        for index, size in enumerate(certificate_sizes)
+    ]
+    return (signature, certificates)
+
+
+def _fetch_proof(
+    session: Session,
+    chunk_size: int,
+    sizes: messages.AuthenticityProofSizes,
+) -> messages.AuthenticityProof:
+    optiga_signature, optiga_certificates = _fetch_proof_part(
+        session,
+        chunk_size,
+        part=messages.AuthenticityProofType.OPTIGA,
+        signature_size=sizes.optiga_signature,
+        certificate_sizes=sizes.optiga_certificates,
+    )
+    tropic_signature, tropic_certificates = _fetch_proof_part(
+        session,
+        chunk_size,
+        part=messages.AuthenticityProofType.TROPIC,
+        signature_size=sizes.tropic_signature,
+        certificate_sizes=sizes.tropic_certificates,
+    )
+    mcu_signature, mcu_certificates = _fetch_proof_part(
+        session,
+        chunk_size,
+        part=messages.AuthenticityProofType.MCU,
+        signature_size=sizes.mcu_signature,
+        certificate_sizes=sizes.mcu_certificates,
+    )
+    return messages.AuthenticityProof(
+        optiga_certificates=optiga_certificates,
+        optiga_signature=optiga_signature,
+        tropic_certificates=tropic_certificates,
+        tropic_signature=tropic_signature,
+        mcu_certificates=mcu_certificates,
+        mcu_signature=mcu_signature,
     )
 
 
 @workflow()
-def set_brightness(session: "Session", value: Optional[int] = None) -> None:
+def authenticate(
+    session: Session, challenge: bytes, chunk_size: int = 1024
+) -> messages.AuthenticityProof:
+    stream = chunk_size > 0
+    try:
+        sizes = session.call(
+            messages.AuthenticateDevice(challenge=challenge, stream=stream),
+            expect=messages.AuthenticityProofSizes,
+        )
+    except UnexpectedMessageError as exc:
+        # support older FW versions (without streaming support)
+        if isinstance(exc.actual, messages.AuthenticityProof):
+            return exc.actual
+        raise
+
+    try:
+        return _fetch_proof(session, chunk_size, sizes)
+    finally:
+        # stop the workflow using `proof_type=None`.
+        session.call(
+            messages.GetAuthenticityProofChunk(proof_type=None, offset=0, size=0),
+            expect=messages.Success,
+        )
+
+
+@workflow()
+def set_brightness(session: Session, value: int | None = None) -> None:
     session.call(messages.SetBrightness(value=value), expect=messages.Success)
 
 
 @workflow()
-def get_serial_number(session: "Session") -> str:
+def get_serial_number(session: Session) -> str:
     ret = session.call(messages.GetSerialNumber(), expect=messages.SerialNumber)
     return ret.serial_number
 
 
 @workflow()
-def get_telemetry(session: "Session") -> messages.Telemetry:
+def get_telemetry(session: Session) -> messages.Telemetry:
     return session.call(messages.TelemetryGet(), expect=messages.Telemetry)

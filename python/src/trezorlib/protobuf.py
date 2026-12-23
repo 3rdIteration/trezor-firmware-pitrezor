@@ -349,16 +349,6 @@ class LimitedReader:
             return nread
 
 
-class CountingWriter:
-    def __init__(self) -> None:
-        self.size = 0
-
-    def write(self, buf: bytes | bytearray | memoryview, /) -> int:
-        nwritten = len(buf)
-        self.size += nwritten
-        return nwritten
-
-
 def decode_packed_array_field(field: Field, reader: Reader) -> list[t.Any]:
     assert field.repeated, "Not decoding packed array into non-repeated field"
     length = load_uvarint(reader)
@@ -487,7 +477,7 @@ def load_message(reader: Reader, msg_type: type[MT]) -> MT:
     return msg_type(**msg_dict)
 
 
-def dump_message(writer: Writer, msg: "MessageType") -> None:
+def dump_message(writer: Writer, msg: MessageType) -> None:
     repvalue = [0]
     mtype = msg.__class__
 
@@ -515,10 +505,12 @@ def dump_message(writer: Writer, msg: "MessageType") -> None:
                     raise ValueError(
                         f"Value {svalue} in field {field.name} is not {field.py_type.__name__}"
                     )
-                counter = CountingWriter()
-                dump_message(counter, svalue)
-                dump_uvarint(writer, counter.size)
-                dump_message(writer, svalue)
+                inner = BytesIO()
+                dump_message(inner, svalue)
+                inner = inner.getvalue()
+                dump_uvarint(writer, len(inner))
+                writer.write(inner)
+                inner = None
 
             elif issubclass(field.py_type, IntEnum):
                 if svalue not in field.py_type.__members__.values():
@@ -555,7 +547,7 @@ def dump_message(writer: Writer, msg: "MessageType") -> None:
 
 
 def format_message(
-    pb: "MessageType",
+    pb: MessageType,
     indent: int = 0,
     sep: str = " " * 4,
     truncate_after: int | None = 256,
@@ -678,7 +670,7 @@ def dict_to_proto(message_type: type[MT], d: dict[str, t.Any]) -> MT:
     return message_type(**params)
 
 
-def to_dict(msg: "MessageType", hexlify_bytes: bool = True) -> dict[str, t.Any]:
+def to_dict(msg: MessageType, hexlify_bytes: bool = True) -> dict[str, t.Any]:
     def convert_value(value: t.Any) -> t.Any:
         if hexlify_bytes and isinstance(value, bytes):
             return value.hex()

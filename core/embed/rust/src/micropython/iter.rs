@@ -1,13 +1,15 @@
 use core::ptr;
 
-use crate::{error::Error, micropython::obj::Obj};
-
-use super::{ffi, runtime::catch_exception};
+use super::error::Error;
+use super::exception::Exception;
+use super::ffi;
+use super::obj::Obj;
+use super::runtime::catch_exception;
 
 pub struct IterBuf {
     iter_buf: ffi::mp_obj_iter_buf_t,
     error_checking: bool,
-    caught_exception: Obj,
+    caught_exception: Option<Exception>,
 }
 
 impl IterBuf {
@@ -20,7 +22,7 @@ impl IterBuf {
                 buf: [Obj::const_null(), Obj::const_null(), Obj::const_null()],
             },
             error_checking: false,
-            caught_exception: Obj::const_null(),
+            caught_exception: None,
         }
     }
 
@@ -30,16 +32,12 @@ impl IterBuf {
         new
     }
 
-    pub fn try_iterate(&mut self, o: Obj) -> Result<Iter, Error> {
+    pub fn try_iterate(&mut self, o: Obj) -> Result<Iter<'_>, Error> {
         Iter::try_from_obj_with_buf(o, self)
     }
 
-    pub fn error(&self) -> Option<Obj> {
-        if !self.error_checking || self.caught_exception.is_null() {
-            None
-        } else {
-            Some(self.caught_exception)
-        }
+    pub fn error(&self) -> Option<&Exception> {
+        self.caught_exception.as_ref()
     }
 }
 
@@ -61,7 +59,7 @@ impl<'a> Iter<'a> {
         //    `Iter`.
         //  - Returned obj is referencing into `iter_buf`.
         // EXCEPTION: Raises if `o` is not iterable and possibly in other cases too.
-        let iter = catch_exception(|| unsafe { ffi::mp_getiter(o, &mut iter_buf.iter_buf) })?;
+        let iter = catch_exception!(unsafe { ffi::mp_getiter } => { o, &mut iter_buf.iter_buf })?;
         Ok(Self {
             iter,
             iter_buf,
@@ -81,10 +79,10 @@ impl<'a> Iterator for Iter<'a> {
         //  - We assume that `mp_iternext` returns objects without any lifetime
         //    invariants, i.e. heap-allocated, unlike `mp_getiter`.
         // EXCEPTION: Can raise from the underlying iterator.
-        let item = catch_exception(|| unsafe { ffi::mp_iternext(self.iter) });
+        let item = catch_exception!(unsafe { ffi::mp_iternext } => { self.iter });
         match item {
-            Err(Error::CaughtException(exc)) if self.iter_buf.error_checking => {
-                self.iter_buf.caught_exception = exc;
+            Err(Error::Exception(exc)) if self.iter_buf.error_checking => {
+                self.iter_buf.caught_exception = Some(exc);
                 None
             }
             Err(_) => fatal_error!("Unexpected error"),

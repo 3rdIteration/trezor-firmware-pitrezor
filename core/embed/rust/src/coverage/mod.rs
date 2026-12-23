@@ -1,18 +1,14 @@
 /// Off-heap data structure for collecting code coverage data.
-use heapless::{Entry, FnvIndexMap};
+use heapless::index_map::{Entry, FnvIndexMap};
 use spin::RwLock;
 
-use crate::{
-    error::Error,
-    micropython::{
-        list::List,
-        macros::{obj_fn_0, obj_fn_2, obj_module},
-        module::Module,
-        obj::Obj,
-        qstr::Qstr,
-        util,
-    },
-};
+use crate::micropython::error::Error;
+use crate::micropython::list::List;
+use crate::micropython::macros::{obj_fn_0, obj_fn_2, obj_module};
+use crate::micropython::module::Module;
+use crate::micropython::obj::Obj;
+use crate::micropython::qstr::Qstr;
+use crate::micropython::util;
 
 struct Key {
     file: Qstr,
@@ -42,7 +38,7 @@ impl core::cmp::PartialEq for Key {
 
 impl core::cmp::Eq for Key {}
 
-static COVERAGE_DATA: RwLock<FnvIndexMap<Key, u64, { 1024 * 1024 }>> =
+static COVERAGE_DATA: RwLock<FnvIndexMap<Key, u64, { 64 * 1024 }>> =
     RwLock::new(FnvIndexMap::new());
 
 struct Item<'a>((&'a Key, &'a u64));

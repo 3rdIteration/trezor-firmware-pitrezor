@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 import typing as t
 from dataclasses import asdict, dataclass
 from enum import IntEnum
@@ -30,18 +31,27 @@ from _pytest.reports import TestReport
 
 from trezorlib import client as client_module
 from trezorlib import debuglink, log, messages, models
+from trezorlib._internal.emulator import TropicModel
 from trezorlib.debuglink import TrezorTestContext
 from trezorlib.device import apply_settings
-from trezorlib.transport import Timeout, enumerate_devices, get_transport
+from trezorlib.transport import _get_transport_prefer_full, enumerate_devices
 from trezorlib.transport.ble import BleTransport
 
 # register rewrites before importing from local package
 # so that we see details of failed asserts from this module
 pytest.register_assert_rewrite("tests.common")
 
-from . import translations, ui_tests
-from .device_handler import BackgroundDeviceHandler
-from .emulators import EmulatorWrapper
+from trezorlib.testing import translations
+from trezorlib.testing.device_handler import BackgroundDeviceHandler
+
+from . import ui_tests
+from .emulators import (
+    TROPIC_MODEL_CURRENT_CONFIG,
+    EmulatorWrapper,
+    delete_profile,
+    get_logfile,
+    get_tropic_model_port,
+)
 
 if t.TYPE_CHECKING:
     from _pytest.config import Config
@@ -52,6 +62,7 @@ if t.TYPE_CHECKING:
 
     from trezorlib._internal.emulator import Emulator
     from trezorlib.client import Session
+    from trezorlib.transport import Transport
 
 
 HERE = Path(__file__).resolve().parent
@@ -77,18 +88,72 @@ def _emulator_wrapper_main_args() -> list[str]:
         return ["-m", "main"]
 
 
+def _get_worker_id(request: pytest.FixtureRequest) -> int:
+    worker_id = xdist.get_xdist_worker_id(request)
+    if worker_id == "master":
+        return 0
+    assert worker_id.startswith("gw")
+    return 1 + int(worker_id[2:])
+
+
+@pytest.fixture(scope="session")
+def tropic_model_port(request: pytest.FixtureRequest) -> t.Iterator[int | None]:
+    """Fixture that starts Tropic01 model and returns the TCP port it's running on.
+    It returns None if the currently tested emulator does not need it."""
+    worker_id = _get_worker_id(request)
+
+    emulator_wrapper = EmulatorWrapper(
+        request.session.config.getoption("model") or "core"
+    )
+    if not emulator_wrapper.executable_is_tropic_capable():
+        LOG.debug(f"Not starting tropic model (worker {worker_id})")
+        yield None
+        return
+
+    logfile = get_logfile(f"trezor-tropic-model-{worker_id}.log")
+    port = get_tropic_model_port(worker_id)
+
+    with tempfile.TemporaryDirectory(
+        prefix="trezor-tropic-model-", delete=delete_profile()
+    ) as temp_dir:
+        LOG.debug(
+            f"Tropic model workdir: {temp_dir} (delete: {delete_profile()}), port: {port}, log: {logfile}"
+        )
+        with TropicModel(
+            profile_dir=temp_dir,
+            configfile=TROPIC_MODEL_CURRENT_CONFIG,
+            port=port,
+            logfile=logfile,
+        ) as tropic_model:
+            tropic_model.start()
+            yield tropic_model.port
+
+
 @pytest.fixture
-def core_emulator(request: pytest.FixtureRequest) -> t.Iterator[Emulator]:
+def core_emulator(
+    tropic_model_port: int | None, request: pytest.FixtureRequest
+) -> t.Iterator[Emulator]:
     """Fixture returning default core emulator with possibility of screen recording."""
-    with EmulatorWrapper("core", main_args=_emulator_wrapper_main_args()) as emu:
+    with EmulatorWrapper(
+        "core",
+        main_args=_emulator_wrapper_main_args(),
+        tropic_model_port=tropic_model_port,
+    ) as emu:
         # Modifying emu.client to add screen recording (when --ui=test is used)
         _check_protocol(request, emu.client)
+        # core_emulator bypasses the client/session fixtures that normally sync
+        # TR's per-thread layout type, so TR.translate() would otherwise resolve
+        # per-model strings against the default (Bolt) instead of this emulator's
+        # actual layout.
+        translations.set_layout_type_and_lang(emu.client.debug.layout_type, "en")
         with ui_tests.screen_recording(emu.client, request, lambda: emu.client) as _:
             yield emu
 
 
 @pytest.fixture(scope="session")
-def emulator(request: pytest.FixtureRequest) -> t.Generator["Emulator", None, None]:
+def emulator(
+    tropic_model_port: int | None, request: pytest.FixtureRequest
+) -> t.Generator[Emulator, None, None]:
     """Fixture for getting emulator connection in case tests should operate it on their own.
 
     Is responsible for starting it at the start of the session and stopping
@@ -117,17 +182,13 @@ def emulator(request: pytest.FixtureRequest) -> t.Generator["Emulator", None, No
             "Legacy emulator is not supported until it can be run on arbitrary ports."
         )
 
-    worker_id = xdist.get_xdist_worker_id(request)
-    assert worker_id.startswith("gw")
-    worker_id = int(worker_id[2:])
-
     with EmulatorWrapper(
         model,
-        worker_id=worker_id,
+        worker_id=_get_worker_id(request),
         headless=True,
         auto_interact=not interact,
         main_args=_emulator_wrapper_main_args(),
-        launch_tropic_model=True,
+        tropic_model_port=tropic_model_port,
     ) as emu:
         yield emu
 
@@ -140,8 +201,11 @@ def _raw_test_ctx(request: pytest.FixtureRequest) -> TrezorTestContext:
         emu_fixture = request.getfixturevalue("emulator")
         test_ctx = emu_fixture.client
     else:
-        if os.environ.get("TREZOR_BLE") != "1":
+        ble = request.session.config.getoption("ble")
+        if not (os.environ.get("TREZOR_BLE") == "1" or ble):
             BleTransport.ENABLED = False
+        # No BLE DebugLink yet, use WebUSB
+        BleTransport._DEBUG_TRANSPORT = "webusb:"
 
         interact = os.environ.get("INTERACT") == "1"
         if not interact:
@@ -152,29 +216,35 @@ def _raw_test_ctx(request: pytest.FixtureRequest) -> TrezorTestContext:
         try:
             if path:
                 test_ctx = _test_ctx_from_path(path, interact)
+            elif ble:
+                test_ctx = _find_test_ctx(interact, transport=BleTransport)
             else:
                 test_ctx = _find_test_ctx(interact)
         except Exception:
             request.session.shouldstop = "Failed to communicate with Trezor"
             raise
 
+        assert not ble or isinstance(test_ctx.transport, BleTransport)
+
     return test_ctx
 
 
 def _test_ctx_from_path(path: str | None, interact: bool) -> TrezorTestContext:
-    transport = get_transport(path)
+    transport = _get_transport_prefer_full(path)
     return TrezorTestContext(transport, auto_interact=not interact, force_wipe=True)
 
 
-def _find_test_ctx(interact: bool) -> TrezorTestContext:
-    devices = enumerate_devices()
+def _find_test_ctx(
+    interact: bool, transport: type[Transport] | None = None
+) -> TrezorTestContext:
+    devices = transport.enumerate() if transport else enumerate_devices()
     for device in devices:
         try:
             return TrezorTestContext(
                 device, auto_interact=not interact, force_wipe=True
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            LOG.warning("%s: %s", device, exc)
 
     raise RuntimeError("No debuggable device found")
 
@@ -224,7 +294,7 @@ class ModelsFilter:
 
         if isinstance(marker_list[0], models.TrezorModel):
             # raw list of TrezorModels
-            return set(marker_list)  # type: ignore [incompatible with return type]
+            return set(marker_list)  # type: ignore [is not assignable to return type]
 
         if len(marker_list) == 1:
             # @pytest.mark.models("t2t1,t2b1") -> ("t2t1,t2b1",) -> "t2t1,t2b1"
@@ -331,13 +401,27 @@ def _prepared_test_ctx(
 
     @pytest.mark.experimental
     """
+    # Early exit, if the test cannot be run:
     models_filter = ModelsFilter(request.node)
     if _raw_test_ctx.model not in models_filter:
         pytest.skip(f"Skipping test for model {_raw_test_ctx.model.internal_name}")
 
+    if request.node.get_closest_marker("emulator") and not _raw_test_ctx.is_emulator:
+        pytest.skip("Skipping emulator-only test")
+
     is_btc_only = messages.Capability.Bitcoin_like not in _raw_test_ctx.capabilities
     if request.node.get_closest_marker("altcoin") and is_btc_only:
         pytest.skip("Skipping altcoin test")
+
+    if (capabilities := request.node.get_closest_marker("capabilities")) is not None:
+        if missing := set(capabilities.args) - set(_raw_test_ctx.capabilities):
+            pytest.skip(f"Skipping test - missing {missing}")
+
+    if (
+        request.node.get_closest_marker("xfail_if_no_optiga")
+        and not _raw_test_ctx.has_optiga
+    ):
+        pytest.xfail("Optiga is not available on this device.")
 
     _check_protocol(request, _raw_test_ctx)
 
@@ -349,14 +433,26 @@ def _prepared_test_ctx(
             "  pytest -m 'not sd_card' <test path>"
         )
 
-    fail_on_gc_leak = not request.config.getoption("ignore_gc_leak")
+    ble_marker = request.node.get_closest_marker("ble")
+    if ble_marker and isinstance(_raw_test_ctx.transport, BleTransport):
+        if reason := ble_marker.kwargs.get("skip", False):
+            assert isinstance(reason, str)
+            pytest.skip(f"Test not supported over BLE: {reason}")
 
+        if ble_marker.kwargs.get("wipe", False):
+            pytest.skip("Wipe over BLE not implemented yet")
+
+    fail_on_gc_leak = not request.config.getoption("warn_on_gc_leak")
+
+    # First, make sure the device is responsive:
     _raw_test_ctx.reset_debug_features()
     try:
         _raw_test_ctx.sync_responses()
     except Exception:
-        request.session.shouldstop = "Failed to communicate with Trezor"
-        pytest.fail("Failed to communicate with Trezor")
+        msg = "Failed to communicate with Trezor"
+        LOG.exception(msg)
+        request.session.shouldstop = msg
+        pytest.fail(msg)
 
     # Use DebugLink to wipe (since THP channel requires unlocked device)
     _raw_test_ctx.wipe_device()
@@ -457,14 +553,14 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: pytest.ExitCode) -
     if test_ui and _is_main_runner(session):
         session.exitstatus = ui_tests.sessionfinish(
             exitstatus,
-            test_ui,  # type: ignore
+            test_ui,
             bool(session.config.getoption("ui_check_missing")),
             bool(session.config.getoption("do_master_diff")),
         )
 
 
 def pytest_terminal_summary(
-    terminalreporter: "TerminalReporter", exitstatus: pytest.ExitCode, config: "Config"
+    terminalreporter: TerminalReporter, exitstatus: pytest.ExitCode, config: Config
 ) -> None:
     println = terminalreporter.write_line
     println("")
@@ -473,13 +569,13 @@ def pytest_terminal_summary(
     if ui_option:
         ui_tests.terminal_summary(
             terminalreporter.write_line,
-            ui_option,  # type: ignore
+            ui_option,
             bool(config.getoption("ui_check_missing")),
             exitstatus,
         )
 
 
-def pytest_addoption(parser: "Parser") -> None:
+def pytest_addoption(parser: Parser) -> None:
     parser.addoption(
         "--ui",
         action="store",
@@ -534,14 +630,20 @@ def pytest_addoption(parser: "Parser") -> None:
         help="File path for verbose logging",
     )
     parser.addoption(
-        "--ignore-gc-leak",
+        "--warn-on-gc-leak",
         action="store_true",
         default=False,
         help="Issue a warning when GC leak detected (otherwise, fail the test)",
     )
+    parser.addoption(
+        "--ble",
+        action="store_true",
+        default=False,
+        help="Force tests over BLE transport (with DebugLink over USB)",
+    )
 
 
-def pytest_configure(config: "Config") -> None:
+def pytest_configure(config: Config) -> None:
     """Called at testsuite setup time.
 
     Registers known markers, enables verbose output if requested.
@@ -566,11 +668,18 @@ def pytest_configure(config: "Config") -> None:
     verbosity = config.getoption("verbose")
     if verbosity:
         log.enable_debug_output(verbosity)
+        handler = logging.StreamHandler()
 
         verbose_log_file = config.getoption("verbose_log_file")
         if verbose_log_file:
             handler = logging.FileHandler(verbose_log_file)
             log.enable_debug_output(verbosity, handler)
+
+        # enable logging for test cases and fixtures
+        logger = logging.getLogger(__name__.rsplit(".", 1)[0])
+        handler.setFormatter(log.PrettyProtobufFormatter())
+        logger.setLevel(logging.DEBUG)
+        logger.addHandler(handler)
 
     idval_orig = IdMaker._idval_from_value
 
@@ -592,11 +701,6 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
         raise RuntimeError("Don't skip tests for all trezor models!")
 
 
-def pytest_set_filtered_exceptions():
-    UnexpectedMagicError = "TOOD"
-    return (Timeout, UnexpectedMagicError)
-
-
 @pytest.hookimpl(tryfirst=True, hookwrapper=True)
 def pytest_runtest_makereport(item: pytest.Item, call) -> t.Generator:
     # Make test results available in fixtures.
@@ -604,7 +708,7 @@ def pytest_runtest_makereport(item: pytest.Item, call) -> t.Generator:
     # The device_handler fixture uses this as 'request.node.rep_call.passed' attribute,
     # in order to raise error only if the test passed.
     outcome = yield
-    rep = outcome.get_result()
+    rep = outcome.get_result()  # type: ignore [Cannot access attribute]
     setattr(item, f"rep_{rep.when}", rep)
 
 
@@ -637,5 +741,32 @@ def device_handler(
 
     # if test finished, make sure all background tasks are done
     finalized_ok = device_handler.check_finalize()
-    if test_res and not finalized_ok:  # type: ignore [rep_call must exist]
+    if test_res and not finalized_ok:
         raise RuntimeError("Test did not check result of background task")
+
+
+BACKUP_METHODS = [
+    pytest.param(arg, id=arg.name)
+    for arg in [
+        messages.BackupMethod.Display,
+        messages.BackupMethod.K1N1,
+    ]
+]
+
+
+@pytest.fixture(scope="session", params=BACKUP_METHODS)
+def backup_method(request, _raw_test_ctx: TrezorTestContext) -> messages.BackupMethod:
+    """
+    Return supported backup methods for current device using parametrized fixture.
+
+    See https://docs.pytest.org/en/stable/how-to/fixtures.html#parametrizing-fixtures.
+    """
+    REQUIRED_CAPABILITY = {
+        messages.BackupMethod.K1N1: messages.Capability.K1N1,
+    }
+    method: messages.BackupMethod = request.param
+    if (capability := REQUIRED_CAPABILITY.get(method)) is not None:
+        if capability not in _raw_test_ctx.capabilities:
+            pytest.skip(f"Missing {capability.name}")
+
+    return method

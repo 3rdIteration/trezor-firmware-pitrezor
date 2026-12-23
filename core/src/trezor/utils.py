@@ -19,14 +19,19 @@ from trezorutils import (  # noqa: F401
     NOTIFY_UNLOCK,
     NOTIFY_UNPAIR,
     NOTIFY_WIPE,
-    SCM_REVISION,
+    SCM_REVISION_XOR2,
     UI_LAYOUT,
+    USE_AES_GCM,
     USE_APP_LOADING,
     USE_BACKLIGHT,
     USE_BLE,
     USE_BUTTON,
     USE_DBG_CONSOLE,
     USE_HAPTIC,
+    USE_K1N1,
+    USE_MCU_ATTESTATION,
+    USE_MINISCRIPT,
+    USE_NFC,
     USE_NRF,
     USE_OPTIGA,
     USE_POWER_MANAGER,
@@ -36,13 +41,16 @@ from trezorutils import (  # noqa: F401
     USE_TELEMETRY,
     USE_THP,
     USE_TOUCH,
+    USE_TOUCH_WAKEUP,
     USE_TROPIC,
+    USE_WARD,
     VERSION,
     bootloader_locked,
     check_firmware_header,
     consteq,
     firmware_hash,
     firmware_vendor,
+    get_scm_revision,
     halt,
     memcpy,
     memzero,
@@ -56,6 +64,7 @@ from trezorutils import (  # noqa: F401
     unit_color,
     unit_packaging,
     unit_production_date,
+    zero_unused_stack,
 )
 
 if USE_TELEMETRY:
@@ -73,22 +82,22 @@ if USE_SERIAL_NUMBER:
 from typing import TYPE_CHECKING
 
 if __debug__:
-    from trezorutils import get_gc_info  # noqa: F401
-    from trezorutils import (
+    from trezorutils import (  # noqa: F401
         LOG_STACK_USAGE,
         check_heap_fragmentation,
         clear_gc_info,
+        get_gc_info,
         update_gc_info,
     )
 
     if LOG_STACK_USAGE:
-        from trezorutils import estimate_unused_stack, zero_unused_stack  # noqa: F401
+        from trezorutils import estimate_unused_stack  # noqa: F401
 
     if EMULATOR:
-        import uos
+        import os
 
-        DISABLE_ANIMATION = uos.getenv("TREZOR_DISABLE_ANIMATION") == "1"
-        LOG_MEMORY = uos.getenv("TREZOR_LOG_MEMORY") == "1"
+        DISABLE_ANIMATION = os.getenv("TREZOR_DISABLE_ANIMATION") == "1"
+        LOG_MEMORY = os.getenv("TREZOR_LOG_MEMORY") == "1"
     else:
         from trezorutils import DISABLE_ANIMATION
 
@@ -100,7 +109,8 @@ else:
 
 if TYPE_CHECKING:
     from buffer_types import AnyBuffer, AnyBytes
-    from typing import Any, Iterator, Protocol, Sequence, TypeVar
+    from collections.abc import Iterator, Sequence
+    from typing import Any, Protocol, TypeVar
 
     from trezor.protobuf import MessageType
 
@@ -232,14 +242,10 @@ if False:  # noqa
             self.data = ""
 
         def update(self, data: bytes) -> None:
-            from ubinascii import hexlify
-
             self.ctx.update(data)
-            self.data += hexlify(data).decode() + " "
+            self.data += data.hex() + " "
 
         def digest(self) -> bytes:
-            from ubinascii import hexlify
-
             from trezor import log
 
             digest = self.ctx.digest()
@@ -247,7 +253,7 @@ if False:  # noqa
                 __name__,
                 "%s hash: %s, data: %s",
                 self.ctx.__class__.__name__,
-                hexlify(digest).decode(),
+                digest.hex(),
                 self.data,
             )
             return digest
@@ -406,9 +412,7 @@ def hexlify_if_bytes(data: str | bytes | bytearray | memoryview) -> str:
     if isinstance(data, str):
         return data
     elif isinstance(data, (bytes, bytearray, memoryview)):
-        from ubinascii import hexlify
-
-        return hexlify(data).decode()
+        return data.hex()
     else:
         raise TypeError("Expected str, bytes, bytearray, or memoryview")
 
@@ -416,7 +420,7 @@ def hexlify_if_bytes(data: str | bytes | bytearray | memoryview) -> str:
 if __debug__:
 
     def dump_protobuf_lines(msg: MessageType, line_start: str = "") -> Iterator[str]:
-        msg_dict = msg.__dict__
+        msg_dict = {k: v for k, v in msg.__dict__.items() if v is not None and v != []}
         if not msg_dict:
             yield line_start + msg.MESSAGE_NAME + " {}"
             return

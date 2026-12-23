@@ -7,19 +7,16 @@ pub mod bootloader;
 pub mod firmware;
 pub mod gradient;
 #[cfg(feature = "micropython")]
+pub use background::ScreenBackground;
+#[cfg(feature = "micropython")]
 pub use firmware::*;
-
-use crate::ui::{
-    component::text::TextStyle,
-    display::Color,
-    geometry::{Grid, Insets, Offset, Point, Rect},
-    util::include_icon,
-};
+pub use gradient::Gradient;
 
 use super::fonts;
-#[cfg(feature = "micropython")]
-pub use background::ScreenBackground;
-pub use gradient::Gradient;
+use crate::ui::component::text::TextStyle;
+use crate::ui::display::Color;
+use crate::ui::geometry::{Grid, Insets, Offset, Point, Rect};
+use crate::ui::util::include_icon;
 
 // Color palette.
 pub const WHITE: Color = Color::rgb(0xFF, 0xFF, 0xFF);
@@ -38,6 +35,8 @@ pub const GREEN_LIGHT: Color = Color::rgb(0x0B, 0xA5, 0x67);
 pub const GREEN: Color = Color::rgb(0x08, 0x74, 0x48);
 pub const GREEN_DARK: Color = Color::rgb(0x06, 0x1E, 0x19);
 pub const GREEN_EXTRA_DARK: Color = Color::rgb(0x03, 0x10, 0x0C);
+
+pub const GREEN_BRIGHT: Color = Color::rgb(0x60, 0xE1, 0x98); // used for Connected indicator
 
 pub const ORANGE: Color = Color::rgb(0xFF, 0x63, 0x30);
 pub const ORANGE_DIMMED: Color = Color::rgb(0x9E, 0x57, 0x42);
@@ -140,6 +139,7 @@ include_icon!(
     "layout_eckhart/res/keyboard/dash_vertical.toif"
 );
 include_icon!(ICON_DELETE, "layout_eckhart/res/keyboard/delete.toif");
+include_icon!(ICON_EYE, "layout_eckhart/res/keyboard/eye.toif");
 include_icon!(ICON_SPACE, "layout_eckhart/res/keyboard/space.toif");
 include_icon!(
     ICON_SPECIAL_CHARS,
@@ -191,6 +191,8 @@ include_icon!(
     ICON_ARGENTINA,
     "layout_eckhart/res/regulatory/argentina.toif"
 );
+include_icon!(ICON_BRASIL_1, "layout_eckhart/res/regulatory/brasil_1.toif");
+include_icon!(ICON_BRASIL_2, "layout_eckhart/res/regulatory/brasil_2.toif");
 include_icon!(ICON_EUROPE, "layout_eckhart/res/regulatory/europe.toif");
 include_icon!(ICON_FCC, "layout_eckhart/res/regulatory/fcc.toif");
 include_icon!(ICON_JAPAN_1, "layout_eckhart/res/regulatory/japan_1.toif");
@@ -198,13 +200,29 @@ include_icon!(ICON_JAPAN_2, "layout_eckhart/res/regulatory/japan_2.toif");
 include_icon!(ICON_KOREA_1, "layout_eckhart/res/regulatory/korea_1.toif");
 include_icon!(ICON_KOREA_2, "layout_eckhart/res/regulatory/korea_2.toif");
 include_icon!(ICON_KOREA_3, "layout_eckhart/res/regulatory/korea_3.toif");
+include_icon!(
+    ICON_NIGERIA_1,
+    "layout_eckhart/res/regulatory/nigeria_1.toif"
+);
+include_icon!(
+    ICON_NIGERIA_2,
+    "layout_eckhart/res/regulatory/nigeria_2.toif"
+);
 include_icon!(ICON_RCM, "layout_eckhart/res/regulatory/rcm.toif");
 include_icon!(
     ICON_SINGAPORE,
     "layout_eckhart/res/regulatory/singapore.toif"
 );
+include_icon!(
+    ICON_SOUTH_AFRICA,
+    "layout_eckhart/res/regulatory/south_africa.toif"
+);
 include_icon!(ICON_TAIWAN, "layout_eckhart/res/regulatory/taiwan.toif");
 include_icon!(ICON_UKRAINE, "layout_eckhart/res/regulatory/ukraine.toif");
+include_icon!(
+    ICON_UNITED_ARAB_EMIRATES,
+    "layout_eckhart/res/regulatory/uae.toif"
+);
 
 // Square icon for BLE connection items
 include_icon!(ICON_SQUARE, "layout_eckhart/res/square.toif");

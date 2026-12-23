@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -29,6 +29,15 @@ PIN_MAX = "".join(chr((i % 9) + ord("1")) for i in range(MAX_PIN_LENGTH))
 PIN_TOO_LONG = PIN_MAX + "1"
 
 pytestmark = pytest.mark.models("legacy")
+
+with_invalid_pins = pytest.mark.parametrize(
+    "invalid_pin",
+    (
+        pytest.param("1204", id="invalid_digit"),
+        pytest.param("", id="empty"),
+        pytest.param(PIN_TOO_LONG, id="too_long"),
+    ),
+)
 
 
 def _check_pin(session: Session, pin):
@@ -172,7 +181,7 @@ def test_change_mismatch(session: Session):
     _check_pin(session, PIN4)
 
 
-@pytest.mark.parametrize("invalid_pin", ("1204", "", PIN_TOO_LONG))
+@with_invalid_pins
 def test_set_invalid(session: Session, invalid_pin):
     assert session.features.pin_protection is False
 
@@ -207,7 +216,7 @@ def test_set_invalid(session: Session, invalid_pin):
     _check_no_pin(session)
 
 
-@pytest.mark.parametrize("invalid_pin", ("1204", "", PIN_TOO_LONG))
+@with_invalid_pins
 @pytest.mark.setup_client(pin=PIN4)
 def test_enter_invalid(session: Session, invalid_pin):
     assert session.features.pin_protection is True

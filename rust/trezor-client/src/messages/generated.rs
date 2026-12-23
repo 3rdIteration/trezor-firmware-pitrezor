@@ -48,17 +48,18 @@ trezor_message_impl! {
     UnlockBootloader => MessageType_UnlockBootloader,
     AuthenticateDevice => MessageType_AuthenticateDevice,
     AuthenticityProof => MessageType_AuthenticityProof,
+    AuthenticityProofSizes => MessageType_AuthenticityProofSizes,
     ChangeLanguage => MessageType_ChangeLanguage,
     DataChunkRequest => MessageType_DataChunkRequest,
     DataChunkAck => MessageType_DataChunkAck,
     SetBrightness => MessageType_SetBrightness,
     GetSerialNumber => MessageType_GetSerialNumber,
     SerialNumber => MessageType_SerialNumber,
+    GetAuthenticityProofChunk => MessageType_GetAuthenticityProofChunk,
+    AuthenticityProofChunk => MessageType_AuthenticityProofChunk,
     SetU2FCounter => MessageType_SetU2FCounter,
     GetNextU2FCounter => MessageType_GetNextU2FCounter,
     NextU2FCounter => MessageType_NextU2FCounter,
-    Deprecated_PassphraseStateRequest => MessageType_Deprecated_PassphraseStateRequest,
-    Deprecated_PassphraseStateAck => MessageType_Deprecated_PassphraseStateAck,
     FirmwareErase => MessageType_FirmwareErase,
     FirmwareUpload => MessageType_FirmwareUpload,
     FirmwareRequest => MessageType_FirmwareRequest,
@@ -92,6 +93,11 @@ trezor_message_impl! {
     DebugLinkGetPairingInfo => MessageType_DebugLinkGetPairingInfo,
     DebugLinkPairingInfo => MessageType_DebugLinkPairingInfo,
     DebugLinkSetLogFilter => MessageType_DebugLinkSetLogFilter,
+    DebugLinkK1N1Connected => MessageType_DebugLinkK1N1Connected,
+    DebugLinkK1N1Write => MessageType_DebugLinkK1N1Write,
+    DebugLinkK1N1Read => MessageType_DebugLinkK1N1Read,
+    DebugLinkK1N1Response => MessageType_DebugLinkK1N1Response,
+    DebugLinkSetBatteryState => MessageType_DebugLinkSetBatteryState,
     ThpCreateNewSession => MessageType_ThpCreateNewSession,
     ThpCredentialRequest => MessageType_ThpCredentialRequest,
     ThpCredentialResponse => MessageType_ThpCredentialResponse,
@@ -101,6 +107,16 @@ trezor_message_impl! {
     BenchmarkResult => MessageType_BenchmarkResult,
     TelemetryGet => MessageType_TelemetryGet,
     Telemetry => MessageType_Telemetry,
+    ExtAppLoad => MessageType_ExtAppLoad,
+    ExtAppLoaded => MessageType_ExtAppLoaded,
+    ExtAppHeaderRequest => MessageType_ExtAppHeaderRequest,
+    ExtAppHeaderAck => MessageType_ExtAppHeaderAck,
+    ExtAppRootPacketRequest => MessageType_ExtAppRootPacketRequest,
+    ExtAppRootPacketAck => MessageType_ExtAppRootPacketAck,
+    ExtAppDataChunkRequest => MessageType_ExtAppDataChunkRequest,
+    ExtAppDataChunkAck => MessageType_ExtAppDataChunkAck,
+    ExtAppMessage => MessageType_ExtAppMessage,
+    ExtAppResponse => MessageType_ExtAppResponse,
 }
 
 #[cfg(feature = "bitcoin")]
@@ -159,16 +175,6 @@ trezor_message_impl! {
     CardanoMessageSignature => MessageType_CardanoMessageSignature,
 }
 
-#[cfg(feature = "eos")]
-trezor_message_impl! {
-    EosGetPublicKey => MessageType_EosGetPublicKey,
-    EosPublicKey => MessageType_EosPublicKey,
-    EosSignTx => MessageType_EosSignTx,
-    EosTxActionRequest => MessageType_EosTxActionRequest,
-    EosTxActionAck => MessageType_EosTxActionAck,
-    EosSignedTx => MessageType_EosSignedTx,
-}
-
 #[cfg(feature = "ethereum")]
 trezor_message_impl! {
     EthereumGetPublicKey => MessageType_EthereumGetPublicKey,
@@ -189,6 +195,8 @@ trezor_message_impl! {
     EthereumTypedDataValueAck => MessageType_EthereumTypedDataValueAck,
     EthereumTypedDataSignature => MessageType_EthereumTypedDataSignature,
     EthereumSignTypedHash => MessageType_EthereumSignTypedHash,
+    EthereumDefinitionRequest => MessageType_EthereumDefinitionRequest,
+    EthereumDefinitionAck => MessageType_EthereumDefinitionAck,
 }
 
 #[cfg(feature = "evolu")]
@@ -199,6 +207,8 @@ trezor_message_impl! {
     EvoluRegistrationRequest => MessageType_EvoluRegistrationRequest,
     EvoluGetDelegatedIdentityKey => MessageType_EvoluGetDelegatedIdentityKey,
     EvoluDelegatedIdentityKey => MessageType_EvoluDelegatedIdentityKey,
+    EvoluIndexManagement => MessageType_EvoluIndexManagement,
+    EvoluIndexManagementResponse => MessageType_EvoluIndexManagementResponse,
 }
 
 #[cfg(feature = "monero")]
@@ -241,16 +251,6 @@ trezor_message_impl! {
     MoneroLiveRefreshFinalAck => MessageType_MoneroLiveRefreshFinalAck,
 }
 
-#[cfg(feature = "nem")]
-trezor_message_impl! {
-    NEMGetAddress => MessageType_NEMGetAddress,
-    NEMAddress => MessageType_NEMAddress,
-    NEMSignTx => MessageType_NEMSignTx,
-    NEMSignedTx => MessageType_NEMSignedTx,
-    NEMDecryptMessage => MessageType_NEMDecryptMessage,
-    NEMDecryptedMessage => MessageType_NEMDecryptedMessage,
-}
-
 #[cfg(feature = "nostr")]
 trezor_message_impl! {
     NostrGetPubkey => MessageType_NostrGetPubkey,
@@ -275,6 +275,9 @@ trezor_message_impl! {
     SolanaAddress => MessageType_SolanaAddress,
     SolanaSignTx => MessageType_SolanaSignTx,
     SolanaTxSignature => MessageType_SolanaTxSignature,
+    SolanaSignMessage => MessageType_SolanaSignMessage,
+    SolanaMessageSignature => MessageType_SolanaMessageSignature,
+    SolanaVerifyMessage => MessageType_SolanaVerifyMessage,
 }
 
 #[cfg(feature = "stellar")]
@@ -298,16 +301,11 @@ trezor_message_impl! {
     StellarPathPaymentStrictSendOp => MessageType_StellarPathPaymentStrictSendOp,
     StellarClaimClaimableBalanceOp => MessageType_StellarClaimClaimableBalanceOp,
     StellarSignedTx => MessageType_StellarSignedTx,
-}
-
-#[cfg(feature = "tezos")]
-trezor_message_impl! {
-    TezosGetAddress => MessageType_TezosGetAddress,
-    TezosAddress => MessageType_TezosAddress,
-    TezosSignTx => MessageType_TezosSignTx,
-    TezosSignedTx => MessageType_TezosSignedTx,
-    TezosGetPublicKey => MessageType_TezosGetPublicKey,
-    TezosPublicKey => MessageType_TezosPublicKey,
+    StellarInvokeHostFunctionOp => MessageType_StellarInvokeHostFunctionOp,
+    StellarTxExtRequest => MessageType_StellarTxExtRequest,
+    StellarTxExt => MessageType_StellarTxExt,
+    StellarSignSorobanAuthorization => MessageType_StellarSignSorobanAuthorization,
+    StellarSorobanAuthorizationSignature => MessageType_StellarSorobanAuthorizationSignature,
 }
 
 #[cfg(feature = "tron")]
@@ -322,6 +320,10 @@ trezor_message_impl! {
     TronFreezeBalanceV2Contract => MessageType_TronFreezeBalanceV2Contract,
     TronUnfreezeBalanceV2Contract => MessageType_TronUnfreezeBalanceV2Contract,
     TronWithdrawUnfreeze => MessageType_TronWithdrawUnfreeze,
+    TronVoteWitnessContract => MessageType_TronVoteWitnessContract,
+    TronDelegateResourceContract => MessageType_TronDelegateResourceContract,
+    TronUnDelegateResourceContract => MessageType_TronUnDelegateResourceContract,
+    TronWithdrawBalance => MessageType_TronWithdrawBalance,
 }
 
 #[cfg(feature = "webauthn")]
@@ -330,4 +332,5 @@ trezor_message_impl! {
     WebAuthnCredentials => MessageType_WebAuthnCredentials,
     WebAuthnAddResidentCredential => MessageType_WebAuthnAddResidentCredential,
     WebAuthnRemoveResidentCredential => MessageType_WebAuthnRemoveResidentCredential,
+    WebAuthnCredentialsAck => MessageType_WebAuthnCredentialsAck,
 }

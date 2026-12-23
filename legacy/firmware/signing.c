@@ -964,7 +964,8 @@ void phase2_request_orig_input(void) {
 
 static bool extract_input_multisig_fp(TxInfo *tx_info,
                                       const TxInputType *txinput) {
-  if (txinput->has_multisig && !tx_info->multisig_fp_mismatch) {
+  if (txinput->has_multisig && !tx_info->multisig_fp_mismatch &&
+      multisig_uses_single_path(&txinput->multisig)) {
     uint8_t h[32] = {0};
     if (cryptoMultisigFingerprint(&txinput->multisig, h) == 0) {
       fsm_sendFailure(FailureType_Failure_ProcessError,
@@ -980,7 +981,7 @@ static bool extract_input_multisig_fp(TxInfo *tx_info,
       memcpy(tx_info->multisig_fp, h, 32);
       tx_info->multisig_fp_set = true;
     }
-  } else {  // single signature
+  } else {  // single signature or multipath derivation
     tx_info->multisig_fp_mismatch = true;
   }
 
@@ -1387,6 +1388,8 @@ static bool init_coinjoin(const SignTx *msg,
   if (strcmp(coin->coin_name, authorization->coin_name) != 0) {
     fsm_sendFailure(FailureType_Failure_ProcessError,
                     _("Unauthorized operation."));
+    signing_abort();
+    return false;
   }
 
   memcpy(&coinjoin_authorization, authorization,
@@ -1779,9 +1782,10 @@ static bool tx_info_check_input(TxInfo *tx_info, TxInputType *tinput) {
   bool result = true;
 
   if (!tx_info->multisig_fp_mismatch) {
-    // check that this is still multisig
+    // check that this is still the same multisig
     uint8_t h[32] = {0};
     if (!tinput->has_multisig ||
+        !multisig_uses_single_path(&tinput->multisig) ||
         cryptoMultisigFingerprint(&(tinput->multisig), h) == 0 ||
         memcmp(tx_info->multisig_fp, h, 32) != 0) {
       result = false;
@@ -2025,14 +2029,7 @@ static bool compile_output(TxOutputType *in, TxOutputBinType *out,
       return false;
     }
     if (needs_confirm) {
-      if (in->op_return_data.size >= 8 &&
-          memcmp(in->op_return_data.bytes, "omni", 4) ==
-              0) {  // OMNI transaction
-        layoutConfirmOmni(in->op_return_data.bytes, in->op_return_data.size);
-      } else {
-        layoutConfirmOpReturn(in->op_return_data.bytes,
-                              in->op_return_data.size);
-      }
+      layoutConfirmOpReturn(in->op_return_data.bytes, in->op_return_data.size);
       if (!protectButton(ButtonRequestType_ButtonRequest_ConfirmOutput,
                          false)) {
         fsm_sendFailure(FailureType_Failure_ActionCancelled, NULL);
@@ -2597,7 +2594,7 @@ static bool coinjoin_confirm_tx(void) {
   uint64_t our_coordination_fee =
       MIN(coinjoin_request.fee_rate,
           coinjoin_authorization.max_coordinator_fee_rate) *
-      coinjoin_coordination_fee_base / FEE_RATE_DECIMALS / 100;
+      coinjoin_coordination_fee_base / FEE_RATE_MULTIPLIER / 100;
 
   // Total fees that the user is paying.
   uint64_t our_fees = 0;

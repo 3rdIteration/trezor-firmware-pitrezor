@@ -1,60 +1,50 @@
 use core::cmp::Ordering;
 
-use crate::{
-    error::Error,
-    io::BinaryData,
-    micropython::{buffer::StrBuffer, gc::Gc, iter::IterBuf, list::List, obj::Obj, util},
-    storage,
-    strutil::TString,
-    time::Duration,
-    translations::TR,
-    ui::{
-        component::{
-            text::{
-                op::OpTextLayout,
-                paragraphs::{
-                    Checklist, Paragraph, ParagraphSource, ParagraphVecShort, Paragraphs, VecExt,
-                },
-                TextStyle,
-            },
-            ComponentExt as _, Empty, FormattedText, Timeout,
-        },
-        flow::FlowMsg,
-        geometry::{Alignment, LinearPlacement, Offset},
-        layout::{
-            obj::{LayoutMaybeTrace, LayoutObj, RootComponent},
-            util::{ConfirmValueParams, ContentType, PropsList, RecoveryType, StrOrBytes},
-        },
-        notification::Notification,
-        ui_firmware::{
-            FirmwareUI, MAX_CHECKLIST_ITEMS, MAX_GROUP_SHARE_LINES, MAX_MENU_ITEMS,
-            MAX_PAIRED_DEVICES, MAX_WORD_QUIZ_ITEMS,
-        },
-        ModelUI,
-    },
-    util::interpolate,
-};
+use sys::time::Duration;
 
+use super::component::Button;
+use super::firmware::{
+    ActionBar, Bip39Input, ConfirmHomescreen, DeviceMenuScreen, DurationInput, Header, HeaderMsg,
+    Hint, Homescreen, LabelInput, MnemonicKeyboard, NumberInput, PinKeyboard, ProgressScreen,
+    SelectWordCountScreen, SelectWordScreen, SetBrightnessScreen, ShortMenuVec, Slip39Input,
+    StringKeyboard, TextScreen, TextScreenMsg, ValueInputScreen, ValueInputScreenMsg, VerticalMenu,
+    VerticalMenuScreen, VerticalMenuScreenMsg,
+};
+use super::theme::firmware::{button_actionbar_danger, button_confirm};
+use super::theme::gradient::Gradient;
+use super::theme::{self};
+use super::{flow, fonts, UIEckhart};
+use crate::io::BinaryData;
+use crate::micropython::buffer::StrBuffer;
+use crate::micropython::gc::Gc;
+use crate::micropython::iter::IterBuf;
+use crate::micropython::list::List;
+use crate::micropython::{util, Error, Obj};
+use crate::storage;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::text::op::OpTextLayout;
+use crate::ui::component::text::paragraphs::{
+    Checklist, Paragraph, ParagraphSource, ParagraphVecShort, Paragraphs, VecExt,
+};
+use crate::ui::component::text::TextStyle;
 #[cfg(feature = "ble")]
 use crate::ui::component::{BLEHandler, BLEHandlerMode};
-
-use super::{
-    component::Button,
-    firmware::{
-        ActionBar, Bip39Input, ConfirmHomescreen, DeviceMenuScreen, DurationInput, Header,
-        HeaderMsg, Hint, Homescreen, LabelInput, MnemonicKeyboard, PinKeyboard, ProgressScreen,
-        SelectWordCountScreen, SelectWordScreen, SetBrightnessScreen, ShortMenuVec, Slip39Input,
-        StringKeyboard, TextScreen, TextScreenMsg, ValueInputScreen, VerticalMenu,
-        VerticalMenuScreen, VerticalMenuScreenMsg,
-    },
-    flow, fonts,
-    theme::{
-        self,
-        firmware::{button_actionbar_danger, button_confirm},
-        gradient::Gradient,
-    },
-    UIEckhart,
+use crate::ui::component::{ComponentExt as _, Empty, FormattedText, Timeout};
+use crate::ui::flow::FlowMsg;
+use crate::ui::geometry::{Alignment, LinearPlacement, Offset};
+use crate::ui::layout::menu_item_intent::MenuItemIntent;
+use crate::ui::layout::obj::{LayoutMaybeTrace, LayoutObj, RootComponent};
+use crate::ui::layout::util::{
+    ConfirmValueParams, ContentType, PropsList, RecoveryType, StrOrBytes,
 };
+use crate::ui::notification::Notification;
+use crate::ui::ui_firmware::{
+    DeviceMenuParams, FirmwareUI, SelectMenuItem, MAX_CHECKLIST_ITEMS, MAX_GROUP_SHARE_LINES,
+    MAX_MENU_ITEMS, MAX_WORD_QUIZ_ITEMS,
+};
+use crate::ui::ModelUI;
+use crate::util::interpolate;
 
 impl FirmwareUI for UIEckhart {
     fn confirm_action(
@@ -66,7 +56,7 @@ impl FirmwareUI for UIEckhart {
         cancel: bool,
         _verb_cancel: Option<TString<'static>>,
         hold: bool,
-        hold_danger: bool,
+        danger: bool,
         reverse: bool,
         _prompt_screen: bool,
         _prompt_title: Option<TString<'static>>,
@@ -90,27 +80,34 @@ impl FirmwareUI for UIEckhart {
             )
         };
 
-        let right_button = match (hold, verb) {
-            (true, verb) => {
-                let verb = verb.unwrap_or(TR::buttons__hold_to_confirm.into());
-                let (style, gradient) = if hold_danger {
-                    (button_actionbar_danger(), theme::Gradient::Alert)
-                } else {
-                    (button_confirm(), theme::Gradient::SignGreen)
-                };
-                Button::with_text(verb)
-                    .with_long_press(theme::CONFIRM_HOLD_DURATION)
-                    .with_long_press_danger(hold_danger)
-                    .with_gradient(gradient)
-                    .styled(style)
-            }
-            (false, Some(verb)) => Button::with_text(verb),
-            (false, None) => {
-                Button::with_text(TR::buttons__confirm.into()).styled(button_confirm())
-            }
+        let default_verb = if hold {
+            TR::buttons__hold_to_confirm
+        } else {
+            TR::buttons__confirm
+        };
+        let mut right_button = Button::with_text(verb.unwrap_or(default_verb.into()));
+        if hold {
+            right_button = right_button
+                .with_long_press(theme::CONFIRM_HOLD_DURATION)
+                .with_long_press_danger(danger);
+        }
+        let right_button = match (danger, hold, verb) {
+            (true, _, _) => right_button
+                .styled(button_actionbar_danger())
+                .with_gradient(Gradient::Alert),
+            (false, true, _) => right_button
+                .styled(button_confirm())
+                .with_gradient(Gradient::SignGreen),
+            (false, false, None) => right_button.styled(button_confirm()),
+            (false, false, Some(_)) => right_button,
         };
 
         let mut header = Header::new(title);
+        if danger {
+            header = header
+                .with_icon(theme::ICON_WARNING, theme::ORANGE)
+                .with_text_style(theme::label_title_danger());
+        }
         if external_menu {
             header = header.with_right_button(Button::with_icon(theme::ICON_MENU), HeaderMsg::Menu);
         }
@@ -153,6 +150,7 @@ impl FirmwareUI for UIEckhart {
     fn confirm_coinjoin(
         max_rounds: TString<'static>,
         max_feerate: TString<'static>,
+        max_coordinator_fee_pct: TString<'static>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let paragraphs = Paragraphs::new([
             Paragraph::new(&theme::TEXT_REGULAR, TR::coinjoin__max_rounds)
@@ -163,7 +161,12 @@ impl FirmwareUI for UIEckhart {
             Paragraph::new(&theme::TEXT_REGULAR, TR::coinjoin__max_mining_fee)
                 .with_bottom_padding(theme::PROP_INNER_SPACING)
                 .no_break(),
-            Paragraph::new(&theme::TEXT_MONO_LIGHT, max_feerate),
+            Paragraph::new(&theme::TEXT_MONO_LIGHT, max_feerate)
+                .with_bottom_padding(theme::PROPS_SPACING),
+            Paragraph::new(&theme::TEXT_REGULAR, TR::coinjoin__max_coordinator_fee_pct)
+                .with_bottom_padding(theme::PROP_INNER_SPACING)
+                .no_break(),
+            Paragraph::new(&theme::TEXT_MONO_LIGHT, max_coordinator_fee_pct),
         ])
         .with_placement(LinearPlacement::vertical());
 
@@ -212,25 +215,14 @@ impl FirmwareUI for UIEckhart {
         Ok(layout)
     }
 
+    #[cfg(feature = "universal_fw")]
     fn confirm_fido(
         title: TString<'static>,
         app_name: TString<'static>,
         icon: Option<TString<'static>>,
         accounts: Gc<List>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        #[cfg(feature = "universal_fw")]
-        return flow::confirm_fido::new_confirm_fido(title, app_name, icon, accounts);
-        #[cfg(not(feature = "universal_fw"))]
-        Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
-    }
-
-    fn confirm_firmware_update(
-        description: TString<'static>,
-        fingerprint: TString<'static>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
-        let flow =
-            flow::confirm_firmware_update::new_confirm_firmware_update(description, fingerprint)?;
-        Ok(flow)
+        flow::confirm_fido::new_confirm_fido(title, app_name, icon, accounts)
     }
 
     fn confirm_modify_fee(
@@ -289,8 +281,9 @@ impl FirmwareUI for UIEckhart {
             info_hint,
             None,
             false,
-            Some(TR::confirm_total__title_fee.into()),
             None,
+            None,
+            true,
         )?;
         Ok(flow)
     }
@@ -387,11 +380,11 @@ impl FirmwareUI for UIEckhart {
 
     fn confirm_properties(
         title: TString<'static>,
-        _subtitle: Option<TString<'static>>,
+        subtitle: Option<TString<'static>>,
         items: Obj,
         hold: bool,
         verb: Option<TString<'static>>,
-        _external_menu: bool,
+        external_menu: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let paragraphs = PropsList::new_styled(
             items,
@@ -404,8 +397,17 @@ impl FirmwareUI for UIEckhart {
         .into_paragraphs()
         .with_placement(LinearPlacement::vertical());
 
-        let flow =
-            flow::new_confirm_with_menu(title, None, paragraphs, None, verb, hold, None, None)?;
+        let flow = flow::new_confirm_with_menu(
+            title,
+            subtitle,
+            paragraphs,
+            None,
+            verb,
+            hold,
+            None,
+            None,
+            external_menu,
+        )?;
         Ok(flow)
     }
 
@@ -464,7 +466,7 @@ impl FirmwareUI for UIEckhart {
         _prompt_screen: bool,
         cancel: bool,
         back_button: bool,
-        warning_footer: Option<TString<'static>>,
+        footer: Option<(TString<'static>, bool)>, // true implies warning style
         external_menu: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         if info && external_menu {
@@ -512,7 +514,7 @@ impl FirmwareUI for UIEckhart {
         } else {
             Button::with_text(TR::buttons__confirm.into()).styled(button_confirm())
         };
-        if warning_footer.is_some() {
+        if matches!(footer, Some((_, true))) {
             right_button = right_button
                 .styled(theme::button_actionbar_danger())
                 .with_gradient(Gradient::Alert);
@@ -542,8 +544,12 @@ impl FirmwareUI for UIEckhart {
             .with_external_menu(external_menu);
         if page_counter {
             screen = screen.with_hint(Hint::new_page_counter())
-        } else if let Some(warning_footer) = warning_footer {
-            screen = screen.with_hint(Hint::new_warning_caution(warning_footer));
+        } else if let Some((footer_text, is_warning)) = footer {
+            screen = screen.with_hint(if is_warning {
+                Hint::new_warning_caution(footer_text)
+            } else {
+                Hint::new_instruction(footer_text, Some(theme::ICON_INFO))
+            });
         }
         let screen = screen.map(move |msg| match msg {
             TextScreenMsg::Cancelled => Some(if back_button {
@@ -564,18 +570,21 @@ impl FirmwareUI for UIEckhart {
         subtitle: Option<TString<'static>>,
         verb: Option<TString<'static>>,
         verb_cancel: Option<TString<'static>>,
+        verb_view_all: Option<TString<'static>>,
         hold: bool,
         chunkify: bool,
+        external_menu: bool,
     ) -> Result<Gc<LayoutObj>, Error> {
         let flow = flow::new_confirm_value_intro(
             title,
             subtitle,
             value,
-            TR::buttons__view_all_data.into(),
+            verb_view_all.unwrap_or(TR::buttons__view_all_data.into()),
             verb_cancel,
             verb,
             hold,
             chunkify,
+            external_menu,
         )?;
 
         LayoutObj::new_root(flow)
@@ -586,9 +595,9 @@ impl FirmwareUI for UIEckhart {
         subtitle: Option<TString<'static>>,
         items: Obj,
         verb: TString<'static>,
-        verb_info: TString<'static>,
+        verb_info: Option<TString<'static>>,
         _verb_cancel: Option<TString<'static>>,
-        _external_menu: bool,
+        external_menu: bool,
     ) -> Result<Gc<LayoutObj>, Error> {
         let mut paragraphs = ParagraphVecShort::new();
 
@@ -617,8 +626,9 @@ impl FirmwareUI for UIEckhart {
             None,
             Some(verb),
             false,
-            Some(verb_info),
+            verb_info,
             None,
+            external_menu,
         )?;
         LayoutObj::new_root(flow)
     }
@@ -669,107 +679,6 @@ impl FirmwareUI for UIEckhart {
             shares_layout,
         )?;
         LayoutObj::new_root(flow)
-    }
-
-    fn flow_confirm_output(
-        title: Option<TString<'static>>,
-        subtitle: Option<TString<'static>>,
-        description: Option<TString<'static>>,
-        extra: Option<TString<'static>>,
-        message: TString<'static>,
-        chunkify: bool,
-        text_mono: bool,
-        account_title: TString<'static>,
-        account: Option<TString<'static>>,
-        account_path: Option<TString<'static>>,
-        br_code: u16,
-        br_name: TString<'static>,
-        address_item: Option<Obj>,
-        cancel_text: Option<TString<'static>>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
-        let mut main_paragraphs = ParagraphVecShort::new();
-        if let Some(description) = description {
-            main_paragraphs.add(
-                Paragraph::new(&theme::TEXT_REGULAR, description)
-                    .with_bottom_padding(theme::PROPS_SPACING),
-            );
-        }
-        if let Some(extra) = extra {
-            main_paragraphs.add(
-                Paragraph::new(&theme::TEXT_SMALL, extra).with_bottom_padding(theme::PROPS_SPACING),
-            );
-        }
-        let font = if chunkify {
-            &theme::TEXT_MONO_ADDRESS_CHUNKS
-        } else if text_mono {
-            &theme::TEXT_MONO_LIGHT_ELLIPSIS
-        } else {
-            &theme::TEXT_REGULAR
-        };
-        main_paragraphs.add(Paragraph::new(font, message));
-
-        let (address_title, address_paragraph) = if let Some(address_item) = address_item {
-            let [key, value, _is_data]: [Obj; 3] = util::iter_into_array(address_item)?;
-            let paragraph = Paragraph::new(
-                &theme::TEXT_MONO_ADDRESS_CHUNKS,
-                value.try_into().unwrap_or(TString::empty()),
-            );
-            (
-                Some(key.try_into().unwrap_or(TString::empty())),
-                Some(paragraph),
-            )
-        } else {
-            (None, None)
-        };
-
-        // collect available info
-        let account_paragraphs = {
-            let mut paragraphs = ParagraphVecShort::new();
-            if let Some(account) = account {
-                let mut para = Paragraph::new(&theme::TEXT_MONO_LIGHT, account);
-                if account_path.is_some() {
-                    para = para.with_bottom_padding(theme::PROPS_SPACING);
-                }
-                paragraphs
-                    .add(
-                        Paragraph::new(&theme::TEXT_SMALL_LIGHT, TR::words__wallet)
-                            .with_bottom_padding(theme::PROP_INNER_SPACING)
-                            .no_break(),
-                    )
-                    .add(para);
-            }
-            if let Some(path) = account_path {
-                paragraphs
-                    .add(
-                        Paragraph::new(
-                            &theme::TEXT_SMALL_LIGHT,
-                            TString::from_translation(TR::address_details__derivation_path),
-                        )
-                        .with_bottom_padding(theme::PROP_INNER_SPACING)
-                        .no_break(),
-                    )
-                    .add(Paragraph::new(&theme::TEXT_MONO_LIGHT, path));
-            }
-            if paragraphs.is_empty() {
-                None
-            } else {
-                Some(paragraphs)
-            }
-        };
-
-        let flow = flow::confirm_output::new_confirm_output(
-            title,
-            subtitle,
-            main_paragraphs,
-            br_name,
-            br_code,
-            account_title,
-            account_paragraphs,
-            address_title,
-            address_paragraph,
-            cancel_text,
-        )?;
-        Ok(flow)
     }
 
     fn flow_confirm_set_new_code(is_wipe_code: bool) -> Result<impl LayoutMaybeTrace, Error> {
@@ -885,18 +794,35 @@ impl FirmwareUI for UIEckhart {
         min_count: u32,
         max_count: u32,
         description: Option<TString<'static>>,
-        more_info_callback: Option<impl Fn(u32) -> TString<'static> + 'static>,
+        _more_info_callback: Option<impl Fn(u32) -> TString<'static> + 'static>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        let description = description.unwrap_or(TString::empty());
-        let flow = flow::request_number::new_request_number(
-            title,
-            count,
-            min_count,
-            max_count,
-            description,
-            unwrap!(more_info_callback),
-        )?;
-        Ok(flow)
+        // The "more info" content is driven from Python: the menu button in
+        // the header emits `FlowMsg::Info` and the layout returns the
+        // currently displayed number along with the result (see
+        // `ComponentMsgObj for RequestNumberScreen`).
+        // The left action bar button (chevron-up) emits
+        // `ValueInputScreenMsg::Cancelled`; interpret it as going back. Going
+        // back is the only way out of the prompt -- interrupting the flow is
+        // not possible.
+        let map_fn: fn(ValueInputScreenMsg) -> Option<FlowMsg> = |msg| match msg {
+            ValueInputScreenMsg::Cancelled => Some(FlowMsg::Back),
+            ValueInputScreenMsg::Confirmed(_) => Some(FlowMsg::Confirmed),
+            ValueInputScreenMsg::Menu => Some(FlowMsg::Info),
+            ValueInputScreenMsg::Changed(_) => None,
+        };
+        let layout = RootComponent::new(
+            ValueInputScreen::new(
+                NumberInput::new(min_count, max_count, count),
+                description.unwrap_or(TString::empty()),
+            )
+            .with_header(Header::new(title).with_menu_button())
+            .with_action_bar(ActionBar::new_double(
+                Button::with_icon(theme::ICON_CHEVRON_UP),
+                Button::with_text(TR::buttons__confirm.into()),
+            ))
+            .map(map_fn),
+        );
+        Ok(layout)
     }
 
     fn request_duration(
@@ -966,30 +892,28 @@ impl FirmwareUI for UIEckhart {
     }
 
     fn select_menu(
-        items: heapless::Vec<TString<'static>, MAX_MENU_ITEMS>,
+        items: heapless::Vec<SelectMenuItem, MAX_MENU_ITEMS>,
         _current: usize,
-        cancel: Option<TString<'static>>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let mut menu = VerticalMenu::<ShortMenuVec>::empty();
-        for text in &items {
-            menu.item(Button::new_menu_item(*text, theme::menu_item_title()));
-        }
-        if let Some(text) = cancel {
-            menu.item(Button::new_cancel_menu_item(text));
+        for item in &items {
+            menu.item(match item.intent {
+                // TODO: reusing the cancel button to render a dangerous entry is
+                // temporary - `Danger` describes how the entry looks, while
+                // `new_cancel_menu_item` names what it used to do. The styling
+                // should be lifted out of the cancel-specific constructor.
+                MenuItemIntent::Danger => Button::new_cancel_menu_item(item.text),
+                MenuItemIntent::Standard => {
+                    Button::new_menu_item(item.text, theme::menu_item_title())
+                }
+            });
         }
         let screen = VerticalMenuScreen::new(menu)
             .with_header(Header::new(TString::empty()).with_close_button())
-            .map(move |msg| {
-                let choice = match msg {
-                    VerticalMenuScreenMsg::Selected(i) => i,
-                    VerticalMenuScreenMsg::Close => return Some(FlowMsg::Confirmed),
-                    _ => return None,
-                };
-                Some(if cancel.is_some() && choice == items.len() {
-                    FlowMsg::Cancelled
-                } else {
-                    FlowMsg::Choice(choice)
-                })
+            .map(move |msg| match msg {
+                VerticalMenuScreenMsg::Selected(i) => Some(FlowMsg::Choice(i)),
+                VerticalMenuScreenMsg::Close => Some(FlowMsg::Confirmed),
+                _ => None,
             });
 
         flow::util::single_page(screen)
@@ -1048,8 +972,8 @@ impl FirmwareUI for UIEckhart {
         _address: TString<'static>,
         _case_sensitive: bool,
         _details_title: TString<'static>,
-        _account: Option<TString<'static>>,
-        _path: Option<TString<'static>>,
+        _account: Option<(TString<'static>, TString<'static>)>,
+        _path: Option<(TString<'static>, TString<'static>)>,
         _xpubs: Obj,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
@@ -1060,6 +984,7 @@ impl FirmwareUI for UIEckhart {
         button: TString<'static>,
         active: usize,
         items: [TString<'static>; MAX_CHECKLIST_ITEMS],
+        back_button: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let mut paragraphs = ParagraphVecShort::new();
         for (i, item) in items.into_iter().enumerate() {
@@ -1084,13 +1009,30 @@ impl FirmwareUI for UIEckhart {
         .with_done_offset(theme::CHECKLIST_DONE_OFFSET)
         .with_current_offset(theme::CHECKLIST_CURRENT_OFFSET);
 
+        let action_bar = if back_button {
+            ActionBar::new_double(
+                Button::with_icon(theme::ICON_CHEVRON_UP),
+                Button::with_text(button),
+            )
+        } else {
+            ActionBar::new_single(Button::with_text(button))
+        };
+
+        // The left action bar button (only present when `back_button` is set)
+        // emits `TextScreenMsg::Cancelled`; interpret it as going back. Going
+        // back is the only way out of the checklist -- interrupting the flow
+        // is not possible.
+        let map_fn: fn(TextScreenMsg) -> Option<FlowMsg> = |msg| match msg {
+            TextScreenMsg::Cancelled => Some(FlowMsg::Back),
+            TextScreenMsg::Menu => Some(FlowMsg::Info),
+            TextScreenMsg::Confirmed => Some(FlowMsg::Confirmed),
+        };
+
         let layout = RootComponent::new(
             TextScreen::new(checklist_content)
                 .with_header(Header::new(title))
-                .with_action_bar(ActionBar::new_double(
-                    Button::with_icon(theme::ICON_CROSS),
-                    Button::with_text(button),
-                )),
+                .with_action_bar(action_bar)
+                .map(map_fn),
         );
 
         Ok(layout)
@@ -1113,7 +1055,7 @@ impl FirmwareUI for UIEckhart {
         button: TString<'static>,
         description: TString<'static>,
         allow_cancel: bool,
-        _time_ms: u32,
+        time_ms: u32,
     ) -> Result<Gc<LayoutObj>, Error> {
         let content = Paragraphs::new(Paragraph::new(&theme::firmware::TEXT_REGULAR, description))
             .with_placement(LinearPlacement::vertical());
@@ -1124,7 +1066,11 @@ impl FirmwareUI for UIEckhart {
                 Button::with_text(button),
             )
         } else {
-            ActionBar::new_single(Button::with_text(button))
+            let button = Button::with_text(button);
+            match time_ms {
+                0 => ActionBar::new_single(button),
+                _ => ActionBar::new_timeout(button, Duration::from_millis(time_ms)),
+            }
         };
         let screen = TextScreen::new(content)
             .with_header(
@@ -1177,45 +1123,8 @@ impl FirmwareUI for UIEckhart {
         Ok(layout)
     }
 
-    fn show_device_menu(
-        init_submenu_idx: Option<u8>,
-        backup_failed: bool,
-        backup_needed: bool,
-        ble_enabled: bool,
-        paired_devices: heapless::Vec<
-            (TString<'static>, Option<[TString<'static>; 2]>),
-            MAX_PAIRED_DEVICES,
-        >,
-        connected_idx: Option<u8>,
-        pin_enabled: Option<bool>,
-        auto_lock: Option<[TString<'static>; 2]>,
-        wipe_code_enabled: Option<bool>,
-        backup_check_allowed: bool,
-        device_name: Option<TString<'static>>,
-        brightness: Option<TString<'static>>,
-        haptics_enabled: Option<bool>,
-        led_enabled: Option<bool>,
-        about_items: Obj,
-        production_year: Option<TString<'static>>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
-        let layout = RootComponent::new(DeviceMenuScreen::new(
-            init_submenu_idx,
-            backup_failed,
-            backup_needed,
-            ble_enabled,
-            paired_devices,
-            connected_idx,
-            pin_enabled,
-            auto_lock,
-            wipe_code_enabled,
-            backup_check_allowed,
-            device_name,
-            brightness,
-            haptics_enabled,
-            led_enabled,
-            about_items,
-            production_year,
-        )?);
+    fn show_device_menu(params: DeviceMenuParams) -> Result<impl LayoutMaybeTrace, Error> {
+        let layout = RootComponent::new(DeviceMenuScreen::new(params)?);
         Ok(layout)
     }
 
@@ -1330,15 +1239,25 @@ impl FirmwareUI for UIEckhart {
     fn show_info(
         title: TString<'static>,
         description: TString<'static>,
-        button: TString<'static>,
+        button: Option<(TString<'static>, bool)>,
         _time_ms: u32,
+        external_menu: bool, // TODO: will eventually replace the internal menu
     ) -> Result<Gc<LayoutObj>, Error> {
         let content = Paragraphs::new(Paragraph::new(&theme::TEXT_REGULAR, description))
             .with_placement(LinearPlacement::vertical());
 
+        let button = button.map_or_else(Button::empty, |(text, enabled)| {
+            Button::with_text(text).initially_enabled(enabled)
+        });
+        let header = Header::new(title);
         let screen = TextScreen::new(content)
-            .with_header(Header::new(title))
-            .with_action_bar(ActionBar::new_single(Button::with_text(button)));
+            .with_header(if external_menu {
+                header.with_menu_button()
+            } else {
+                header
+            })
+            .with_external_menu(external_menu)
+            .with_action_bar(ActionBar::new_single(button));
         let obj = LayoutObj::new(screen)?;
         Ok(obj)
     }
@@ -1358,7 +1277,7 @@ impl FirmwareUI for UIEckhart {
         let paragraphs = PropsList::new_styled(
             items,
             &theme::TEXT_SMALL_LIGHT,
-            &theme::TEXT_MONO_MEDIUM_LIGHT,
+            &theme::TEXT_REGULAR,
             value_mono_font,
             theme::PROP_INNER_SPACING,
             theme::PROPS_SPACING,
@@ -1392,20 +1311,19 @@ impl FirmwareUI for UIEckhart {
     }
 
     fn show_mismatch(title: TString<'static>) -> Result<impl LayoutMaybeTrace, Error> {
-        let description: TString = TR::addr_mismatch__contact_support_at.into();
-        let url: TString = TR::addr_mismatch__support_url.into();
-        let button: TString = TR::buttons__quit.into();
+        let paragraphs = Paragraph::new(&theme::TEXT_REGULAR, TR::addr_mismatch__mismatch)
+            .into_paragraphs()
+            .with_placement(LinearPlacement::vertical());
 
-        let text_style = theme::TEXT_REGULAR;
-        let mut ops = OpTextLayout::new(text_style);
-        ops.add_text_with_font(description, text_style.text_font)
-            .add_text_with_font(url, theme::TEXT_MONO_MEDIUM.text_font);
-
-        let screen = TextScreen::new(FormattedText::new(ops))
+        let screen = TextScreen::new(paragraphs)
             .with_header(Header::new(title))
+            .with_hint(Hint::new_instruction(
+                TR::address__cancel_contact_support,
+                Some(theme::ICON_WARNING),
+            ))
             .with_action_bar(ActionBar::new_double(
-                Button::with_icon(theme::ICON_CROSS),
-                Button::with_text(button),
+                Button::with_icon(theme::ICON_CHEVRON_LEFT),
+                Button::with_text(TR::buttons__cancel.into()).styled(theme::button_cancel()),
             ));
 
         let layout = RootComponent::new(screen);
@@ -1621,17 +1539,8 @@ impl FirmwareUI for UIEckhart {
         Ok(layout)
     }
 
-    fn show_wait_text(text: TString<'static>) -> Result<impl LayoutMaybeTrace, Error> {
-        let paragraphs = Paragraph::new(&theme::TEXT_REGULAR, text)
-            .into_paragraphs()
-            .with_placement(LinearPlacement::vertical());
-        let screen = TextScreen::new(paragraphs);
-        let layout = RootComponent::new(screen);
-        Ok(layout)
-    }
-
     fn show_warning(
-        title: TString<'static>,
+        title: Option<TString<'static>>,
         button: TString<'static>,
         value: TString<'static>,
         description: TString<'static>,
@@ -1651,9 +1560,6 @@ impl FirmwareUI for UIEckhart {
             (theme::YELLOW, theme::label_title_warning())
         };
 
-        let header = Header::new(title)
-            .with_icon(theme::ICON_INFO, color)
-            .with_text_style(style);
         let action_bar = if allow_cancel {
             ActionBar::new_double(
                 Button::with_icon(theme::ICON_CROSS),
@@ -1662,9 +1568,21 @@ impl FirmwareUI for UIEckhart {
         } else {
             ActionBar::new_single(Button::with_text(button))
         };
-        let screen = TextScreen::new(paragraphs)
-            .with_header(header)
-            .with_action_bar(action_bar);
+        let screen = TextScreen::new(paragraphs).with_action_bar(action_bar);
+        let screen = match title {
+            None => {
+                if danger {
+                    // Disallow showing "dangerous" warning with no header.
+                    return Err(Error::ValueError(c"Non-empty title is required"));
+                }
+                screen
+            }
+            Some(title) => screen.with_header(
+                Header::new(title)
+                    .with_icon(theme::ICON_INFO, color)
+                    .with_text_style(style),
+            ),
+        };
         let layout = LayoutObj::new(screen)?;
         Ok(layout)
     }

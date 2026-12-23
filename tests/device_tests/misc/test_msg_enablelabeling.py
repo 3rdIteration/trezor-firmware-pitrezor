@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -18,8 +18,8 @@ import pytest
 
 from trezorlib import misc
 from trezorlib.debuglink import TrezorTestContext as Client
+from trezorlib.testing import translations as TR
 
-from ... import translations as TR
 from ...common import MNEMONIC12
 
 

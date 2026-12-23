@@ -25,6 +25,7 @@
 #include <sys/bootutils.h>
 #include <sys/linker_utils.h>
 #include <sys/mpu.h>
+#include <sys/rng.h>
 #include <sys/stack_utils.h>
 #include <sys/syscall_ipc.h>
 #include <sys/systask.h>
@@ -64,18 +65,15 @@ void system_init(systask_error_handler_t error_handler) {
 #ifdef USE_SDRAM
   sdram_init();
 #endif
-#ifdef USE_TRUSTZONE
-  tz_init();
-#endif
   mpu_init();
   mpu_reconfig(MPU_MODE_DEFAULT);
-  systask_scheduler_init(error_handler);
   systick_init();
   systimer_init();
-#ifdef KERNEL
+  systask_scheduler_init(error_handler);
 #ifdef USE_IPC
   ipc_init();
 #endif
+#ifdef USE_APPLETS
   syscall_ipc_init();
 #endif
 #ifdef USE_DBG_CONSOLE
@@ -89,6 +87,8 @@ void system_deinit(void) {
 #endif
   mpu_reconfig(MPU_MODE_DISABLED);
 }
+
+#ifdef SECURE_MODE
 
 __attribute((noreturn, no_stack_protector)) static void
 system_emergency_rescue_phase_2(uint32_t arg1, uint32_t arg2) {
@@ -126,6 +126,12 @@ system_emergency_rescue_phase_2(uint32_t arg1, uint32_t arg2) {
 
   // Reinitialize stack protector guard
   __stack_chk_guard = stack_chk_guard;
+
+  // Clearing .bss reset the RNG driver state, so initialize the RNG again
+  // the same way as the startup code does. If it fails, continue anyway
+  // to be able to show the RSOD.
+  ts_t ignored = rng_init();
+  UNUSED(ignored);
 
   // Now we can safely enable interrupts again
   __enable_fault_irq();
@@ -165,6 +171,8 @@ __attribute((naked, noreturn, no_stack_protector)) void system_emergency_rescue(
   call_with_new_stack((uint32_t)error_handler, 0, true,
                       system_emergency_rescue_phase_2);
 }
+
+#endif  // SECURE_MODE
 
 #endif  // KERNEL_MODE
 

@@ -33,10 +33,10 @@
 #define BLE_RX_PACKET_SIZE 244
 #define BLE_TX_PACKET_SIZE 244
 
-#define BLE_ADV_NAME_LEN 20
+#define BLE_ADV_NAME_LEN 20U
 #define BLE_PAIRING_CODE_LEN 6
 
-#define BLE_MAX_BONDS 8
+#define BLE_MAX_BONDS 8U
 
 /**
  * @brief BLE operating modes
@@ -203,6 +203,9 @@ bool ble_switch_on(void);
  *
  * @param name Advertising name to use
  * @param name_len Length of the advertising name
+ *
+ * If name is NULL and name_len is 0, the advertising name remains unchanged.
+ *
  * @return true if the command was successfully executed, false otherwise
  */
 bool ble_enter_pairing_mode(const uint8_t *name, size_t name_len);

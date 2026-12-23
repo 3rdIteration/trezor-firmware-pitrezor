@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2025 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -19,14 +19,15 @@ from __future__ import annotations
 import logging
 import socket
 import time
+from collections.abc import Iterable
 from enum import Enum
-from typing import TYPE_CHECKING, Iterable, Tuple
+from typing import TYPE_CHECKING
 
 import construct as c
 from construct_classes import Struct
 
+from ..construct_helpers import EnumAdapter
 from ..log import DUMP_PACKETS
-from ..tools import EnumAdapter
 from ..transport import Timeout, Transport, TransportException
 from ..transport.udp import UdpTransport
 
@@ -115,7 +116,6 @@ class Command(Struct):
 # You should probably use bluez-emu-bridge instead of this transport directly
 # as it does not implement any BLE connection management logic.
 class EmuBleTransport(Transport):
-
     DEFAULT_HOST = "127.0.0.1"
     DEFAULT_PORT = 21328
     PATH_PREFIX = "emuble"
@@ -132,14 +132,14 @@ class EmuBleTransport(Transport):
             port = (
                 int(devparts[1]) if len(devparts) > 1 else EmuBleTransport.DEFAULT_PORT
             )
-        self.device: Tuple[str, int] = (host, port)
+        self.device: tuple[str, int] = (host, port)
 
         self.data_socket: socket.socket | None = None
         self.event_socket: socket.socket | None = None
         super().__init__()
 
     @classmethod
-    def _try_path(cls, path: str) -> "EmuBleTransport":
+    def _try_path(cls, path: str) -> EmuBleTransport:
         d = cls(path)
         try:
             d.open()
@@ -157,8 +157,8 @@ class EmuBleTransport(Transport):
 
     @classmethod
     def enumerate(
-        cls, _models: Iterable["TrezorModel"] | None = None
-    ) -> Iterable["EmuBleTransport"]:
+        cls, _models: Iterable[TrezorModel] | None = None
+    ) -> Iterable[EmuBleTransport]:
         default_path = f"{cls.DEFAULT_HOST}:{cls.DEFAULT_PORT}"
         try:
             return [cls._try_path(default_path)]
@@ -166,7 +166,7 @@ class EmuBleTransport(Transport):
             return []
 
     @classmethod
-    def find_by_path(cls, path: str, prefix_search: bool = False) -> "EmuBleTransport":
+    def find_by_path(cls, path: str, prefix_search: bool = False) -> EmuBleTransport:
         try:
             address = path.replace(f"{cls.PATH_PREFIX}:", "")
             return cls._try_path(address)
@@ -222,7 +222,7 @@ class EmuBleTransport(Transport):
             raise TransportException(f"Unexpected chunk size: {len(chunk)}")
         return chunk
 
-    def find_debug(self) -> "UdpTransport":
+    def find_debug(self) -> UdpTransport:
         host, port = self.device
         return UdpTransport(f"{host}:{port - 3}")
 

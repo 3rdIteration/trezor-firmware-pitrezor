@@ -25,13 +25,19 @@
 #include <sec/fwutils.h>
 #include <sec/random_delays.h>
 #include <sec/rng_strong.h>
-#include <sec/secret.h>
-#include <sec/secret_keys.h>
 #include <sec/unit_properties.h>
 #include <sys/bootargs.h>
 #include <sys/bootutils.h>
 #include <sys/irq.h>
 #include <sys/system.h>
+
+#ifdef USE_SECRET
+#include <sec/secret.h>
+#endif
+
+#ifdef USE_SECRET_KEYS
+#include <sec/secret_keys.h>
+#endif
 
 #ifdef USE_BACKUP_RAM
 #include <sec/backup_ram.h>
@@ -55,13 +61,6 @@
 __attribute((no_stack_protector)) void smcall_handler(uint32_t *args,
                                                       uint32_t smcall) {
   switch (smcall) {
-    case SMCALL_BOOTARGS_SET: {
-      boot_command_t command = args[0];
-      const void *args_ptr = (const void *)args[1];
-      size_t args_len = args[2];
-      bootargs_set__verified(command, args_ptr, args_len);
-    } break;
-
     case SMCALL_BOOTARGS_GET_ARGS: {
       boot_args_t *boot_args = (boot_args_t *)args[0];
       bootargs_get_args__verified(boot_args);
@@ -83,7 +82,7 @@ __attribute((no_stack_protector)) void smcall_handler(uint32_t *args,
 
     case SMCALL_GET_BOARDLOADER_VERSION: {
       boardloader_version_t *version = (boardloader_version_t *)args[0];
-      get_boardloader_version(version);
+      get_boardloader_version__verified(version);
     } break;
 
     case SMCALL_REBOOT_DEVICE: {
@@ -92,6 +91,10 @@ __attribute((no_stack_protector)) void smcall_handler(uint32_t *args,
 
     case SMCALL_REBOOT_TO_BOOTLOADER: {
       reboot_to_bootloader();
+    } break;
+
+    case SMCALL_REBOOT_AND_CONNECT: {
+      reboot_and_connect();
     } break;
 
     case SMCALL_REBOOT_AND_UPGRADE: {
@@ -136,10 +139,12 @@ __attribute((no_stack_protector)) void smcall_handler(uint32_t *args,
                                                  device_sn_size);
     } break;
 
+#ifdef USE_SECRET
 #ifdef LOCKABLE_BOOTLOADER
     case SMCALL_SECRET_BOOTLOADER_LOCKED: {
       args[0] = secret_bootloader_locked();
     } break;
+#endif
 #endif
 
 #ifdef USE_NRF_AUTH
@@ -205,17 +210,43 @@ __attribute((no_stack_protector)) void smcall_handler(uint32_t *args,
       optiga_init_and_configure();
     } break;
 
-#if PYOPT == 0
+#if USE_OPTIGA_TESTING
     case SMCALL_OPTIGA_SET_SEC_MAX: {
       optiga_set_sec_max();
     } break;
 #endif
 #endif  // USE_OPTIGA
 
+#ifdef USE_SECRET_KEYS
     case SMCALL_SECRET_KEYS_GET_DELEGATED_IDENTITY_KEY: {
-      uint8_t *dest = (uint8_t *)args[0];
-      args[0] = secret_key_delegated_identity__verified(dest);
+      uint16_t rotation_index = args[0];
+      uint8_t *dest = (uint8_t *)args[1];
+      args[0] = secret_key_delegated_identity__verified(rotation_index, dest);
     } break;
+#endif
+
+#ifdef USE_MCU_ATTESTATION
+    case SMCALL_MCU_ATTESTATION_CERT_SIZE: {
+      size_t *cert_size = (size_t *)args[0];
+      args[0] = mcu_attestation_cert_size__verified(cert_size);
+    } break;
+
+    case SMCALL_MCU_ATTESTATION_CERT_READ: {
+      uint8_t *cert = (uint8_t *)args[0];
+      size_t max_cert_size = (size_t)args[1];
+      size_t *cert_size = (size_t *)args[2];
+      args[0] =
+          mcu_attestation_cert_read__verified(cert, max_cert_size, cert_size);
+    } break;
+
+    case SMCALL_MCU_ATTESTATION_SIGN: {
+      const uint8_t *challenge = (const uint8_t *)args[0];
+      size_t challenge_size = (size_t)args[1];
+      uint8_t *signature = (uint8_t *)args[2];
+      args[0] =
+          mcu_attestation_sign__verified(challenge, challenge_size, signature);
+    } break;
+#endif  // USE_MCU_ATTESTATION
 
     case SMCALL_STORAGE_SETUP: {
       PIN_UI_WAIT_CALLBACK callback = (PIN_UI_WAIT_CALLBACK)args[0];
@@ -326,25 +357,28 @@ __attribute((no_stack_protector)) void smcall_handler(uint32_t *args,
     case SMCALL_RNG_FILL_BUFFER_STRONG: {
       uint8_t *buffer = (uint8_t *)args[0];
       size_t buffer_size = args[1];
-      args[0] = rng_fill_buffer_strong__verified(buffer, buffer_size);
+      rng_fill_buffer_strong__verified(buffer, buffer_size);
     } break;
 
     case SMCALL_FIRMWARE_GET_VENDOR: {
       char *buff = (char *)args[0];
       size_t buff_size = args[1];
-      args[0] = firmware_get_vendor__verified(buff, buff_size);
+      ts_t status = firmware_get_vendor__verified(buff, buff_size);
+      args[0] = ts_code(status);
     } break;
 
     case SMCALL_FIRMWARE_HASH_START: {
       const uint8_t *challenge = (const uint8_t *)args[0];
       size_t challenge_len = args[1];
-      args[0] = firmware_hash_start__verified(challenge, challenge_len);
+      ts_t status = firmware_hash_start__verified(challenge, challenge_len);
+      args[0] = ts_code(status);
     } break;
 
     case SMCALL_FIRMWARE_HASH_CONTINUE: {
-      uint8_t *hash = (uint8_t *)args[0];
-      size_t hash_len = args[1];
-      args[0] = firmware_hash_continue__verified(hash, hash_len);
+      firmware_hash_t *hash = (firmware_hash_t *)args[0];
+      int32_t *progress = (int32_t *)args[1];
+      ts_t status = firmware_hash_continue__verified(hash, progress);
+      args[0] = ts_code(status);
     } break;
 
 #ifdef USE_TROPIC
@@ -373,6 +407,14 @@ __attribute((no_stack_protector)) void smcall_handler(uint32_t *args,
       uint8_t *data = (uint8_t *)args[1];
       uint16_t *size = (uint16_t *)args[2];
       args[0] = tropic_data_read__verified(udata_slot, data, size);
+    } break;
+
+    case SMCALL_TROPIC_ENSURE_FW_UPDATED: {
+      args[0] = tropic_ensure_fw_updated__verified();
+    } break;
+
+    case SMCALL_TROPIC_GET_UPDATE_STATE: {
+      args[0] = tropic_get_update_state__verified();
     } break;
 #endif
 
@@ -421,19 +463,54 @@ __attribute((no_stack_protector)) void smcall_handler(uint32_t *args,
     } break;
 #endif  // USE_TELEMETRY
 
+#ifdef USE_MLDSA44
+    case SMCALL_MLDSA44_VERIFY: {
+      const mldsa44_signature_t *sig = (const mldsa44_signature_t *)args[0];
+      const void *m = (const void *)args[1];
+      size_t mlen = args[2];
+      const mldsa44_public_key_t *pk = (const mldsa44_public_key_t *)args[3];
+      secbool *valid = (secbool *)args[4];
+      ts_t status = mldsa44_verify__verified(sig, m, mlen, pk, valid);
+      args[0] = ts_code(status);
+    } break;
+#endif
+
     default:
       system_exit_fatal("Invalid smcall", __FILE__, __LINE__);
       break;
   }
 }
 
+// Return true if the non-secure caller is privileged
+static inline bool is_caller_privileged(void) {
+  bool thread_mode = (__get_IPSR() & IPSR_ISR_Msk) == 0;
+  bool ns_unprivileged = (__TZ_get_CONTROL_NS() & CONTROL_nPRIV_Msk) != 0;
+  return !(thread_mode && ns_unprivileged);
+}
+
 __attribute__((cmse_nonsecure_entry)) void smcall_invoke(
     smcall_args_t *args, smcall_number_t smcall) {
+  // Allow only calls from non-secure privileged context (kernel)
+  if (!is_caller_privileged()) {
+    system_exit_fatal("Unprivileged smcall", __FILE__, __LINE__);
+  }
+
   if (!probe_write_access(args, sizeof(*args))) {
     system_exit_fatal("Invalid smcall args", __FILE__, __LINE__);
   }
 
+  // FIH: check caller privilege again
+  if (!is_caller_privileged()) {
+    reboot_device();
+  }
+
   smcall_handler(args->arg, smcall);
+
+  // FIH: check caller privilege again before returning
+  // (harder to bypass than the first check)
+  if (!is_caller_privileged()) {
+    reboot_device();
+  }
 }
 
 #endif  // SECMON

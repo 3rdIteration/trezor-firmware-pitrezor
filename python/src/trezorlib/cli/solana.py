@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, TextIO
+from typing import TYPE_CHECKING, TextIO
 
 import click
 
@@ -42,7 +42,7 @@ def cli() -> None:
 @click.option("-d", "--show-display", is_flag=True)
 @with_session
 def get_public_key(
-    session: "Session",
+    session: Session,
     address: str,
     show_display: bool,
 ) -> bytes:
@@ -57,7 +57,7 @@ def get_public_key(
 @click.option("-C", "--chunkify", is_flag=True)
 @with_session
 def get_address(
-    session: "Session",
+    session: Session,
     address: str,
     show_display: bool,
     chunkify: bool,
@@ -87,10 +87,10 @@ def _get_token(token: str | None) -> bytes | None:
 @click.option("-t", "--token", type=str)
 @with_session
 def sign_tx(
-    session: "Session",
+    session: Session,
     address: str,
     serialized_tx: str,
-    additional_info: Optional[TextIO],
+    additional_info: TextIO | None,
     token: str | None,
 ) -> str:
     """Sign Solana transaction.
@@ -136,3 +136,82 @@ def sign_tx(
         additional_info_msg,
     )
     return signature.hex()
+
+
+@cli.command()
+@click.argument("message", type=str)
+@click.option("-n", "--address", default=DEFAULT_PATH, help=PATH_HELP)
+@click.option(
+    "-s",
+    "--signer",
+    type=str,
+    multiple=True,
+    help="Public key of an additional signer (base58)",
+)
+@click.option("-C", "--chunkify", is_flag=True)
+@with_session
+def sign_message(
+    session: Session,
+    address: str,
+    message: str,
+    signer: tuple[str, ...],
+    chunkify: bool,
+) -> str:
+    """Sign a Solana off-chain message.
+
+    The --signer option can be used multiple times. The final
+    list of signers will consist of the public key derived
+    from --address, plus any public keys provided via --signer.
+
+    Also see: https://docs.anza.xyz/proposals/off-chain-message-signing
+    """
+
+    address_n = tools.parse_path(address)
+
+    signers = [solana.get_public_key(session, address_n, show_display=False)]
+    signers.extend(tools.b58decode(s) for s in signer)
+
+    offchain_msg = messages.SolanaOffchainMessageV1(
+        signers=signers,
+        message=message,
+    )
+
+    result = solana.sign_message(session, address_n, offchain_msg, chunkify=chunkify)
+
+    if result.signed_data is not None:
+        click.echo(f"Signed data: {result.signed_data.hex()}")
+
+    return result.signature.hex()
+
+
+@cli.command()
+@click.argument("message", type=str)
+@click.option(
+    "-s", "--signer", type=str, multiple=True, help="Public key of a signer (base58)"
+)
+@click.option("-S", "--signature", type=str, multiple=True, help="Signature (hex)")
+@click.option("-C", "--chunkify", is_flag=True)
+@with_session
+def verify_message(
+    session: Session,
+    message: str,
+    signer: tuple[str, ...],
+    signature: tuple[str, ...],
+    chunkify: bool,
+) -> bool:
+    """Verify a signed Solana off-chain message.
+
+    The --signer and --signature options can be used multiple times.
+    Signatures must be provided in the order in which the corresponding
+    signers are listed.
+    """
+
+    signers = [tools.b58decode(s) for s in signer]
+    signatures = [bytes.fromhex(s) for s in signature]
+
+    offchain_msg = messages.SolanaOffchainMessageV1(
+        signers=signers,
+        message=message,
+    )
+
+    return solana.verify_message(session, offchain_msg, signatures, chunkify=chunkify)

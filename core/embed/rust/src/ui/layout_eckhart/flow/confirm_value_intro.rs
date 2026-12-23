@@ -1,30 +1,19 @@
-use crate::{
-    error,
-    micropython::obj::Obj,
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{
-            text::paragraphs::{Paragraph, ParagraphSource},
-            ComponentExt,
-        },
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow,
-        },
-        geometry::{Direction, LinearPlacement},
-        layout::util::StrOrBytes,
-    },
+use super::super::component::Button;
+use super::super::firmware::{
+    ActionBar, Header, Hint, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu,
+    VerticalMenuScreen, VerticalMenuScreenMsg,
 };
-
-use super::super::{
-    component::Button,
-    firmware::{
-        ActionBar, Header, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu,
-        VerticalMenuScreen, VerticalMenuScreenMsg,
-    },
-    theme,
-};
+use super::super::theme;
+use super::util::single_page;
+use crate::micropython::{Error, Obj};
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::text::paragraphs::{Paragraph, ParagraphSource};
+use crate::ui::component::ComponentExt;
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow};
+use crate::ui::geometry::{Direction, LinearPlacement};
+use crate::ui::layout::util::StrOrBytes;
 
 const TIMEOUT_MS: u32 = 2000;
 
@@ -47,8 +36,6 @@ impl FlowController for ConfirmValueIntro {
     fn handle_event(&'static self, msg: FlowMsg) -> Decision {
         match (self, msg) {
             (Self::Intro, FlowMsg::Confirmed) => self.return_msg(FlowMsg::Confirmed),
-            // special case for the "view all data" button
-            (Self::Intro, FlowMsg::Cancelled) => self.return_msg(FlowMsg::Info),
             (Self::Intro, FlowMsg::Info) => Self::Menu.goto(),
             (Self::Menu, FlowMsg::Choice(0)) => self.return_msg(FlowMsg::Info),
             (Self::Menu, FlowMsg::Choice(1)) => self.return_msg(FlowMsg::Cancelled),
@@ -68,7 +55,8 @@ pub fn new_confirm_value_intro(
     confirm_button_label: Option<TString<'static>>,
     hold: bool,
     chunkify: bool,
-) -> Result<SwipeFlow, error::Error> {
+    external_menu: bool,
+) -> Result<SwipeFlow, Error> {
     let cancel_menu_label = cancel_menu_label.unwrap_or(TR::buttons__cancel.into());
 
     // Intro
@@ -98,19 +86,21 @@ pub fn new_confirm_value_intro(
     .with_page_limit(1)
     .with_header(Header::new(title).with_menu_button())
     .with_subtitle(subtitle.unwrap_or(TString::empty()))
-    .with_action_bar(
-        ActionBar::new_double(
-            Button::with_text(TR::buttons__view_all_data.into()),
-            confirm_button,
-        )
-        .with_left_short(false),
-    )
+    .with_hint(Hint::new_instruction_green(
+        TR::instructions__view_all_data,
+        Some(theme::ICON_INFO),
+    ))
+    .with_action_bar(ActionBar::new_single(confirm_button))
+    .with_external_menu(external_menu)
     .map(|msg| match msg {
         TextScreenMsg::Confirmed => Some(FlowMsg::Confirmed),
-        // special case for the "view all data" button
-        TextScreenMsg::Cancelled => Some(FlowMsg::Cancelled),
         TextScreenMsg::Menu => Some(FlowMsg::Info),
+        TextScreenMsg::Cancelled => None, // cancellation is done via menu
     });
+
+    if external_menu {
+        return single_page(content_intro);
+    }
 
     let menu_items = VerticalMenu::<ShortMenuVec>::empty()
         .with_item(Button::new_menu_item(
@@ -127,7 +117,7 @@ pub fn new_confirm_value_intro(
             _ => None,
         });
 
-    let mut res = SwipeFlow::new(&ConfirmValueIntro::Intro)?;
+    let mut res = SwipeFlow::new(&ConfirmValueIntro::Intro);
     res.add_page(&ConfirmValueIntro::Intro, content_intro)?
         .add_page(&ConfirmValueIntro::Menu, content_menu)?;
     Ok(res)

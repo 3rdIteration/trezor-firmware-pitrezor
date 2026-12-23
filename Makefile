@@ -1,3 +1,32 @@
+.PHONY: help \
+	style_check style \
+	pystyle_check pystyle_quick_check pystyle \
+	changelog_check changelog_style \
+	translations_style translations_style_check \
+	yaml_check editor_check \
+	cstyle_check cstyle \
+	protostyle protostyle_check \
+	defs_check \
+	ruststyle ruststyle_check \
+	typecheck pyright \
+	mocks mocks_check \
+	templates templates_check \
+	solana_templates solana_templates_check \
+	icons icons_check \
+	protobuf protobuf_check \
+	docs_summary_check \
+	vendorheader vendorheader_check \
+	bootloader_hashes bootloader_hashes_check \
+	lsgen lsgen_check \
+	tropic_config tropic_config_check \
+	hsm_keys hsm_keys_check \
+	prodtest_error_codes prodtest_error_codes_check \
+	certs certs_check \
+	python_doc python_doc_check \
+	gen gen_check \
+	uvlock_check \
+	workflow_timeout_check
+
 ## help commands:
 
 help: ## show this help
@@ -5,18 +34,18 @@ help: ## show this help
 
 ## style commands:
 
-PY_FILES = $(shell find . -type f -name '*.py'   | sed 'sO^\./OO' | grep -f ./tools/style.py.include | grep -v -f ./tools/style.py.exclude ) common/protob/pb2py
-C_FILES =  $(shell find . -type f -name '*.[ch]' | grep -f ./tools/style.c.include  | grep -v -f ./tools/style.c.exclude )
+PY_FILES = $(shell find . -name .venv -prune -o -type f -name '*.py'   -print | sed 'sO^\./OO' | grep -f ./tools/style.py.include | grep -v -f ./tools/style.py.exclude ) common/protob/pb2py
+C_FILES =  $(shell find . -name .venv -prune -o -type f -name '*.[ch]' -print | grep -f ./tools/style.c.include  | grep -v -f ./tools/style.c.exclude )
+PROTO_FILES = $(shell find common core -name .venv -prune -o -type f -name '*.proto' -print)
+RUST_CRATES = $(shell find core -type f -name Cargo.toml -printf "%h\n")
 
+style_check: pystyle_check ruststyle_check cstyle_check protostyle_check changelog_check translations_style_check yaml_check workflow_timeout_check docs_summary_check editor_check ## run all style checks
 
-style_check: pystyle_check ruststyle_check cstyle_check changelog_check translations_style_check yaml_check docs_summary_check editor_check ## run all style checks
-
-style: pystyle ruststyle cstyle changelog_style translations_style ## apply all code styles (C+Rust+Py+Changelog+translation JSON)
+style: pystyle ruststyle cstyle protostyle changelog_style translations_style ## apply all code styles (Python+Rust+C+protobuf+changelog+translation JSON)
 
 pystyle_check: ## run code style check on application sources and tests
 	flake8 --version
-	isort --version | awk '/VERSION/{print $$2}'
-	black --version
+	ruff --version
 	pylint --version
 	pyright --version
 	@echo [TYPECHECK]
@@ -25,25 +54,23 @@ pystyle_check: ## run code style check on application sources and tests
 	@make typecheck
 	@echo [FLAKE8]
 	@flake8 $(PY_FILES)
-	@echo [ISORT]
-	@isort --check-only $(PY_FILES)
-	@echo [BLACK]
-	@black --check $(PY_FILES)
+	@echo [RUFF]
+	@ruff check $(PY_FILES)
+	@ruff format --check $(PY_FILES)
 	@echo [PYLINT]
 	@pylint $(PY_FILES)
 	@echo [PYTHON]
 	make -C python style_check
 
 pystyle_quick_check: ## run the basic style checks, suitable for a quick git hook
-	@isort --check-only $(PY_FILES)
-	@black --check $(PY_FILES)
+	@ruff format --check $(PY_FILES)
+	@ruff check --select I $(PY_FILES)
 	make -C python style_quick_check
 
 pystyle: ## apply code style on application sources and tests
-	@echo [ISORT]
-	@isort $(PY_FILES)
-	@echo [BLACK]
-	@black $(PY_FILES)
+	@echo [RUFF]
+	@ruff check --fix $(PY_FILES)
+	@ruff format $(PY_FILES)
 	@echo [TYPECHECK]
 	@make -C core typecheck
 	@echo [TYPECHECK - COMMON and TOOLS]
@@ -56,9 +83,11 @@ pystyle: ## apply code style on application sources and tests
 	make -C python style
 
 changelog_check: ## check changelog format
+	@echo [CHANGELOG-CHECK]
 	./tools/changelog.py check
 
 changelog_style: ## fix changelog format
+	@echo [CHANGELOG-STYLE]
 	./tools/changelog.py style
 
 translations_style: ## Format translation files
@@ -70,9 +99,15 @@ translations_style_check: ## Check that translation files are properly formatted
 	@./core/tools/translations/sort_keys.py check
 
 yaml_check: ## check yaml formatting
-	yamllint .
+	@echo [YAML-STYLE-CHECK]
+	yamllint --strict .
+
+workflow_timeout_check: ## check that all CI jobs declare a timeout
+	@echo [WORKFLOW-TIMEOUT-CHECK]
+	@./tools/check-workflow-timeouts.py
 
 editor_check: ## check editorconfig formatting
+	@echo [EDITORCONFIG-STYLE-CHECK]
 	editorconfig-checker -exclude '.*\.(so|dat|toif|der)|^crypto/aes/'
 
 cstyle_check: ## run code style check on low-level C code
@@ -84,6 +119,15 @@ cstyle: ## apply code style on low-level C code
 	@echo [CLANG-FORMAT]
 	@clang-format -i $(C_FILES)
 
+protostyle: ## Format protobuf definitions
+	@echo [PROTOBUF-STYLE]
+	@clang-format -i $(PROTO_FILES)
+
+protostyle_check: ## Check that protobuf definitions are properly formatted
+	@echo [PROTOBUF-STYLE-CHECK]
+	clang-format --version
+	@./tools/clang-format-check $(PROTO_FILES)
+
 defs_check: ## check validity of coin definitions and protobuf files
 	jsonlint common/defs/*.json common/defs/*/*.json
 	python3 common/tools/cointool.py check
@@ -91,15 +135,14 @@ defs_check: ## check validity of coin definitions and protobuf files
 	python3 common/protob/check.py
 	python3 common/protob/graph.py common/protob/*.proto
 
-ruststyle:
+ruststyle: ## apply code style on rust sources
 	@echo [RUSTFMT]
-	@cd core/embed/rust ; cargo fmt
+	@cd core/embed ; cargo fmt
 	make -C rust style
 
-ruststyle_check:
-	rustfmt --version
+ruststyle_check: ## run code style check on rust sources
 	@echo [RUSTFMT]
-	@cd core/embed/rust ; cargo fmt -- --check
+	@cd core/embed ; cargo fmt -- --check
 	make -C rust style_check
 
 
@@ -165,12 +208,42 @@ lsgen: ## generate linker scripts
 lsgen_check: ## check generated linker scripts
 	lsgen --check
 
-tropic_model_config:
+tropic_config:
 	./core/tools/generate_tropic_model_config.py
+	./core/tools/generate_tropic_config_docs.py
 
-tropic_model_config_check:
+tropic_config_check:
 	./core/tools/generate_tropic_model_config.py --check
+	./core/tools/generate_tropic_config_docs.py --check
 
-gen:  templates mocks icons protobuf vendorheader solana_templates bootloader_hashes lsgen tropic_model_config ## regenerate auto-generated files from sources
+hsm_keys:
+	./core/tools/generate_hsm_keys.py
 
-gen_check: templates_check mocks_check icons_check protobuf_check vendorheader_check solana_templates_check bootloader_hashes_check lsgen_check tropic_model_config_check ## check validity of auto-generated files
+hsm_keys_check:
+	./core/tools/generate_hsm_keys.py --check
+
+prodtest_error_codes: ## generate prodtest error codes JSON
+	python3 core/tools/prodtest_error_codes.py
+
+prodtest_error_codes_check: ## check prodtest error codes JSON is up to date
+	python3 core/tools/prodtest_error_codes.py --check
+
+certs:
+	./core/tools/generate_certificates.py
+
+certs_check:
+	./core/tools/generate_certificates.py --check
+
+python_doc: ## generate trezorctl OPTIONS.rst
+	make -C python doc
+
+python_doc_check: ## check that trezorctl OPTIONS.rst is up to date
+	make -C python doc_check
+
+gen:  templates mocks icons protobuf vendorheader solana_templates bootloader_hashes lsgen tropic_config hsm_keys prodtest_error_codes certs python_doc ## regenerate auto-generated files from sources
+
+gen_check: templates_check mocks_check icons_check protobuf_check vendorheader_check solana_templates_check bootloader_hashes_check lsgen_check tropic_config_check hsm_keys_check prodtest_error_codes_check certs_check python_doc_check ## check validity of auto-generated files
+
+uvlock_check: ## check that uv.lock is up to date
+	@echo [UVLOCK-CHECK]
+	uv lock --check

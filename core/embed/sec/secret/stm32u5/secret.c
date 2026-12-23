@@ -17,6 +17,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#ifdef SECURE_MODE
+
 #include <trezor_bsp.h>
 #include <trezor_model.h>
 #include <trezor_rtl.h>
@@ -30,8 +32,6 @@
 #include <sys/mpu.h>
 #include <sys/rng.h>
 #include "memzero.h"
-
-#ifdef SECURE_MODE
 
 #define SECRET_HEADER_MAGIC "TRZS"
 #define SECRET_HEADER_MAGIC_LEN (sizeof(SECRET_HEADER_MAGIC) - 1)
@@ -119,7 +119,7 @@ static secbool secret_verify_header(void) {
   return header_present;
 }
 
-static void secret_erase(void) {
+void secret_erase(void) {
   mpu_mode_t mpu_mode = mpu_reconfig(MPU_MODE_SECRET);
   ensure(flash_area_erase(&SECRET_AREA, NULL), "secret erase");
   mpu_restore(mpu_mode);
@@ -144,17 +144,10 @@ static secbool secret_ensure_initialized(void) {
 secbool secret_write(const uint8_t *data, uint32_t offset, uint32_t len) {
   mpu_mode_t mpu_mode = mpu_reconfig(MPU_MODE_SECRET);
   ensure(flash_unlock_write(), "secret write");
-  for (int i = 0; i < len / 16; i++) {
-    if (sectrue != flash_area_write_quadword(&SECRET_AREA, offset + (i * 16),
-                                             (uint32_t *)&data[(i * 16)])) {
-      ensure(flash_lock_write(), "secret write");
-      mpu_restore(mpu_mode);
-      return secfalse;
-    }
-  }
+  secbool result = flash_area_write_data(&SECRET_AREA, offset, data, len);
   ensure(flash_lock_write(), "secret write");
   mpu_restore(mpu_mode);
-  return sectrue;
+  return result;
 }
 
 secbool secret_read(uint8_t *data, uint32_t offset, uint32_t len) {
@@ -233,9 +226,9 @@ static secbool secret_record_present(uint32_t offset, uint32_t len) {
 
   mpu_mode_t mpu_mode = mpu_reconfig(MPU_MODE_SECRET);
 
-  int secret_empty_bytes = 0;
+  uint32_t secret_empty_bytes = 0;
 
-  for (int i = 0; i < len; i++) {
+  for (uint32_t i = 0; i < len; i++) {
     // 0xFF being the default value of the flash memory (before any write)
     // 0x00 being the value of the flash memory after manual erase
     if (secret[i] == 0xFF || secret[i] == 0x00) {
@@ -276,9 +269,9 @@ secbool secret_key_writable(uint8_t slot) {
 
   mpu_mode_t mpu_mode = mpu_reconfig(MPU_MODE_SECRET);
 
-  int secret_empty_bytes = 0;
+  uint32_t secret_empty_bytes = 0;
 
-  for (int i = 0; i < len; i++) {
+  for (uint32_t i = 0; i < len; i++) {
     // 0xFF being the default value of the flash memory (before any write)
     // 0x00 being the value of the flash memory after manual erase
     if (secret[i] == 0xFF) {
@@ -303,12 +296,12 @@ static void secret_key_cache(uint8_t slot) {
   volatile uint32_t *reg = &TAMP->BKP0R;
   reg += reg_offset;
   if (sectrue == ok) {
-    for (int i = 0; i < (len / sizeof(uint32_t)); i++) {
+    for (uint32_t i = 0; i < (len / sizeof(uint32_t)); i++) {
       *reg = secret[i];
       reg++;
     }
   } else {
-    for (int i = 0; i < (len / sizeof(uint32_t)); i++) {
+    for (uint32_t i = 0; i < (len / sizeof(uint32_t)); i++) {
       *reg = 0;
       reg++;
     }
@@ -358,7 +351,7 @@ secbool secret_key_get(uint8_t slot, uint8_t *dest, size_t len) {
 
   bool all_zero = true;
   volatile uint32_t *reg = &TAMP->BKP0R;
-  for (int i = 0; i < (len / sizeof(uint32_t)); i++) {
+  for (size_t i = 0; i < (len / sizeof(uint32_t)); i++) {
     secret[i] = reg[i + reg_offset];
 
     if (secret[i] != 0) {
@@ -383,7 +376,7 @@ __attribute__((unused)) static void secret_key_uncache(uint8_t slot) {
   uint32_t slot_len = secret_get_slot_len(slot);
 
   volatile uint32_t *reg = &TAMP->BKP0R;
-  for (int i = 0; i < slot_len / sizeof(uint32_t); i++) {
+  for (uint32_t i = 0; i < slot_len / sizeof(uint32_t); i++) {
     reg[i + reg_offset] = 0;
   }
 }
@@ -416,12 +409,12 @@ static void secret_bhk_load(void) {
 
   volatile uint32_t *reg1 = &TAMP->BKP0R;
   if (sectrue == ok) {
-    for (int i = 0; i < (SECRET_BHK_LEN / sizeof(uint32_t)); i++) {
+    for (size_t i = 0; i < (SECRET_BHK_LEN / sizeof(uint32_t)); i++) {
       *reg1 = ((uint32_t *)secret)[i];
       reg1++;
     }
   } else {
-    for (int i = 0; i < (SECRET_BHK_LEN / sizeof(uint32_t)); i++) {
+    for (size_t i = 0; i < (SECRET_BHK_LEN / sizeof(uint32_t)); i++) {
       *reg1 = 0;
       reg1++;
     }
@@ -435,16 +428,13 @@ void secret_bhk_regenerate(void) {
 
   ensure(flash_area_erase(&BHK_AREA, NULL), "Failed regenerating BHK");
   ensure(flash_unlock_write(), "Failed regenerating BHK");
-  for (int i = 0; i < 2; i++) {
-    uint32_t val[4] = {0};
-    for (int j = 0; j < 4; j++) {
-      val[j] = rng_get();
-    }
-    secbool res =
-        flash_area_write_quadword(&BHK_AREA, i * 4 * sizeof(uint32_t), val);
-    memzero(val, sizeof(val));
-    ensure(res, "Failed regenerating BHK");
+  uint32_t val[8] = {0};
+  for (size_t j = 0; j < ARRAY_LENGTH(val); j++) {
+    val[j] = rng_get();
   }
+  secbool res = flash_area_write_data(&BHK_AREA, 0, val, sizeof(val));
+  memzero(val, sizeof(val));
+  ensure(res, "Failed regenerating BHK");
 
   mpu_restore(mpu_mode);
 
@@ -597,6 +587,14 @@ secbool secret_is_locked(void) {
 }
 #endif
 
+void secret_reset(void) {
+  secret_keys_uncache();
+
+  if (sectrue == secret_bhk_locked()) {
+    reboot_device();
+  }
+}
+
 void secret_prepare_fw(secbool allow_run_with_secret,
                        secbool allow_provisioning_access) {
   /**
@@ -658,5 +656,43 @@ void secret_safety_erase(void) {
   secret_init();
   secret_bhk_regenerate();
 }
+
+#ifdef USE_MCU_ATTESTATION
+
+secbool secret_mcu_device_cert_write(const uint8_t *cert, size_t cert_size) {
+  if (cert_size > SECRET_MCU_DEVICE_CERT_SIZE - 2) {
+    return secfalse;
+  }
+  uint8_t prefixed[SECRET_MCU_DEVICE_CERT_SIZE] = {0};
+  prefixed[0] = (cert_size >> 8) & 0xFF;
+  prefixed[1] = cert_size & 0xFF;
+  memcpy(&prefixed[2], cert, cert_size);
+  return secret_write(prefixed, SECRET_MCU_DEVICE_CERT_OFFSET,
+                      sizeof(prefixed));
+}
+
+secbool secret_mcu_device_cert_size(size_t *cert_size) {
+  uint8_t prefix[2] = {0};
+  if (secret_read(prefix, SECRET_MCU_DEVICE_CERT_OFFSET, sizeof(prefix)) !=
+      sectrue) {
+    return secfalse;
+  }
+  *cert_size = prefix[0] << 8 | prefix[1];
+  if (*cert_size > SECRET_MCU_DEVICE_CERT_SIZE - 2) {
+    return secfalse;
+  }
+  return sectrue;
+}
+
+secbool secret_mcu_device_cert_read(uint8_t *cert, size_t max_cert_size,
+                                    size_t *cert_size) {
+  if (secret_mcu_device_cert_size(cert_size) != sectrue ||
+      *cert_size > max_cert_size) {
+    return secfalse;
+  }
+  return secret_read(cert, SECRET_MCU_DEVICE_CERT_OFFSET + 2, *cert_size);
+}
+
+#endif  // USE_MCU_ATTESTATION
 
 #endif  // SECURE_MODE

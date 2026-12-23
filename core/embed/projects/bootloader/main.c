@@ -26,13 +26,14 @@
 #include <io/rsod.h>
 #include <io/usb_config.h>
 #include <sec/image.h>
+#include <sec/monoctr.h>
 #include <sec/random_delays.h>
 #include <sec/rsod_special.h>
-#include <sec/secret.h>
 #include <sec/unit_properties.h>
 #include <sys/bootargs.h>
 #include <sys/bootutils.h>
 #include <sys/flash_utils.h>
+#include <sys/startup_args.h>
 #include <sys/system.h>
 #include <sys/systick.h>
 #include <sys/types.h>
@@ -83,6 +84,15 @@
 #ifdef USE_NRF
 #include <io/nrf.h>
 #endif
+#ifdef USE_SECRET
+#include <sec/secret.h>
+#endif
+#ifdef USE_TRUSTZONE
+#include <sec/tz_init.h>
+#endif
+#ifdef USE_MCU_ATTESTATION
+#include <sec/mcu_attestation.h>
+#endif
 
 #ifdef USE_BLE
 #include "wire/wire_iface_ble.h"
@@ -96,8 +106,12 @@
 #include "wire/wire_iface_usb.h"
 #include "workflow/workflow.h"
 
+#ifdef DEBUGLINK
+#include "workflow/debuglink.h"
+#endif
+
 #ifdef TREZOR_EMULATOR
-#include "SDL.h"
+#include "SDL3/SDL.h"
 #include "emulator.h"
 #endif
 
@@ -111,7 +125,8 @@ static secbool is_manufacturing_mode(void) {
 
   vendor_header vhdr;
   memset(&vhdr, 0, sizeof(vhdr));
-  (void)!read_vendor_header((const uint8_t *)FIRMWARE_START, &vhdr);
+  (void)!read_vendor_header((const uint8_t *)FIRMWARE_START,
+                            VENDOR_HEADER_MAX_SIZE, &vhdr);
 
   if ((vhdr.vtrust & VTRUST_ALLOW_PROVISIONING) != VTRUST_ALLOW_PROVISIONING) {
     return secfalse;
@@ -148,6 +163,12 @@ static void display_touch_init(secbool manufacturing_mode,
 static secbool boot_sequence(void) {
   secbool stay_in_bootloader = secfalse;
 
+  monoctr_init();
+
+#ifdef USE_SECRET
+  secret_init();
+#endif
+
 #ifdef USE_BACKUP_RAM
   backup_ram_init();
 #endif
@@ -174,14 +195,9 @@ static secbool boot_sequence(void) {
 
   boot_command_t cmd = bootargs_get_command();
 
-  bool turn_on =
-      (cmd == BOOT_COMMAND_INSTALL_UPGRADE || cmd == BOOT_COMMAND_REBOOT ||
-       cmd == BOOT_COMMAND_SHOW_RSOD || cmd == BOOT_COMMAND_WIPE ||
-       cmd == BOOT_COMMAND_STOP_AND_WAIT);
-
-  if (cmd != BOOT_COMMAND_POWER_OFF) {
-    turn_on = true;
-  }
+  // Turns on unless the command is power off or unless the power button is
+  // held down.
+  bool turn_on = (cmd != BOOT_COMMAND_POWER_OFF);
 
   if (button_is_down(BTN_POWER)) {
     turn_on = false;
@@ -327,6 +343,10 @@ static void drivers_init(secbool manufacturing_mode,
   // increase BLE speed for sake of upload speed
   ble_set_high_speed(true);
 #endif
+
+#ifdef DEBUGLINK
+  debuglink_init();
+#endif
 }
 
 static void drivers_deinit(void) {
@@ -341,6 +361,10 @@ static void drivers_deinit(void) {
   ble_deinit();
 #endif
 #endif
+#ifdef DEBUGLINK
+  debuglink_deinit();
+#endif
+
   display_deinit(DISPLAY_JUMP_BEHAVIOR);
 #ifdef USE_POWER_MANAGER
   pm_deinit();
@@ -355,95 +379,70 @@ static void drivers_deinit(void) {
 
 void failed_jump_to_firmware(void) { error_shutdown("(glitch)"); }
 
-void real_jump_to_firmware(void) {
-  const image_header *hdr = NULL;
-  vendor_header vhdr = {0};
+#ifdef USE_MCU_ATTESTATION
+ts_t pass_mcu_attestation_cert(void) {
+  TSH_DECLARE;
 
-  ensure(read_vendor_header((const uint8_t *)FIRMWARE_START, &vhdr),
-         "Firmware is corrupted");
+  ts_t status;
+  secbool ok;
+  void *buffer = NULL;
+  size_t cert_size = 0;
 
-  ensure(check_vendor_header_keys(&vhdr), "Firmware is corrupted");
+  ok = secret_mcu_device_cert_size(&cert_size);
+  TSH_CHECK(ok == sectrue, TS_ENOENT);
 
-  ensure(check_vendor_header_lock(&vhdr), "Unauthorized vendor keys");
+  status = startup_args_reserve(STARTUP_ARGS_TYPE_MCU_DEVICE_CERT, cert_size,
+                                &buffer);
+  TSH_CHECK_OK(status);
 
-  hdr =
-      read_image_header((const uint8_t *)(size_t)(FIRMWARE_START + vhdr.hdrlen),
-                        FIRMWARE_IMAGE_MAGIC, FIRMWARE_MAXSIZE);
+  ok = secret_mcu_device_cert_read(buffer, cert_size, &cert_size);
+  TSH_CHECK(ok == sectrue, TS_EIO);
 
-  ensure(hdr == (const image_header *)(size_t)(FIRMWARE_START + vhdr.hdrlen)
-             ? sectrue
-             : secfalse,
-         "Firmware is corrupted");
+  status = startup_args_commit(cert_size);
+  TSH_CHECK_OK(status);
 
-  ensure(check_image_model(hdr), "Wrong firmware model");
+  buffer = NULL;
 
-  ensure(check_image_header_sig(hdr, vhdr.vsig_m, vhdr.vsig_n, vhdr.vpub),
-         "Firmware is corrupted");
+cleanup:
 
-  ensure(check_firmware_min_version(hdr->monotonic),
-         "Firmware downgrade protection");
-
-  ensure(check_image_contents(hdr, IMAGE_HEADER_SIZE + vhdr.hdrlen,
-                              &FIRMWARE_AREA),
-         "Firmware is corrupted");
-
-  size_t secmon_code_offset = 0;
-
-#ifdef USE_SECMON_VERIFICATION
-  size_t secmon_start = (size_t)IMAGE_CODE_ALIGN(FIRMWARE_START + vhdr.hdrlen +
-                                                 IMAGE_HEADER_SIZE);
-  const secmon_header_t *secmon_hdr =
-      read_secmon_header((const uint8_t *)secmon_start, FIRMWARE_MAXSIZE);
-
-  if (secmon_hdr != NULL) {
-    secmon_code_offset = IMAGE_CODE_ALIGN(SECMON_HEADER_SIZE);
+  if (buffer != NULL) {
+    startup_args_discard();
   }
 
-  ensure((secmon_hdr != NULL) * sectrue, "Secmon header not found");
+  TSH_RETURN;
+}
 
-  ensure(check_secmon_model(secmon_hdr), "Wrong secmon model");
-
-  ensure(check_secmon_header_sig(secmon_hdr), "Invalid secmon signature");
-
-  ensure(check_secmon_min_version(secmon_hdr->monotonic),
-         "Secmon downgrade protection");
-
-  ensure(check_secmon_contents(secmon_hdr, secmon_start - FIRMWARE_START,
-                               &FIRMWARE_AREA),
-         "Secmon is corrupted");
 #endif
 
-  // ensure minimal versions are properly stored for both firmware and secmon
-  ensure_firmware_min_version(hdr->monotonic);
-#ifdef USE_SECMON_VERIFICATION
-  ensure_secmon_min_version(secmon_hdr->monotonic);
+void real_jump_to_firmware(void) {
+  // Verification + boot-policy resolution is layout-specific and lives behind
+  // fw_run_prepare (fw_check.c), so this stays layout-agnostic.
+  fw_run_info_t info = {0};
+  fw_run_prepare(&info);
+
+  // Must run before secret_prepare_fw(), which disables access to the secret
+  // storage the certificate is read from.
+#ifdef USE_MCU_ATTESTATION
+  pass_mcu_attestation_cert();
 #endif
 
-  secbool provisioning_access =
-      ((vhdr.vtrust & (VTRUST_ALLOW_PROVISIONING | VTRUST_SECRET_MASK)) ==
-       (VTRUST_SECRET_ALLOW | VTRUST_ALLOW_PROVISIONING)) *
-      sectrue;
+#ifdef USE_SECRET
+  secret_prepare_fw(info.secret_run_access, info.provisioning_access);
+#endif
 
-  secbool secret_run_access =
-      ((vhdr.vtrust & VTRUST_SECRET_MASK) == VTRUST_SECRET_ALLOW) * sectrue;
-
-  secret_prepare_fw(secret_run_access, provisioning_access);
-
-  // if all warnings are disabled in VTRUST flags then skip the procedure
-  if ((vhdr.vtrust & VTRUST_NO_WARNING) != VTRUST_NO_WARNING) {
+  if (info.no_warning != sectrue) {
 #ifdef LAZY_DISPLAY_INIT
     display_touch_init(secfalse, NULL);
 #endif
 
     ui_fadeout();
-    ui_screen_boot(&vhdr, hdr, 0);
+    ui_screen_boot(&info.ui, 0);
     ui_fadein();
 
-    // The delay is encoded in bitwise complement form.
-    int delay = (vhdr.vtrust & VTRUST_WAIT_MASK) ^ VTRUST_WAIT_MASK;
+    int delay = info.warn_delay;
     if (delay > 1) {
       while (delay > 0) {
-        ui_screen_boot(&vhdr, hdr, delay);
+        ui_screen_boot(&info.ui, delay);
         hal_delay(1000);
         delay--;
       }
@@ -451,8 +450,8 @@ void real_jump_to_firmware(void) {
       hal_delay(1000);
     }
 
-    if ((vhdr.vtrust & VTRUST_NO_CLICK) == 0) {
-      ui_screen_boot(&vhdr, hdr, -1);
+    if (info.no_click != sectrue) {
+      ui_screen_boot(&info.ui, -1);
       ui_click();
     }
 
@@ -464,10 +463,7 @@ void real_jump_to_firmware(void) {
   }
 
 #ifdef USE_IWDG
-  secbool allow_unlimited_run = ((vhdr.vtrust & VTRUST_ALLOW_UNLIMITED_RUN) ==
-                                 VTRUST_ALLOW_UNLIMITED_RUN) *
-                                sectrue;
-  if (sectrue != allow_unlimited_run) {
+  if (sectrue != info.allow_unlimited_run) {
     iwdg_start(60 * 60);  // 1 hour runtime limit
   }
 #endif
@@ -476,9 +472,7 @@ void real_jump_to_firmware(void) {
 
   system_deinit();
 
-  jump_to_next_stage(
-      IMAGE_CODE_ALIGN(FIRMWARE_START + vhdr.hdrlen + IMAGE_HEADER_SIZE) +
-      secmon_code_offset);
+  jump_to_next_stage(info.entry_address, startup_args_export());
 }
 
 __attribute__((noreturn)) void reboot_with_fade(void) {
@@ -492,6 +486,10 @@ int main(void) {
 int bootloader_main(void) {
 #endif
   secbool touch_initialized = secfalse;
+
+#ifdef USE_TRUSTZONE
+  tz_init();
+#endif
 
   system_init(&rsod_panic_handler);
 
@@ -532,7 +530,6 @@ int bootloader_main(void) {
     erase_storage(NULL);
 
 #ifdef USE_BLE
-    ble_init();
     ble_wait_until_ready();
     wipe_bonds(NULL);
 #endif
@@ -558,9 +555,15 @@ int bootloader_main(void) {
 #endif
 
   volatile secbool auto_upgrade = secfalse;
+  // Start the bootloader workflow on the connect screen instead of the intro
+  // (BOOT_COMMAND_STOP_AND_CONNECT).
+  volatile secbool connect_to_host = secfalse;
 
-  fw_info_t fw;
+  fw_check_info_t fw;
   fw_check(&fw);
+  // A trusted header forbids going below its version from now on, whether
+  // or not its body is intact.
+  fw_commit_min_version(&fw);
 
 #if PRODUCTION && !defined STM32U5
   // for STM32U5, this check is moved to boardloader
@@ -571,6 +574,13 @@ int bootloader_main(void) {
     case BOOT_COMMAND_STOP_AND_WAIT:
       // firmware requested to stay in bootloader
       stay_in_bootloader = sectrue;
+      break;
+    case BOOT_COMMAND_STOP_AND_CONNECT:
+      // As STOP_AND_WAIT, but a host is already waiting: start on the connect
+      // screen so the wire interfaces come up without a tap first. Carries no
+      // authorization -- it only selects the entry screen.
+      stay_in_bootloader = sectrue;
+      connect_to_host = sectrue;
       break;
     case BOOT_COMMAND_INSTALL_UPGRADE:
       if (fw.firmware_present == sectrue) {
@@ -642,7 +652,7 @@ int bootloader_main(void) {
       if (auto_upgrade == sectrue && fw.firmware_present == sectrue) {
         result = workflow_auto_update(&fw);
       } else {
-        result = workflow_bootloader(&fw);
+        result = workflow_bootloader(&fw, connect_to_host);
       }
     } else {
       result = workflow_empty_device();

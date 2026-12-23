@@ -155,13 +155,17 @@ static void send_info(void) {
   data[7] = 0;
   data[8] = signals_out_get_reserved();
 
-  read_image_sha256(FLASH_AREA_ID(image_0), &data[9]);
+  int rc = read_image_sha256(FIXED_PARTITION_ID(slot0_partition), &data[9]);
+  if (rc < 0) {
+    LOG_ERR("Failed to read image SHA-256: %d", rc);
+    return;
+  }
 
   trz_comm_send_msg(NRF_SERVICE_MANAGEMENT, data, sizeof(data));
 }
 
 static void mgmt_process_challenge(uint8_t *data, uint16_t len) {
-  uint8_t response[1 + SHA256_BLOCK_LENGTH];
+  uint8_t response[1 + SHA256_DIGEST_LENGTH];
   const uint8_t *key = prodtest_get_pairing_key();
 
   hmac_sha256(key, PAIRING_SECRET_SIZE, data, len, &response[1]);
@@ -172,6 +176,11 @@ static void mgmt_process_challenge(uint8_t *data, uint16_t len) {
 }
 
 static void process_command(uint8_t *data, uint16_t len) {
+  if (len < 1) {
+    LOG_WRN("Empty command, dropping");
+    return;
+  }
+
   uint8_t cmd = data[0];
   switch (cmd) {
     case MGMT_CMD_SYSTEM_OFF:

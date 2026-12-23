@@ -10,6 +10,7 @@ from apps.monero.xmr import crypto, crypto_helpers, monero
 if TYPE_CHECKING:
     from trezor.messages import (
         MoneroAccountPublicAddress,
+        MoneroNetworkType,
         MoneroTransactionData,
         MoneroTransactionDestinationEntry,
         MoneroTransactionInitAck,
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 async def init_transaction(
     state: State,
     address_n: list,
-    network_type: int,
+    network_type: MoneroNetworkType,
     tsx_data: MoneroTransactionData,
     keychain,
     progress: MoneroTransactionProgress,
@@ -46,16 +47,22 @@ async def init_transaction(
 
     state.fee = state.fee if state.fee > 0 else 0
     state.tx_priv = crypto.random_scalar()
+    assert state.tx_priv is not None
     state.tx_pub = crypto.scalarmult_base_into(None, state.tx_priv)
     mem_trace(1)
 
+    assert tsx_data.num_inputs is not None
     state.input_count = tsx_data.num_inputs
     state.output_count = len(outputs)
-    assert state.input_count is not None
     state.progress_total = 4 + 3 * state.input_count + state.output_count
     state.progress_cur = 0
 
+    # Reject a payment id that cannot go into a transaction before the
+    # confirmation renders it into an integrated address
+    _check_payment_id(tsx_data)
+
     # Ask for confirmation
+    assert state.creds.network_type is not None
     await layout.require_confirm_transaction(
         state,
         tsx_data,
@@ -69,6 +76,7 @@ async def init_transaction(
 
     # Basic transaction parameters
     state.output_change = tsx_data.change_dts
+    assert tsx_data.fee is not None
     state.fee = tsx_data.fee
     state.account_idx = tsx_data.account
     state.last_step = state.STEP_INIT
@@ -85,6 +93,7 @@ async def init_transaction(
     if state.output_count < 2:
         raise signing.NotEnoughOutputsError("At least two outputs are required")
 
+    assert tsx_data.rsig_data is not None
     _check_rsig_data(state, tsx_data.rsig_data)
     _check_subaddresses(state, outputs)
 
@@ -94,6 +103,8 @@ async def init_transaction(
     gc.collect()
 
     # Iterative tx_prefix_hash hash computation
+    assert state.tx_prefix_hasher is not None
+    assert tsx_data.unlock_time is not None
     state.tx_prefix_hasher.uvarint(2)  # current Monero transaction format (RingCT = 2)
     state.tx_prefix_hasher.uvarint(tsx_data.unlock_time)
     state.tx_prefix_hasher.uvarint(state.input_count)  # ContainerType, size
@@ -268,6 +279,21 @@ def _check_change(
     # that spends exactly 0 coins to a random address.
     # See https://github.com/monero-project/monero/pull/1415
     if change_index is None and state.output_change.amount == 0 and len(outputs) == 2:
+        # The sweep shape is exempt from change ownership validation because the declared
+        # change is normally the fake 0-amount output sent to a throwaway address.
+        # But the host controls this shape, so if a money-carrying output, including a
+        # recipient or one of our own subaddresses, reuses that unvalidated change
+        # address we must reject it. Honest sweeps are unaffected because their fake
+        # output carries amount 0. Our own primary address is the one safe exception,
+        # where step 6 derives the same one-time key either way (`a*R == r*A`).
+        my_addr = _get_primary_change_address(state)
+        for out in outputs:
+            if (
+                out.amount
+                and addr_eq(out.addr, change_addr)
+                and not addr_eq(change_addr, my_addr)
+            ):
+                raise signing.ChangeAddressError("Change address spends to a recipient")
         state.mem_trace("Sweep tsx" if __debug__ else None)
         return
 
@@ -302,6 +328,33 @@ def _compute_sec_keys(state: State, tsx_data: MoneroTransactionData) -> None:
     )
     state.key_hmac = crypto_helpers.keccak_2hash(b"hmac" + master_key)
     state.key_enc = crypto_helpers.keccak_2hash(b"enc" + master_key)
+
+
+def _check_payment_id(tsx_data: MoneroTransactionData) -> None:
+    """
+    Reject a payment id that cannot go into a transaction.
+
+    _process_payment_id enforces the same sizes, but it runs after the user has
+    confirmed, and encode_addr appends whatever length it is given -- so unless
+    the id is checked up front, a wrong-length one reaches the trusted display
+    as a malformed integrated address before anything rejects it.
+    """
+    payment_id = tsx_data.payment_id  # local_cache_attribute
+
+    # An empty id is no id at all -- _process_payment_id writes nothing for it,
+    # so it must not be rejected here either
+    if not payment_id:
+        return
+
+    # 8 bytes encrypted, or 32 bytes plaintext
+    if len(payment_id) not in (8, 32):
+        raise ValueError("Payment ID size invalid")
+
+    # An integrated address carries the 8-byte form only -- Monero's
+    # get_account_integrated_address_as_str takes a crypto::hash8, there is no
+    # 32-byte integrated address -- so a long id cannot be embedded in one.
+    if tsx_data.integrated_indices and len(payment_id) != 8:
+        raise ValueError("Integrated payment ID must be 8 bytes")
 
 
 def _process_payment_id(state: State, tsx_data: MoneroTransactionData) -> None:

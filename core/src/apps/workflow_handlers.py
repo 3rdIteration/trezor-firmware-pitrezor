@@ -98,6 +98,13 @@ def _find_message_handler_module(msg_type: int) -> str:
     if msg_type == MessageType.VerifyMessage:
         return "apps.bitcoin.verify_message"
 
+    # extapp
+    if utils.USE_APP_LOADING:
+        if msg_type == MessageType.ExtAppLoad:
+            return "apps.extapp.load"
+        if msg_type == MessageType.ExtAppMessage:
+            return "apps.extapp.run"
+
     # misc
     if msg_type == MessageType.GetEntropy:
         return "apps.misc.get_entropy"
@@ -109,16 +116,18 @@ def _find_message_handler_module(msg_type: int) -> str:
         return "apps.misc.cipher_key_value"
     if msg_type == MessageType.GetFirmwareHash:
         return "apps.misc.get_firmware_hash"
+    if msg_type == MessageType.PaymentNotification:
+        return "apps.misc.payment_notification"
 
     # evolu
     if msg_type == MessageType.EvoluGetNode:
         return "apps.evolu.get_node"
-    if msg_type == MessageType.EvoluSignRegistrationRequest:
-        return "apps.evolu.sign_registration_request"
     if msg_type == MessageType.EvoluGetDelegatedIdentityKey:
         return "apps.evolu.get_delegated_identity_key"
-    if msg_type == MessageType.PaymentNotification:
-        return "apps.misc.payment_notification"
+    if msg_type == MessageType.EvoluIndexManagement:
+        return "apps.evolu.index_management"
+    if utils.USE_OPTIGA and msg_type == MessageType.EvoluSignRegistrationRequest:
+        return "apps.evolu.sign_registration_request"
 
     if not utils.BITCOIN_ONLY:
         # When promoting the Nostr app to production-level
@@ -182,17 +191,13 @@ def _find_message_handler_module(msg_type: int) -> str:
         if __debug__ and msg_type == MessageType.DebugMoneroDiagRequest:
             return "apps.monero.diag"
 
-        # nem
-        if msg_type == MessageType.NEMGetAddress:
-            return "apps.nem.get_address"
-        if msg_type == MessageType.NEMSignTx:
-            return "apps.nem.sign_tx"
-
         # stellar
         if msg_type == MessageType.StellarGetAddress:
             return "apps.stellar.get_address"
         if msg_type == MessageType.StellarSignTx:
             return "apps.stellar.sign_tx"
+        if msg_type == MessageType.StellarSignSorobanAuthorization:
+            return "apps.stellar.sign_soroban_authorization"
 
         # ripple
         if msg_type == MessageType.RippleGetAddress:
@@ -212,20 +217,6 @@ def _find_message_handler_module(msg_type: int) -> str:
         if msg_type == MessageType.CardanoSignMessageInit:
             return "apps.cardano.sign_message"
 
-        # tezos
-        if msg_type == MessageType.TezosGetAddress:
-            return "apps.tezos.get_address"
-        if msg_type == MessageType.TezosSignTx:
-            return "apps.tezos.sign_tx"
-        if msg_type == MessageType.TezosGetPublicKey:
-            return "apps.tezos.get_public_key"
-
-        # eos
-        if msg_type == MessageType.EosGetPublicKey:
-            return "apps.eos.get_public_key"
-        if msg_type == MessageType.EosSignTx:
-            return "apps.eos.sign_tx"
-
         # solana
         if msg_type == MessageType.SolanaGetPublicKey:
             return "apps.solana.get_public_key"
@@ -233,6 +224,10 @@ def _find_message_handler_module(msg_type: int) -> str:
             return "apps.solana.get_address"
         if msg_type == MessageType.SolanaSignTx:
             return "apps.solana.sign_tx"
+        if msg_type == MessageType.SolanaSignMessage:
+            return "apps.solana.sign_message"
+        if msg_type == MessageType.SolanaVerifyMessage:
+            return "apps.solana.verify_message"
 
     raise ValueError
 

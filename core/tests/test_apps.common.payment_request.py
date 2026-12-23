@@ -20,12 +20,13 @@ from apps.common.paths import AlwaysMatchingSchema
 from apps.common.payment_request import PaymentRequestVerifier
 
 if TYPE_CHECKING:
-    from typing import Callable, ParamSpec
+    from collections.abc import Callable
+    from typing import ParamSpec
 
     P = ParamSpec("P")
 
 
-# Decorator that replaces DEBUG version of `verify_payment_request_is_supported` and PUBLIC_KEY
+# Decorator that replaces DEBUG version of `verify_payment_request_is_supported` and PUBLIC_KEYS
 # by the PROD versions
 def patch_prod(func: Callable[P, None]) -> Callable[P, None]:
 
@@ -80,7 +81,9 @@ def _get_request_without_memos() -> PaymentRequest:
         "e55efcc85de5ab52a57a8ecf675d8454d6204c98298f93faf71c668fec9340070"
     )
     return PaymentRequest(
-        recipient_name="TEST Recipient", signature=unhexlify(debug_signature), memos=[]
+        recipient_name="TEST Recipient",
+        signature=bytes.fromhex(debug_signature),
+        memos=[],
     )
 
 
@@ -115,15 +118,15 @@ def _get_request_with_coin_purchase_memo() -> PaymentRequest:
 
 def _get_sell_payment_request(include_nonce=b"DEBUG NONCE") -> PaymentRequest:
     text_memo = TextMemo(text="text memo text")
-    mac = "a7594205d318491c7335d460acfebadc3c862b803abfd5a0fcf7ea6082bff1dc"
-    refund_memo = RefundMemo(address="ADDRESS", mac=unhexlify(mac))
+    mac = "0cfb588db0b8f01bbe401d414ce0287da042d609bdf3da422f0f072436aac24b"
+    refund_memo = RefundMemo(address="ADDRESS", mac=bytes.fromhex(mac))
     debug_signature = (
         "20a71af90876caf75f987c432d7769311e04e0cf23afb31279acdf5563a0154a2"
         "372a44d16c605b0710e9c7c93a0e9a382d946d99c43490edfcdf366bdbca5305c"
     )
     return PaymentRequest(
         recipient_name="TEST Recipient",
-        signature=unhexlify(debug_signature),
+        signature=bytes.fromhex(debug_signature),
         nonce=include_nonce,
         memos=[
             PaymentRequestMemo(text_memo=text_memo),
@@ -133,19 +136,19 @@ def _get_sell_payment_request(include_nonce=b"DEBUG NONCE") -> PaymentRequest:
 
 
 def _get_coin_swap_request(include_nonce=b"DEBUG NONCE") -> PaymentRequest:
-    mac = "08f2e807b9932596dd15831958cb1172ae5bb3c8bc8c6476b089bc045ca4d8b8"
-    mac2 = "1394db3333b67a73b9abb6f5c9afe37c2a5f8fb92aa17baf9c696ec85d2523c1"
+    mac = "4ff30c8212cbb9d045e24e05029af024a9bc0922b912a5da45b2fa8498335739"
+    mac2 = "032d026b62a6231712a3d9ebcb9caa9df38f0d7e359a54c6782a6088172f94e5"
     debug_signature = (
         "20fbd1cb462cedc87de4d42206745fd41cd6618c5d7d24e10d3fd504ae5312658"
         "e4c26c0ee3666380476deff2ac3d1899e86a298d98e249302207ffd14e70a3030"
     )
     coin_purchase_memo = CoinPurchaseMemo(
-        coin_type=0, amount="AMOUNT", address="ADDRESS", mac=unhexlify(mac)
+        coin_type=0, amount="AMOUNT", address="ADDRESS", mac=bytes.fromhex(mac)
     )
-    refund_memo = RefundMemo(address="Refund address", mac=unhexlify(mac2))
+    refund_memo = RefundMemo(address="Refund address", mac=bytes.fromhex(mac2))
     return PaymentRequest(
         recipient_name="TEST Recipient",
-        signature=unhexlify(debug_signature),
+        signature=bytes.fromhex(debug_signature),
         nonce=include_nonce,
         memos=[
             PaymentRequestMemo(coin_purchase_memo=coin_purchase_memo),
@@ -155,7 +158,6 @@ def _get_coin_swap_request(include_nonce=b"DEBUG NONCE") -> PaymentRequest:
 
 
 class TestPaymentRequestVerfier(unittest.TestCase):
-
     @patch_prod
     def test_payment_requests_unsupported_in_prod_without_memos(self):
 
@@ -172,19 +174,6 @@ class TestPaymentRequestVerfier(unittest.TestCase):
         )
 
     @patch_prod
-    def test_payment_requests_unsupported_in_prod_sell(self):
-        with self.assertRaises(wire.DataError) as e:
-            PaymentRequestVerifier(
-                payment_request=_get_sell_payment_request(),
-                slip44_id=1,
-                keychain=_get_test_keychain(),
-                amount_size_bytes=12345,
-            )
-        self.assertEqual(
-            e.value.message, "Only COIN SWAP payment requests are supported."
-        )
-
-    @patch_prod
     def test_payment_requests_unsupported_in_prod_coin_purchase_memo_only(self):
         with self.assertRaises(wire.DataError) as e:
             PaymentRequestVerifier(
@@ -194,7 +183,7 @@ class TestPaymentRequestVerfier(unittest.TestCase):
                 amount_size_bytes=12345,
             )
         self.assertEqual(
-            e.value.message, "Only COIN SWAP payment requests are supported."
+            e.value.message, "Supported payment requests are SELL and SWAP."
         )
 
     @patch_prod
@@ -207,7 +196,7 @@ class TestPaymentRequestVerfier(unittest.TestCase):
                 amount_size_bytes=12345,
             )
         self.assertEqual(
-            e.value.message, "Only COIN SWAP payment requests are supported."
+            e.value.message, "Supported payment requests are SELL and SWAP."
         )
 
     @patch_prod
@@ -223,6 +212,62 @@ class TestPaymentRequestVerfier(unittest.TestCase):
         with self.assertRaises(wire.DataError) as e:
             verifier.verify()
         self.assertEqual(e.value.message, "Invalid signature in payment request.")
+
+    @patch_prod
+    def test_payment_requests_supported_in_prod_sell(self):
+        verifier = PaymentRequestVerifier(
+            payment_request=_get_sell_payment_request(),
+            slip44_id=1,
+            keychain=_get_test_keychain(),
+            amount_size_bytes=12345,
+        )
+
+        # Verify signature - should fail, as PROD key should be used for verification
+        with self.assertRaises(wire.DataError) as e:
+            verifier.verify()
+        self.assertEqual(e.value.message, "Invalid signature in payment request.")
+
+    # nist256p1 public key of m/0h for "all all ... all" seed (see `_use_debug_key`)
+    DEBUG_PUBLIC_KEY = bytes.fromhex(
+        "03d9d93f89c6963b94bbd7a5118828e44c1c395915ace84888717f568cb01974c3"
+    )
+    SWAPKIT_PROD_PUBLIC_KEY = bytes.fromhex(
+        "03238e281e1da708c84d72abf65edb6808daf9ca2c1965ed94a310ae4155e48ebb"
+    )
+
+    @patch_prod
+    def test_payment_requests_multiple_public_keys(self):
+        # The test request is signed with the debug key, which is the second
+        # key in the list - verification must try all keys.
+        with patch(
+            PaymentRequestVerifier,
+            "PUBLIC_KEYS",
+            (self.SWAPKIT_PROD_PUBLIC_KEY, self.DEBUG_PUBLIC_KEY),
+        ):
+            verifier = PaymentRequestVerifier(
+                payment_request=_get_coin_swap_request(),
+                slip44_id=1,
+                keychain=_get_test_keychain(),
+                amount_size_bytes=12345,
+            )
+            verifier.verify()
+
+    @patch_prod
+    def test_payment_requests_no_matching_public_key(self):
+        with patch(
+            PaymentRequestVerifier,
+            "PUBLIC_KEYS",
+            (self.SWAPKIT_PROD_PUBLIC_KEY,),
+        ):
+            verifier = PaymentRequestVerifier(
+                payment_request=_get_coin_swap_request(),
+                slip44_id=1,
+                keychain=_get_test_keychain(),
+                amount_size_bytes=12345,
+            )
+            with self.assertRaises(wire.DataError) as e:
+                verifier.verify()
+            self.assertEqual(e.value.message, "Invalid signature in payment request.")
 
     @patch_prod_nonce
     def test_payment_requests_without_nonce_in_prod(self):

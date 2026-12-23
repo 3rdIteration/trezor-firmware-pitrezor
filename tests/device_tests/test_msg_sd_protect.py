@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -70,6 +70,7 @@ def test_refresh(session: Session):
     assert session.features.sd_protection is False
 
 
+@pytest.mark.ble(wipe=True)
 def test_wipe(client: Client):
     session = client.get_seedless_session()
     # Enable SD protection

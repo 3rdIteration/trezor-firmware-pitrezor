@@ -1,8 +1,10 @@
-use crate::{error::Error, trezorhal::bitblt};
+use core::cell::Cell;
+use core::marker::PhantomData;
 
-use crate::ui::{display::Color, geometry::Offset};
-
-use core::{cell::Cell, marker::PhantomData};
+use crate::trezorhal::bitblt;
+use crate::ui::display::Color;
+use crate::ui::geometry::Offset;
+use crate::ui::UIError;
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub enum BitmapFormat {
@@ -62,7 +64,7 @@ impl<'a> Bitmap<'a> {
         mut size: Offset,
         min_height: Option<i16>,
         buff: &'a [u8],
-    ) -> Result<Self, Error> {
+    ) -> Result<Self, UIError> {
         assert!(size.x >= 0 && size.y >= 0);
 
         let min_stride = match format {
@@ -87,23 +89,19 @@ impl<'a> Bitmap<'a> {
 
         assert!(stride >= min_stride);
         assert!(buff.as_ptr().align_offset(alignment) == 0);
-        assert!(stride % alignment == 0);
+        assert!(stride.is_multiple_of(alignment));
 
-        let max_height = if stride == 0 {
-            size.y as usize
-        } else {
-            buff.len() / stride
-        };
+        let max_height = buff.len().checked_div(stride).unwrap_or(size.y as usize);
 
         if size.y as usize > max_height {
             if let Some(min_height) = min_height {
                 if max_height >= min_height as usize {
                     size.y = max_height as i16;
                 } else {
-                    return Err(Error::ValueError(c"Buffer too small."));
+                    return Err(UIError::Capacity);
                 }
             } else {
-                return Err(Error::ValueError(c"Buffer too small."));
+                return Err(UIError::Capacity);
             }
         }
 
@@ -133,7 +131,7 @@ impl<'a> Bitmap<'a> {
         size: Offset,
         min_height: Option<i16>,
         buff: &'a mut [u8],
-    ) -> Result<Self, Error> {
+    ) -> Result<Self, UIError> {
         let mut bitmap = Self::new(format, stride, size, min_height, buff)?;
         bitmap.mutable = true;
         Ok(bitmap)
@@ -164,7 +162,7 @@ impl<'a> Bitmap<'a> {
         self.format
     }
 
-    pub fn view(&self) -> BitmapView {
+    pub fn view(&self) -> BitmapView<'_> {
         BitmapView::new(self)
     }
 
@@ -178,7 +176,7 @@ impl<'a> Bitmap<'a> {
 
         let offset = row as usize * (self.stride / core::mem::size_of::<T>());
 
-        if offset % core::mem::align_of::<T>() != 0 {
+        if !offset.is_multiple_of(core::mem::align_of::<T>()) {
             return None;
         }
 
@@ -210,7 +208,7 @@ impl<'a> Bitmap<'a> {
 
         let offset = row as usize * (self.stride / core::mem::size_of::<T>());
 
-        if offset % core::mem::align_of::<T>() != 0 {
+        if !offset.is_multiple_of(core::mem::align_of::<T>()) {
             return None;
         }
 
@@ -243,7 +241,7 @@ impl<'a> Bitmap<'a> {
 
         let offset = self.stride * row as usize;
 
-        if offset % core::mem::align_of::<T>() != 0 {
+        if !offset.is_multiple_of(core::mem::align_of::<T>()) {
             return None;
         }
 

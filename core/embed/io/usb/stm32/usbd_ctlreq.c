@@ -179,7 +179,7 @@ USBD_StatusTypeDef  USBD_StdItfReq (USBD_HandleTypeDef *pdev , USBD_SetupReqType
   {
   case USBD_STATE_CONFIGURED:
 
-    if (LOBYTE(req->wIndex) <= USBD_MAX_NUM_INTERFACES)
+    if (LOBYTE(req->wIndex) < USBD_MAX_NUM_INTERFACES)
     {
       pdev->pClass->Setup (pdev, req);
 
@@ -222,6 +222,12 @@ USBD_StatusTypeDef  USBD_StdEPReq (USBD_HandleTypeDef *pdev , USBD_SetupReqTyped
     pdev->pClass->Setup (pdev, req);
 
     return USBD_OK;
+  }
+
+  if (!USBD_IsValidEpAddr(ep_addr))
+  {
+    USBD_CtlError(pdev , req);
+    return USBD_FAIL;
   }
 
   switch (req->bRequest)
@@ -405,7 +411,8 @@ static void USBD_GetDescriptor(USBD_HandleTypeDef *pdev ,
     break;
   case USB_DESC_TYPE_DEVICE_QUALIFIER:
 
-    if(pdev->dev_speed == USBD_SPEED_HIGH  )
+    if(pdev->dev_speed == USBD_SPEED_HIGH &&
+       pdev->pClass->GetDeviceQualifierDescriptor != NULL)
     {
       pbuf   = (uint8_t *)pdev->pClass->GetDeviceQualifierDescriptor(&len);
       break;
@@ -417,7 +424,8 @@ static void USBD_GetDescriptor(USBD_HandleTypeDef *pdev ,
     }
 
   case USB_DESC_TYPE_OTHER_SPEED_CONFIGURATION:
-    if(pdev->dev_speed == USBD_SPEED_HIGH  )
+    if(pdev->dev_speed == USBD_SPEED_HIGH &&
+       pdev->pClass->GetOtherSpeedConfigDescriptor != NULL)
     {
       pbuf   = (uint8_t *)pdev->pClass->GetOtherSpeedConfigDescriptor(&len);
       pbuf[1] = USB_DESC_TYPE_OTHER_SPEED_CONFIGURATION;

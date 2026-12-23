@@ -1,20 +1,17 @@
-use crate::{
-    time::Duration,
-    ui::{
-        component::{Component, Event, EventCtx},
-        display::{toif::Icon, Color},
-        geometry::{Alignment2D, Offset, Rect},
-        lerp::Lerp,
-        shape,
-        shape::Renderer,
-        util::animation_disabled,
-    },
-};
+use pareen;
+use sys::time::Duration;
 
 use super::{theme, Button, ButtonContent, ButtonMsg};
-
-use crate::{time::Stopwatch, ui::constant::screen};
-use pareen;
+use crate::time::Stopwatch;
+use crate::ui::component::{Component, Event, EventCtx};
+use crate::ui::constant::screen;
+use crate::ui::display::toif::Icon;
+use crate::ui::display::Color;
+use crate::ui::geometry::{Alignment2D, Offset, Rect};
+use crate::ui::lerp::Lerp;
+use crate::ui::shape;
+use crate::ui::shape::Renderer;
+use crate::ui::util::animation_disabled;
 
 #[derive(Default, Clone)]
 struct TapToConfirmAnim {
@@ -160,14 +157,16 @@ impl Component for TapToConfirm {
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: Event) -> Option<Self::Msg> {
-        let btn_msg = self.button.event(ctx, event);
-        if let Some(ButtonMsg::Clicked) = btn_msg {
-            if animation_disabled() {
-                return Some(());
+        if !self.anim.is_active() {
+            let btn_msg = self.button.event(ctx, event);
+            if let Some(ButtonMsg::Clicked) = btn_msg {
+                if animation_disabled() {
+                    return Some(());
+                }
+                self.anim.start();
+                ctx.request_anim_frame();
+                ctx.request_paint();
             }
-            self.anim.start();
-            ctx.request_anim_frame();
-            ctx.request_paint();
         }
 
         if !animation_disabled() {

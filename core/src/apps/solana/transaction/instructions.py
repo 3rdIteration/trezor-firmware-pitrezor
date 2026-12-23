@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from trezor.wire import DataError
 
-from apps.common.readers import read_uint32_le, read_uint64_le
+from apps.common.readers import read_int64_le, read_uint32_le, read_uint64_le
 
 from ..format import (
     format_identity,
@@ -19,10 +19,15 @@ from ..format import (
 )
 from ..types import PropertyTemplate, UIProperty
 from .instruction import Instruction
-from .parse import parse_byte, parse_memo, parse_pubkey, parse_string
+from .parse import (
+    parse_byte,
+    parse_memo,
+    parse_pubkey,
+    parse_string,
+)
 
 if TYPE_CHECKING:
-    from typing import Any, Type, TypeGuard
+    from typing import Any, TypeGuard
 
     from ..types import Account, InstructionData, InstructionId
 
@@ -34,6 +39,15 @@ _TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
 _ASSOCIATED_TOKEN_ACCOUNT_PROGRAM_ID = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
 _MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
 _MEMO_LEGACY_PROGRAM_ID = "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo"
+
+
+# Accounts that the `*_sysvar` references must hold.
+SYSVAR_ACCOUNTS: dict[str, bytes] = {
+    "clock_sysvar": b"\x06\xa7\xd5\x17\x18\xc7t\xc9(Vc\x98i\x1d^\xb6\x8b^\xb8\xa3\x9bKm\\sU[!\x00\x00\x00\x00",
+    "rent_sysvar": b"\x06\xa7\xd5\x17\x19,\\Q!\x8c\xc9L=J\xf1\x7fX\xda\xee\x08\x9b\xa1\xfdD\xe3\xdb\xd9\x8a\x00\x00\x00\x00",
+    "stake_history_sysvar": b"\x06\xa7\xd5\x17\x195\x84\xd0\xfe\xed\x9b\xb3C\x1d\x13 k\xe5D(\x1bW\xb8Vl\xc57_\xf4\x00\x00\x00",
+    "recent_blockhashes_sysvar": b"\x06\xa7\xd5\x17\x19,V\x8e\xe0\x8a\x84_s\xd2\x97\x88\xcf\x03\\1E\xb2\x1a\xb3D\xd8\x06.\xa9@\x00\x00",
+}
 
 _SYSTEM_PROGRAM_ID_INS_CREATE_ACCOUNT = const(0)
 _SYSTEM_PROGRAM_ID_INS_ASSIGN = const(1)
@@ -141,7 +155,7 @@ def is_atap_account_creation(instruction: Instruction) -> bool:
     )
 
 
-def __getattr__(name: str) -> Type[Instruction]:
+def __getattr__(name: str) -> type[Instruction]:
     def get_id(name: str) -> tuple[str, InstructionId]:
         if name == "SystemProgramCreateAccountInstruction":
             return (_SYSTEM_PROGRAM_ID, _SYSTEM_PROGRAM_ID_INS_CREATE_ACCOUNT)
@@ -368,7 +382,6 @@ if TYPE_CHECKING:
         base_account: Account | None
 
     class SystemProgramAdvanceNonceAccountInstruction(Instruction):
-
         nonce_account: Account
         recent_blockhashes_sysvar: Account
         nonce_authority: Account
@@ -427,7 +440,6 @@ if TYPE_CHECKING:
         recipient_account: Account
 
     class SystemProgramUpgradeNonceAccountInstruction(Instruction):
-
         nonce_account: Account
 
     class StakeProgramInitializeInstruction(Instruction):
@@ -450,7 +462,6 @@ if TYPE_CHECKING:
         lockup_authority: Account | None
 
     class StakeProgramDelegateStakeInstruction(Instruction):
-
         initialized_stake_account: Account
         vote_account: Account
         clock_sysvar: Account
@@ -476,7 +487,6 @@ if TYPE_CHECKING:
         lockup_authority: Account | None
 
     class StakeProgramDeactivateInstruction(Instruction):
-
         delegated_stake_account: Account
         clock_sysvar: Account
         stake_authority: Account
@@ -490,7 +500,6 @@ if TYPE_CHECKING:
         lockup_or_withdraw_authority: Account
 
     class StakeProgramMergeInstruction(Instruction):
-
         destination_stake_account: Account
         source_stake_account: Account
         clock_sysvar: Account
@@ -509,7 +518,6 @@ if TYPE_CHECKING:
         lockup_authority: Account | None
 
     class StakeProgramInitializeCheckedInstruction(Instruction):
-
         uninitialized_stake_account: Account
         rent_sysvar: Account
         stake_authority: Account
@@ -555,7 +563,6 @@ if TYPE_CHECKING:
         lamports: int
 
     class TokenProgramInitializeAccountInstruction(Instruction):
-
         account_to_initialize: Account
         mint_account: Account
         owner: Account
@@ -566,7 +573,6 @@ if TYPE_CHECKING:
 
         multisig_account: Account
         rent_sysvar: Account
-        signer_accounts: Account
 
     class TokenProgramTransferInstruction(Instruction):
         amount: int
@@ -583,7 +589,6 @@ if TYPE_CHECKING:
         owner: Account
 
     class TokenProgramRevokeInstruction(Instruction):
-
         source_account: Account
         owner: Account
 
@@ -609,19 +614,16 @@ if TYPE_CHECKING:
         owner: Account
 
     class TokenProgramCloseAccountInstruction(Instruction):
-
         account_to_close: Account
         destination_account: Account
         owner: Account
 
     class TokenProgramFreezeAccountInstruction(Instruction):
-
         account_to_freeze: Account
         token_mint: Account
         freeze_authority: Account
 
     class TokenProgramThawAccountInstruction(Instruction):
-
         account_to_freeze: Account
         token_mint: Account
         freeze_authority: Account
@@ -668,7 +670,6 @@ if TYPE_CHECKING:
         rent_sysvar: Account
 
     class TokenProgramSyncNativeInstruction(Instruction):
-
         token_account: Account
 
     class TokenProgramInitializeAccount3Instruction(Instruction):
@@ -678,11 +679,9 @@ if TYPE_CHECKING:
         mint_account: Account
 
     class TokenProgramInitializeImmutableOwnerInstruction(Instruction):
-
         account_to_initialize: Account
 
     class Token2022ProgramInitializeAccountInstruction(Instruction):
-
         account_to_initialize: Account
         mint_account: Account
         owner: Account
@@ -693,7 +692,6 @@ if TYPE_CHECKING:
 
         multisig_account: Account
         rent_sysvar: Account
-        signer_accounts: Account
 
     class Token2022ProgramTransferInstruction(Instruction):
         amount: int
@@ -710,7 +708,6 @@ if TYPE_CHECKING:
         owner: Account
 
     class Token2022ProgramRevokeInstruction(Instruction):
-
         source_account: Account
         owner: Account
 
@@ -736,19 +733,16 @@ if TYPE_CHECKING:
         owner: Account
 
     class Token2022ProgramCloseAccountInstruction(Instruction):
-
         account_to_close: Account
         destination_account: Account
         owner: Account
 
     class Token2022ProgramFreezeAccountInstruction(Instruction):
-
         account_to_freeze: Account
         token_mint: Account
         freeze_authority: Account
 
     class Token2022ProgramThawAccountInstruction(Instruction):
-
         account_to_freeze: Account
         token_mint: Account
         freeze_authority: Account
@@ -795,7 +789,6 @@ if TYPE_CHECKING:
         rent_sysvar: Account
 
     class Token2022ProgramSyncNativeInstruction(Instruction):
-
         token_account: Account
 
     class Token2022ProgramInitializeAccount3Instruction(Instruction):
@@ -805,11 +798,9 @@ if TYPE_CHECKING:
         mint_account: Account
 
     class Token2022ProgramInitializeImmutableOwnerInstruction(Instruction):
-
         account_to_initialize: Account
 
     class AssociatedTokenAccountProgramCreateInstruction(Instruction):
-
         funding_account: Account
         associated_token_account: Account
         wallet_address: Account
@@ -819,7 +810,6 @@ if TYPE_CHECKING:
         rent_sysvar: Account | None
 
     class AssociatedTokenAccountProgramCreateIdempotentInstruction(Instruction):
-
         funding_account: Account
         associated_token_account: Account
         wallet_addr: Account
@@ -828,7 +818,6 @@ if TYPE_CHECKING:
         spl_token: Account
 
     class AssociatedTokenAccountProgramRecoverNestedInstruction(Instruction):
-
         nested_account: Account
         token_mint_nested: Account
         associated_token_account: Account
@@ -935,6 +924,18 @@ def get_instruction(
                         None,
                     ),
                     UIProperty(
+                        "space",
+                        None,
+                        "Data size",
+                        0,
+                    ),
+                    UIProperty(
+                        "owner",
+                        None,
+                        "Owner",
+                        None,
+                    ),
+                    UIProperty(
                         "lamports",
                         None,
                         "Deposit",
@@ -952,6 +953,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_ASSIGN:
@@ -976,13 +978,13 @@ def get_instruction(
                         None,
                         "assigned_account",
                         "Assign account",
-                        "signer",
+                        None,
                     ),
                     UIProperty(
                         "owner",
                         None,
                         "Assign account to program",
-                        "signer",
+                        None,
                     ),
                 ),
                 "System Program: Assign",
@@ -990,6 +992,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_TRANSFER:
@@ -1033,7 +1036,8 @@ def get_instruction(
                 True,
                 True,
                 False,
-                False,
+                True,
+                None,
                 None,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_CREATE_ACCOUNT_WITH_SEED:
@@ -1089,6 +1093,24 @@ def get_instruction(
                         None,
                     ),
                     UIProperty(
+                        "base",
+                        None,
+                        "Base account",
+                        "signer",
+                    ),
+                    UIProperty(
+                        "space",
+                        None,
+                        "Data size",
+                        0,
+                    ),
+                    UIProperty(
+                        "owner",
+                        None,
+                        "Owner",
+                        None,
+                    ),
+                    UIProperty(
                         "lamports",
                         None,
                         "Deposit",
@@ -1106,6 +1128,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_ADVANCE_NONCE_ACCOUNT:
@@ -1137,6 +1160,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=True,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_WITHDRAW_NONCE_ACCOUNT:
             return Instruction(
@@ -1193,6 +1218,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=True,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_INITIALIZE_NONCE_ACCOUNT:
             return Instruction(
@@ -1231,6 +1258,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=True,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_AUTHORIZE_NONCE_ACCOUNT:
             return Instruction(
@@ -1275,6 +1304,7 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_ALLOCATE:
             return Instruction(
@@ -1297,8 +1327,8 @@ def get_instruction(
                     UIProperty(
                         None,
                         "new_account",
-                        "Allocate account",
-                        "signer",
+                        "Allocate data for account",
+                        None,
                     ),
                     UIProperty(
                         "space",
@@ -1312,6 +1342,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_ALLOCATE_WITH_SEED:
@@ -1365,12 +1396,19 @@ def get_instruction(
                         "Data size",
                         None,
                     ),
+                    UIProperty(
+                        "owner",
+                        None,
+                        "Owner",
+                        None,
+                    ),
                 ),
                 "System Program: Allocate With Seed",
                 True,
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_ASSIGN_WITH_SEED:
@@ -1423,6 +1461,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_TRANSFER_WITH_SEED:
@@ -1482,6 +1521,7 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
             )
         if instruction_id == _SYSTEM_PROGRAM_ID_INS_UPGRADE_NONCE_ACCOUNT:
             return Instruction(
@@ -1505,6 +1545,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         return Instruction(
@@ -1547,7 +1588,7 @@ def get_instruction(
                     PropertyTemplate(
                         "unix_timestamp",
                         False,
-                        read_uint64_le,
+                        read_int64_le,
                         format_unix_timestamp,
                         (),
                     ),
@@ -1612,6 +1653,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=False,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_AUTHORIZE:
             return Instruction(
@@ -1680,6 +1723,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=False,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_DELEGATE_STAKE:
             return Instruction(
@@ -1723,6 +1768,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=False,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_SPLIT:
             return Instruction(
@@ -1772,6 +1819,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_WITHDRAW:
@@ -1830,6 +1878,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=False,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_DEACTIVATE:
             return Instruction(
@@ -1860,6 +1910,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=False,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_SET_LOCKUP:
             return Instruction(
@@ -1871,7 +1923,7 @@ def get_instruction(
                     PropertyTemplate(
                         "unix_timestamp",
                         True,
-                        read_uint64_le,
+                        read_int64_le,
                         format_unix_timestamp,
                         (),
                     ),
@@ -1903,19 +1955,19 @@ def get_instruction(
                         "unix_timestamp",
                         None,
                         "Time",
-                        0,
+                        "none",
                     ),
                     UIProperty(
                         "epoch",
                         None,
                         "Epoch",
-                        0,
+                        "none",
                     ),
                     UIProperty(
                         "custodian",
                         None,
                         "New lockup authority",
-                        None,
+                        "none",
                     ),
                     UIProperty(
                         None,
@@ -1929,6 +1981,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_MERGE:
@@ -1972,6 +2025,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=False,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_AUTHORIZE_WITH_SEED:
             return Instruction(
@@ -2054,6 +2109,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=False,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_INITIALIZE_CHECKED:
             return Instruction(
@@ -2095,6 +2152,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=False,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_AUTHORIZE_CHECKED:
             return Instruction(
@@ -2157,6 +2216,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=False,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_AUTHORIZE_CHECKED_WITH_SEED:
             return Instruction(
@@ -2233,6 +2294,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=False,
             )
         if instruction_id == _STAKE_PROGRAM_ID_INS_SET_LOCKUP_CHECKED:
             return Instruction(
@@ -2244,7 +2307,7 @@ def get_instruction(
                     PropertyTemplate(
                         "unix_timestamp",
                         True,
-                        read_uint64_le,
+                        read_int64_le,
                         format_unix_timestamp,
                         (),
                     ),
@@ -2273,13 +2336,13 @@ def get_instruction(
                         "unix_timestamp",
                         None,
                         "Time",
-                        0,
+                        "none",
                     ),
                     UIProperty(
                         "epoch",
                         None,
                         "Epoch",
-                        0,
+                        "none",
                     ),
                     UIProperty(
                         None,
@@ -2299,6 +2362,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         return Instruction(
@@ -2348,6 +2412,7 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
             )
         if instruction_id == _COMPUTE_BUDGET_PROGRAM_ID_INS_SET_COMPUTE_UNIT_LIMIT:
             return Instruction(
@@ -2380,6 +2445,7 @@ def get_instruction(
                 True,
                 False,
                 None,
+                None,
             )
         if instruction_id == _COMPUTE_BUDGET_PROGRAM_ID_INS_SET_COMPUTE_UNIT_PRICE:
             return Instruction(
@@ -2411,6 +2477,7 @@ def get_instruction(
                 True,
                 True,
                 False,
+                None,
                 None,
             )
         return Instruction(
@@ -2464,6 +2531,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=True,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_INITIALIZE_MULTISIG:
             return Instruction(
@@ -2480,8 +2549,8 @@ def get_instruction(
                         (),
                     ),
                 ),
-                3,
-                ("multisig_account", "rent_sysvar", "signer_accounts"),
+                2,
+                ("multisig_account", "rent_sysvar"),
                 (
                     UIProperty(
                         None,
@@ -2490,9 +2559,9 @@ def get_instruction(
                         None,
                     ),
                     UIProperty(
+                        "number_of_signers",
                         None,
-                        "signer_accounts",
-                        "Required signers",
+                        "Threshold",
                         None,
                     ),
                 ),
@@ -2502,6 +2571,8 @@ def get_instruction(
                 False,
                 True,
                 None,
+                None,
+                allow_alt_sysvars=True,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_TRANSFER:
             return Instruction(
@@ -2552,6 +2623,7 @@ def get_instruction(
                 False,
                 True,
                 "Warning: Instruction is deprecated. Token decimals unknown.",
+                None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_APPROVE:
             return Instruction(
@@ -2585,6 +2657,12 @@ def get_instruction(
                     ),
                     UIProperty(
                         None,
+                        "source_account",
+                        "From",
+                        None,
+                    ),
+                    UIProperty(
+                        None,
                         "owner",
                         "Owner",
                         "signer",
@@ -2596,6 +2674,7 @@ def get_instruction(
                 False,
                 True,
                 "Warning: Instruction is deprecated. Token decimals unknown.",
+                None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_REVOKE:
             return Instruction(
@@ -2610,7 +2689,7 @@ def get_instruction(
                     UIProperty(
                         None,
                         "source_account",
-                        "Revoke delegate",
+                        "Revoke delegate for",
                         None,
                     ),
                     UIProperty(
@@ -2625,6 +2704,7 @@ def get_instruction(
                 True,
                 False,
                 True,
+                None,
                 None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_SET_AUTHORITY:
@@ -2683,6 +2763,7 @@ def get_instruction(
                 False,
                 True,
                 None,
+                None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_MINT_TO:
             return Instruction(
@@ -2733,6 +2814,7 @@ def get_instruction(
                 False,
                 True,
                 "Warning: Instruction is deprecated. Token decimals unknown.",
+                None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_BURN:
             return Instruction(
@@ -2773,7 +2855,7 @@ def get_instruction(
                     UIProperty(
                         None,
                         "owner",
-                        "Mint authority",
+                        "Owner",
                         "signer",
                     ),
                 ),
@@ -2783,6 +2865,7 @@ def get_instruction(
                 False,
                 True,
                 "Warning: Instruction is deprecated. Token decimals unknown.",
+                None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_CLOSE_ACCOUNT:
             return Instruction(
@@ -2819,6 +2902,7 @@ def get_instruction(
                 False,
                 True,
                 None,
+                None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_FREEZE_ACCOUNT:
             return Instruction(
@@ -2845,7 +2929,7 @@ def get_instruction(
                     UIProperty(
                         None,
                         "freeze_authority",
-                        "Owner",
+                        "Freeze authority",
                         "signer",
                     ),
                 ),
@@ -2854,6 +2938,7 @@ def get_instruction(
                 True,
                 False,
                 True,
+                None,
                 None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_THAW_ACCOUNT:
@@ -2881,7 +2966,7 @@ def get_instruction(
                     UIProperty(
                         None,
                         "freeze_authority",
-                        "Owner",
+                        "Freeze authority",
                         "signer",
                     ),
                 ),
@@ -2890,6 +2975,7 @@ def get_instruction(
                 True,
                 False,
                 True,
+                None,
                 None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_TRANSFER_CHECKED:
@@ -2954,6 +3040,7 @@ def get_instruction(
                 False,
                 True,
                 None,
+                None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_APPROVE_CHECKED:
             return Instruction(
@@ -3017,6 +3104,7 @@ def get_instruction(
                 False,
                 True,
                 None,
+                None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_MINT_TO_CHECKED:
             return Instruction(
@@ -3064,7 +3152,7 @@ def get_instruction(
                     UIProperty(
                         None,
                         "minting_authority",
-                        "Owner",
+                        "Mint authority",
                         "signer",
                     ),
                 ),
@@ -3073,6 +3161,7 @@ def get_instruction(
                 True,
                 False,
                 True,
+                None,
                 None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_BURN_CHECKED:
@@ -3131,6 +3220,7 @@ def get_instruction(
                 False,
                 True,
                 None,
+                None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_INITIALIZE_ACCOUNT_2:
             return Instruction(
@@ -3175,6 +3265,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=True,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_SYNC_NATIVE:
             return Instruction(
@@ -3198,6 +3290,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_INITIALIZE_ACCOUNT_3:
@@ -3243,6 +3336,7 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
             )
         if instruction_id == _TOKEN_PROGRAM_ID_INS_INITIALIZE_IMMUTABLE_OWNER:
             return Instruction(
@@ -3266,6 +3360,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         return Instruction(
@@ -3319,6 +3414,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=True,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_INITIALIZE_MULTISIG:
             return Instruction(
@@ -3335,8 +3432,8 @@ def get_instruction(
                         (),
                     ),
                 ),
-                3,
-                ("multisig_account", "rent_sysvar", "signer_accounts"),
+                2,
+                ("multisig_account", "rent_sysvar"),
                 (
                     UIProperty(
                         None,
@@ -3345,9 +3442,9 @@ def get_instruction(
                         None,
                     ),
                     UIProperty(
+                        "number_of_signers",
                         None,
-                        "signer_accounts",
-                        "Required signers",
+                        "Threshold",
                         None,
                     ),
                 ),
@@ -3357,6 +3454,8 @@ def get_instruction(
                 False,
                 True,
                 None,
+                None,
+                allow_alt_sysvars=True,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_TRANSFER:
             return Instruction(
@@ -3407,6 +3506,7 @@ def get_instruction(
                 False,
                 True,
                 "Warning: Instruction is deprecated. Token decimals unknown.",
+                None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_APPROVE:
             return Instruction(
@@ -3440,6 +3540,12 @@ def get_instruction(
                     ),
                     UIProperty(
                         None,
+                        "source_account",
+                        "From",
+                        None,
+                    ),
+                    UIProperty(
+                        None,
                         "owner",
                         "Owner",
                         "signer",
@@ -3451,6 +3557,7 @@ def get_instruction(
                 False,
                 True,
                 "Warning: Instruction is deprecated. Token decimals unknown.",
+                None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_REVOKE:
             return Instruction(
@@ -3465,7 +3572,7 @@ def get_instruction(
                     UIProperty(
                         None,
                         "source_account",
-                        "Rewoke delegate",
+                        "Revoke delegate for",
                         None,
                     ),
                     UIProperty(
@@ -3480,6 +3587,7 @@ def get_instruction(
                 True,
                 False,
                 True,
+                None,
                 None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_SET_AUTHORITY:
@@ -3538,6 +3646,7 @@ def get_instruction(
                 False,
                 True,
                 None,
+                None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_MINT_TO:
             return Instruction(
@@ -3588,6 +3697,7 @@ def get_instruction(
                 False,
                 True,
                 "Warning: Instruction is deprecated. Token decimals unknown.",
+                None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_BURN:
             return Instruction(
@@ -3628,7 +3738,7 @@ def get_instruction(
                     UIProperty(
                         None,
                         "owner",
-                        "Mint authority",
+                        "Owner",
                         "signer",
                     ),
                 ),
@@ -3638,6 +3748,7 @@ def get_instruction(
                 False,
                 True,
                 "Warning: Instruction is deprecated. Token decimals unknown.",
+                None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_CLOSE_ACCOUNT:
             return Instruction(
@@ -3674,6 +3785,7 @@ def get_instruction(
                 False,
                 True,
                 None,
+                None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_FREEZE_ACCOUNT:
             return Instruction(
@@ -3700,7 +3812,7 @@ def get_instruction(
                     UIProperty(
                         None,
                         "freeze_authority",
-                        "Owner",
+                        "Freeze authority",
                         "signer",
                     ),
                 ),
@@ -3709,6 +3821,7 @@ def get_instruction(
                 True,
                 False,
                 True,
+                None,
                 None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_THAW_ACCOUNT:
@@ -3736,7 +3849,7 @@ def get_instruction(
                     UIProperty(
                         None,
                         "freeze_authority",
-                        "Owner",
+                        "Freeze authority",
                         "signer",
                     ),
                 ),
@@ -3745,6 +3858,7 @@ def get_instruction(
                 True,
                 False,
                 True,
+                None,
                 None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_TRANSFER_CHECKED:
@@ -3809,6 +3923,7 @@ def get_instruction(
                 False,
                 True,
                 None,
+                "This transfer may invoke the token's transfer hook program. Additional restrictions or fees may apply.",
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_APPROVE_CHECKED:
             return Instruction(
@@ -3872,6 +3987,7 @@ def get_instruction(
                 False,
                 True,
                 None,
+                None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_MINT_TO_CHECKED:
             return Instruction(
@@ -3919,7 +4035,7 @@ def get_instruction(
                     UIProperty(
                         None,
                         "minting_authority",
-                        "Owner",
+                        "Mint authority",
                         "signer",
                     ),
                 ),
@@ -3928,6 +4044,7 @@ def get_instruction(
                 True,
                 False,
                 True,
+                None,
                 None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_BURN_CHECKED:
@@ -3986,6 +4103,7 @@ def get_instruction(
                 False,
                 True,
                 None,
+                None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_INITIALIZE_ACCOUNT_2:
             return Instruction(
@@ -4030,6 +4148,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=True,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_SYNC_NATIVE:
             return Instruction(
@@ -4053,6 +4173,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_INITIALIZE_ACCOUNT_3:
@@ -4098,6 +4219,7 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
             )
         if instruction_id == _TOKEN_2022_PROGRAM_ID_INS_INITIALIZE_IMMUTABLE_OWNER:
             return Instruction(
@@ -4121,6 +4243,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         return Instruction(
@@ -4188,6 +4311,8 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
+                allow_alt_sysvars=True,
             )
         if instruction_id == _ASSOCIATED_TOKEN_ACCOUNT_PROGRAM_ID_INS_CREATE_IDEMPOTENT:
             return Instruction(
@@ -4237,6 +4362,7 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
             )
         if instruction_id == _ASSOCIATED_TOKEN_ACCOUNT_PROGRAM_ID_INS_RECOVER_NESTED:
             return Instruction(
@@ -4280,6 +4406,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         return Instruction(
@@ -4335,6 +4462,7 @@ def get_instruction(
                 False,
                 False,
                 None,
+                None,
             )
         return Instruction(
             instruction_data,
@@ -4388,6 +4516,7 @@ def get_instruction(
                 True,
                 False,
                 False,
+                None,
                 None,
             )
         return Instruction(

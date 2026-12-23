@@ -155,7 +155,9 @@ static secbool _send_msg(uint8_t iface_num, uint16_t msg_id,
 
 #define MSG_SEND_INIT(TYPE) TYPE msg_send = TYPE##_init_default
 #define MSG_SEND_ASSIGN_REQUIRED_VALUE(FIELD, VALUE) \
-  { msg_send.FIELD = VALUE; }
+  {                                                  \
+    msg_send.FIELD = VALUE;                          \
+  }
 #define MSG_SEND_ASSIGN_VALUE(FIELD, VALUE) \
   {                                         \
     msg_send.has_##FIELD = true;            \
@@ -482,7 +484,8 @@ int process_msg_FirmwareUpload(uint8_t iface_num, uint32_t msg_size,
       // first block and headers are not yet parsed
       vendor_header vhdr;
 
-      if (sectrue != read_vendor_header((uint8_t *)chunk_buffer, &vhdr)) {
+      if (sectrue != read_vendor_header((uint8_t *)chunk_buffer,
+                                        IMAGE_CHUNK_SIZE, &vhdr)) {
         MSG_SEND_INIT(Failure);
         MSG_SEND_ASSIGN_VALUE(code, FailureType_Failure_ProcessError);
         MSG_SEND_ASSIGN_STRING(message, "Invalid vendor header");
@@ -534,8 +537,9 @@ int process_msg_FirmwareUpload(uint8_t iface_num, uint32_t msg_size,
 
       secbool is_new = secfalse;
 
-      if (sectrue !=
-          read_vendor_header((const uint8_t *)FIRMWARE_START, &current_vhdr)) {
+      if (sectrue != read_vendor_header((const uint8_t *)FIRMWARE_START,
+                                        VENDOR_HEADER_MAX_SIZE,
+                                        &current_vhdr)) {
         is_new = sectrue;
       }
 
@@ -618,7 +622,7 @@ int process_msg_FirmwareUpload(uint8_t iface_num, uint32_t msg_size,
   const uint32_t *const src = (const uint32_t *const)chunk_buffer;
 
   ensure((chunk_size % FLASH_BLOCK_SIZE == 0) * sectrue, NULL);
-  for (int i = 0; i < chunk_size / FLASH_BLOCK_SIZE; i++) {
+  for (size_t i = 0; i < chunk_size / FLASH_BLOCK_SIZE; i++) {
     ensure(flash_area_write_block(
                &FIRMWARE_AREA,
                firmware_block * IMAGE_CHUNK_SIZE + i * FLASH_BLOCK_SIZE,

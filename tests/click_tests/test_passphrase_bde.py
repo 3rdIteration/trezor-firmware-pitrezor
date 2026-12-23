@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2023 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -15,8 +15,9 @@
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Generator, Optional
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -36,27 +37,10 @@ from .common import (  # KEYBOARD_CATEGORY,
 
 if TYPE_CHECKING:
     from trezorlib.debuglink import DebugLink
-
-    from ..device_handler import BackgroundDeviceHandler
+    from trezorlib.testing.device_handler import BackgroundDeviceHandler
 
 
 pytestmark = pytest.mark.models("t2t1", "delizia", "eckhart")
-
-# Testing the maximum length is really 50
-
-DA_50 = 25 * "da"
-DA_50_ADDRESS = "mg5L2i8HZKUvceK1sfmGHhE4gichFSsdvm"
-assert len(DA_50) == 50
-
-DA_49 = DA_50[:-1]
-DA_49_ADDRESS = "mxrB75ydMS3ZzqmYKK28fj4bNMEx7dDw6e"
-assert len(DA_49) == 49
-assert DA_49_ADDRESS != DA_50_ADDRESS
-
-DA_51 = DA_50 + "d"
-DA_51_ADDRESS = DA_50_ADDRESS
-assert len(DA_51) == 51
-assert DA_51_ADDRESS == DA_50_ADDRESS
 
 
 def _get_test_address(session: Session) -> str:
@@ -75,7 +59,7 @@ def _get_test_address(session: Session) -> str:
 
 @contextmanager
 def prepare_passphrase_dialogue(
-    device_handler: "BackgroundDeviceHandler", address: Optional[str] = None
+    device_handler: "BackgroundDeviceHandler", address: str | None = None
 ) -> Generator["DebugLink", None, None]:
     debug = device_handler.debuglink()
     device_handler.get_session(passphrase=PassphraseSetting.ON_DEVICE)
@@ -90,7 +74,9 @@ def prepare_passphrase_dialogue(
         assert result == address
 
 
-def input_passphrase(debug: "DebugLink", passphrase: str, check: bool = True) -> None:
+def input_passphrase(
+    debug: "DebugLink", passphrase: str, check: bool = True, reveal: bool = False
+) -> None:
     """Input a passphrase with validation it got added"""
     if check:
         before = debug.read_layout().passphrase()
@@ -99,6 +85,11 @@ def input_passphrase(debug: "DebugLink", passphrase: str, check: bool = True) ->
     if check:
         after = debug.read_layout().passphrase()
         assert after == before + passphrase
+
+    if reveal:
+        # wait for auto-hide and then reveal the passphrase
+        time.sleep(1.1)  # > LAST_DIGIT_TIMEOUT
+        debug.click(debug.screen_buttons.mnemonic_grid(-3))
 
 
 def enter_passphrase(debug: "DebugLink") -> None:
@@ -110,11 +101,13 @@ def enter_passphrase(debug: "DebugLink") -> None:
 
 
 VECTORS = (  # passphrase, address
-    (CommonPass.SHORT, CommonPass.SHORT_ADDRESS),
-    (CommonPass.WITH_SPACE, CommonPass.WITH_SPACE_ADDRESS),
-    (CommonPass.RANDOM_25, CommonPass.RANDOM_25_ADDRESS),
-    (DA_49, DA_49_ADDRESS),
-    (DA_50, DA_50_ADDRESS),
+    pytest.param(CommonPass.SHORT, CommonPass.SHORT_ADDRESS, id="short"),
+    pytest.param(CommonPass.WITH_SPACE, CommonPass.WITH_SPACE_ADDRESS, id="with_space"),
+    pytest.param(CommonPass.RANDOM_25, CommonPass.RANDOM_25_ADDRESS, id="random_25"),
+    pytest.param(
+        CommonPass.ADAD_SHORTER, CommonPass.ADAD_SHORTER_ADDRESS, id="adad_shorter"
+    ),
+    pytest.param(CommonPass.ADAD_LIMIT, CommonPass.ADAD_LIMIT_ADDRESS, id="adad_limit"),
 )
 
 
@@ -124,15 +117,17 @@ def test_passphrase_input(
     device_handler: "BackgroundDeviceHandler", passphrase: str, address: str
 ):
     with prepare_passphrase_dialogue(device_handler, address) as debug:
-        input_passphrase(debug, passphrase)
+        input_passphrase(debug, passphrase, reveal=True)
         enter_passphrase(debug)
 
 
 @pytest.mark.setup_client(passphrase=True)
-def test_passphrase_input_over_50_chars(device_handler: "BackgroundDeviceHandler"):
-    with prepare_passphrase_dialogue(device_handler, DA_51_ADDRESS) as debug:  # type: ignore
-        input_passphrase(debug, DA_51, check=False)
-        assert debug.read_layout().passphrase() == DA_50
+def test_passphrase_input_over_limit(device_handler: "BackgroundDeviceHandler"):
+    with prepare_passphrase_dialogue(
+        device_handler, CommonPass.ADAD_LIMIT_ADDRESS
+    ) as debug:  # type: ignore
+        input_passphrase(debug, CommonPass.ADAD_LONGER, check=False, reveal=True)
+        assert debug.read_layout().passphrase() == CommonPass.ADAD_LIMIT
         enter_passphrase(debug)
 
 
@@ -250,9 +245,10 @@ def test_passphrase_dollar_sign_deletion(
 def test_cycle_through_last_character(
     device_handler: "BackgroundDeviceHandler",
 ):
-    # Checks that we can cycle through the last (50th) passphrase character
+    # Checks that we can cycle through the last passphrase character
     # (was a bug previously)
     with prepare_passphrase_dialogue(device_handler) as debug:
-        passphrase = DA_49 + "i"  # for i we need to cycle through "ghi" three times
+        # for i we need to cycle through "ghi" three times
+        passphrase = CommonPass.ADAD_SHORTER + "i"
         input_passphrase(debug, passphrase)
         enter_passphrase(debug)

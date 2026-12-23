@@ -18,7 +18,9 @@ if TYPE_CHECKING:
     from buffer_types import AnyBytes
     from typing import TypeGuard
     from trezor.enums import AmountUnit  # noqa: F401
+    from trezor.enums import AuthenticityProofType  # noqa: F401
     from trezor.enums import BackupAvailability  # noqa: F401
+    from trezor.enums import BackupMethod  # noqa: F401
     from trezor.enums import BackupType  # noqa: F401
     from trezor.enums import BootCommand  # noqa: F401
     from trezor.enums import ButtonRequestType  # noqa: F401
@@ -43,17 +45,16 @@ if TYPE_CHECKING:
     from trezor.enums import DecredStakingSpendType  # noqa: F401
     from trezor.enums import DefinitionType  # noqa: F401
     from trezor.enums import DisplayRotation  # noqa: F401
+    from trezor.enums import EthereumABIType  # noqa: F401
     from trezor.enums import EthereumDataType  # noqa: F401
+    from trezor.enums import EthereumERC7730ContainerPath  # noqa: F401
+    from trezor.enums import EthereumERC7730FieldFormatterType  # noqa: F401
     from trezor.enums import FailureType  # noqa: F401
     from trezor.enums import HomescreenFormat  # noqa: F401
     from trezor.enums import InputScriptType  # noqa: F401
     from trezor.enums import MessageType  # noqa: F401
     from trezor.enums import MoneroNetworkType  # noqa: F401
     from trezor.enums import MultisigPubkeysOrder  # noqa: F401
-    from trezor.enums import NEMImportanceTransferMode  # noqa: F401
-    from trezor.enums import NEMModificationType  # noqa: F401
-    from trezor.enums import NEMMosaicLevy  # noqa: F401
-    from trezor.enums import NEMSupplyChangeType  # noqa: F401
     from trezor.enums import OutputScriptType  # noqa: F401
     from trezor.enums import PinMatrixRequestType  # noqa: F401
     from trezor.enums import RecoveryDeviceInputMethod  # noqa: F401
@@ -63,10 +64,15 @@ if TYPE_CHECKING:
     from trezor.enums import SafetyCheckLevel  # noqa: F401
     from trezor.enums import SdProtectOperationType  # noqa: F401
     from trezor.enums import StellarAssetType  # noqa: F401
+    from trezor.enums import StellarContractExecutableType  # noqa: F401
+    from trezor.enums import StellarContractIDPreimageType  # noqa: F401
+    from trezor.enums import StellarHostFunctionType  # noqa: F401
     from trezor.enums import StellarMemoType  # noqa: F401
+    from trezor.enums import StellarSCValType  # noqa: F401
     from trezor.enums import StellarSignerType  # noqa: F401
-    from trezor.enums import TezosBallotType  # noqa: F401
-    from trezor.enums import TezosContractType  # noqa: F401
+    from trezor.enums import StellarSorobanAuthorizationEnvelopeType  # noqa: F401
+    from trezor.enums import StellarSorobanAuthorizedFunctionType  # noqa: F401
+    from trezor.enums import StellarSorobanCredentialsType  # noqa: F401
     from trezor.enums import ThpMessageType  # noqa: F401
     from trezor.enums import ThpPairingMethod  # noqa: F401
     from trezor.enums import TronRawContractType  # noqa: F401
@@ -271,6 +277,26 @@ if TYPE_CHECKING:
 
         @classmethod
         def is_type_of(cls, msg: Any) -> TypeGuard["PaymentRequest"]:
+            return isinstance(msg, cls)
+
+    class Version(protobuf.MessageType):
+        major: "int"
+        minor: "int"
+        patch: "int"
+        build: "int"
+
+        def __init__(
+            self,
+            *,
+            major: "int",
+            minor: "int",
+            patch: "int | None" = None,
+            build: "int | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["Version"]:
             return isinstance(msg, cls)
 
     class PaymentRequestMemo(protobuf.MessageType):
@@ -2095,6 +2121,8 @@ if TYPE_CHECKING:
         led: "bool | None"
         usb_connected: "bool | None"
         wireless_connected: "bool | None"
+        tap_to_wake: "bool | None"
+        max_passphrase_len: "int"
 
         def __init__(
             self,
@@ -2158,6 +2186,8 @@ if TYPE_CHECKING:
             led: "bool | None" = None,
             usb_connected: "bool | None" = None,
             wireless_connected: "bool | None" = None,
+            tap_to_wake: "bool | None" = None,
+            max_passphrase_len: "int | None" = None,
         ) -> None:
             pass
 
@@ -2409,11 +2439,13 @@ if TYPE_CHECKING:
 
     class AuthenticateDevice(protobuf.MessageType):
         challenge: "AnyBytes"
+        stream: "bool | None"
 
         def __init__(
             self,
             *,
             challenge: "AnyBytes",
+            stream: "bool | None" = None,
         ) -> None:
             pass
 
@@ -2426,6 +2458,8 @@ if TYPE_CHECKING:
         optiga_signature: "AnyBytes"
         tropic_certificates: "list[AnyBytes]"
         tropic_signature: "AnyBytes | None"
+        mcu_certificates: "list[AnyBytes]"
+        mcu_signature: "AnyBytes | None"
 
         def __init__(
             self,
@@ -2433,12 +2467,72 @@ if TYPE_CHECKING:
             optiga_signature: "AnyBytes",
             optiga_certificates: "list[AnyBytes] | None" = None,
             tropic_certificates: "list[AnyBytes] | None" = None,
+            mcu_certificates: "list[AnyBytes] | None" = None,
             tropic_signature: "AnyBytes | None" = None,
+            mcu_signature: "AnyBytes | None" = None,
         ) -> None:
             pass
 
         @classmethod
         def is_type_of(cls, msg: Any) -> TypeGuard["AuthenticityProof"]:
+            return isinstance(msg, cls)
+
+    class AuthenticityProofSizes(protobuf.MessageType):
+        optiga_certificates: "list[int]"
+        optiga_signature: "int"
+        tropic_certificates: "list[int]"
+        tropic_signature: "int | None"
+        mcu_certificates: "list[int]"
+        mcu_signature: "int | None"
+
+        def __init__(
+            self,
+            *,
+            optiga_signature: "int",
+            optiga_certificates: "list[int] | None" = None,
+            tropic_certificates: "list[int] | None" = None,
+            mcu_certificates: "list[int] | None" = None,
+            tropic_signature: "int | None" = None,
+            mcu_signature: "int | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["AuthenticityProofSizes"]:
+            return isinstance(msg, cls)
+
+    class GetAuthenticityProofChunk(protobuf.MessageType):
+        proof_type: "AuthenticityProofType | None"
+        index: "int | None"
+        offset: "int"
+        size: "int"
+
+        def __init__(
+            self,
+            *,
+            offset: "int",
+            size: "int",
+            proof_type: "AuthenticityProofType | None" = None,
+            index: "int | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["GetAuthenticityProofChunk"]:
+            return isinstance(msg, cls)
+
+    class AuthenticityProofChunk(protobuf.MessageType):
+        chunk: "AnyBytes"
+
+        def __init__(
+            self,
+            *,
+            chunk: "AnyBytes",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["AuthenticityProofChunk"]:
             return isinstance(msg, cls)
 
     class WipeDevice(protobuf.MessageType):
@@ -2487,6 +2581,7 @@ if TYPE_CHECKING:
         no_backup: "bool | None"
         backup_type: "BackupType"
         entropy_check: "bool | None"
+        backup_method: "BackupMethod"
 
         def __init__(
             self,
@@ -2500,6 +2595,7 @@ if TYPE_CHECKING:
             no_backup: "bool | None" = None,
             backup_type: "BackupType | None" = None,
             entropy_check: "bool | None" = None,
+            backup_method: "BackupMethod | None" = None,
         ) -> None:
             pass
 
@@ -2510,12 +2606,14 @@ if TYPE_CHECKING:
     class BackupDevice(protobuf.MessageType):
         group_threshold: "int | None"
         groups: "list[Slip39Group]"
+        backup_method: "BackupMethod"
 
         def __init__(
             self,
             *,
             groups: "list[Slip39Group] | None" = None,
             group_threshold: "int | None" = None,
+            backup_method: "BackupMethod | None" = None,
         ) -> None:
             pass
 
@@ -2582,6 +2680,7 @@ if TYPE_CHECKING:
         input_method: "RecoveryDeviceInputMethod | None"
         u2f_counter: "int | None"
         type: "RecoveryType"
+        backup_method: "BackupMethod | None"
 
         def __init__(
             self,
@@ -2594,6 +2693,7 @@ if TYPE_CHECKING:
             input_method: "RecoveryDeviceInputMethod | None" = None,
             u2f_counter: "int | None" = None,
             type: "RecoveryType | None" = None,
+            backup_method: "BackupMethod | None" = None,
         ) -> None:
             pass
 
@@ -3061,6 +3161,32 @@ if TYPE_CHECKING:
         def is_type_of(cls, msg: Any) -> TypeGuard["DebugLinkEraseSdCard"]:
             return isinstance(msg, cls)
 
+    class DebugLinkSetBatteryState(protobuf.MessageType):
+        soc: "int | None"
+        usb_connected: "bool | None"
+        wireless_connected: "bool | None"
+        ntc_connected: "bool | None"
+        charging_limited: "bool | None"
+        temp_control_active: "bool | None"
+        battery_connected: "bool | None"
+
+        def __init__(
+            self,
+            *,
+            soc: "int | None" = None,
+            usb_connected: "bool | None" = None,
+            wireless_connected: "bool | None" = None,
+            ntc_connected: "bool | None" = None,
+            charging_limited: "bool | None" = None,
+            temp_control_active: "bool | None" = None,
+            battery_connected: "bool | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["DebugLinkSetBatteryState"]:
+            return isinstance(msg, cls)
+
     class DebugLinkOptigaSetSecMax(protobuf.MessageType):
 
         @classmethod
@@ -3099,6 +3225,56 @@ if TYPE_CHECKING:
 
         @classmethod
         def is_type_of(cls, msg: Any) -> TypeGuard["DebugLinkSetLogFilter"]:
+            return isinstance(msg, cls)
+
+    class DebugLinkK1N1Connected(protobuf.MessageType):
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["DebugLinkK1N1Connected"]:
+            return isinstance(msg, cls)
+
+    class DebugLinkK1N1Write(protobuf.MessageType):
+        key: "str | None"
+        value: "AnyBytes | None"
+
+        def __init__(
+            self,
+            *,
+            key: "str | None" = None,
+            value: "AnyBytes | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["DebugLinkK1N1Write"]:
+            return isinstance(msg, cls)
+
+    class DebugLinkK1N1Read(protobuf.MessageType):
+        key: "str | None"
+
+        def __init__(
+            self,
+            *,
+            key: "str | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["DebugLinkK1N1Read"]:
+            return isinstance(msg, cls)
+
+    class DebugLinkK1N1Response(protobuf.MessageType):
+        value: "AnyBytes | None"
+
+        def __init__(
+            self,
+            *,
+            value: "AnyBytes | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["DebugLinkK1N1Response"]:
             return isinstance(msg, cls)
 
     class DebugLinkGcInfoItem(protobuf.MessageType):
@@ -3177,532 +3353,202 @@ if TYPE_CHECKING:
         def is_type_of(cls, msg: Any) -> TypeGuard["SolanaTokenInfo"]:
             return isinstance(msg, cls)
 
-    class EosGetPublicKey(protobuf.MessageType):
-        address_n: "list[int]"
-        show_display: "bool | None"
-        chunkify: "bool | None"
+    class EthereumABITupleInfo(protobuf.MessageType):
+        fields: "list[EthereumABIValueInfo]"
+        is_dynamic: "bool | None"
 
         def __init__(
             self,
             *,
-            address_n: "list[int] | None" = None,
-            show_display: "bool | None" = None,
-            chunkify: "bool | None" = None,
+            fields: "list[EthereumABIValueInfo] | None" = None,
+            is_dynamic: "bool | None" = None,
         ) -> None:
             pass
 
         @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosGetPublicKey"]:
+        def is_type_of(cls, msg: Any) -> TypeGuard["EthereumABITupleInfo"]:
             return isinstance(msg, cls)
 
-    class EosPublicKey(protobuf.MessageType):
-        wif_public_key: "str"
-        raw_public_key: "AnyBytes"
+    class EthereumABIValueInfo(protobuf.MessageType):
+        atomic: "EthereumABIType | None"
+        dynamic: "EthereumABIType | None"
+        tuple: "EthereumABITupleInfo | None"
+        array: "EthereumABIValueInfo | None"
+        skip_item: "bool | None"
 
         def __init__(
             self,
             *,
-            wif_public_key: "str",
-            raw_public_key: "AnyBytes",
+            atomic: "EthereumABIType | None" = None,
+            dynamic: "EthereumABIType | None" = None,
+            tuple: "EthereumABITupleInfo | None" = None,
+            array: "EthereumABIValueInfo | None" = None,
+            skip_item: "bool | None" = None,
         ) -> None:
             pass
 
         @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosPublicKey"]:
+        def is_type_of(cls, msg: Any) -> TypeGuard["EthereumABIValueInfo"]:
             return isinstance(msg, cls)
 
-    class EosSignTx(protobuf.MessageType):
-        address_n: "list[int]"
-        chain_id: "AnyBytes"
-        header: "EosTxHeader"
-        num_actions: "int"
-        chunkify: "bool | None"
+    class EthereumERC7730Path(protobuf.MessageType):
+        path: "list[int]"
+        container_path: "EthereumERC7730ContainerPath | None"
+        const_value: "str | None"
+        slice_start: "int | None"
+        slice_end: "int | None"
+        steps: "list[EthereumERC7730PathStep]"
 
         def __init__(
             self,
             *,
-            chain_id: "AnyBytes",
-            header: "EosTxHeader",
-            num_actions: "int",
-            address_n: "list[int] | None" = None,
-            chunkify: "bool | None" = None,
+            path: "list[int] | None" = None,
+            steps: "list[EthereumERC7730PathStep] | None" = None,
+            container_path: "EthereumERC7730ContainerPath | None" = None,
+            const_value: "str | None" = None,
+            slice_start: "int | None" = None,
+            slice_end: "int | None" = None,
         ) -> None:
             pass
 
         @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosSignTx"]:
+        def is_type_of(cls, msg: Any) -> TypeGuard["EthereumERC7730Path"]:
             return isinstance(msg, cls)
 
-    class EosTxActionRequest(protobuf.MessageType):
-        data_size: "int | None"
+    class EthereumERC7730FieldInfo(protobuf.MessageType):
+        path: "EthereumERC7730Path"
+        label: "str"
+        formatter: "EthereumERC7730FieldFormatterType"
+        token_path: "EthereumERC7730Path | None"
+        threshold: "AnyBytes | None"
+        threshold_message: "str | None"
+        native_currency_address: "list[AnyBytes]"
+        decimals: "int | None"
+        base: "str | None"
+        prefix: "bool | None"
+        const_token_address: "AnyBytes | None"
+        chain_id_path: "EthereumERC7730Path | None"
+        const_chain_id: "int | None"
+        callee_path: "EthereumERC7730Path | None"
+        const_callee: "AnyBytes | None"
+        selector_path: "EthereumERC7730Path | None"
+        selector: "AnyBytes | None"
+        amount_path: "EthereumERC7730Path | None"
+        const_amount: "AnyBytes | None"
+        spender_path: "EthereumERC7730Path | None"
+        const_spender: "AnyBytes | None"
+        is_delegate_call: "bool | None"
+        enum_values: "list[EthereumERC7730EnumEntry]"
+        lookup_address: "bool"
+        lookup_token: "bool"
+        lookup_contract: "bool"
+        if_not_in: "list[AnyBytes]"
+        must_match: "list[AnyBytes]"
+        bundle_id: "int | None"
 
         def __init__(
             self,
             *,
-            data_size: "int | None" = None,
+            path: "EthereumERC7730Path",
+            label: "str",
+            formatter: "EthereumERC7730FieldFormatterType",
+            native_currency_address: "list[AnyBytes] | None" = None,
+            enum_values: "list[EthereumERC7730EnumEntry] | None" = None,
+            if_not_in: "list[AnyBytes] | None" = None,
+            must_match: "list[AnyBytes] | None" = None,
+            token_path: "EthereumERC7730Path | None" = None,
+            threshold: "AnyBytes | None" = None,
+            threshold_message: "str | None" = None,
+            decimals: "int | None" = None,
+            base: "str | None" = None,
+            prefix: "bool | None" = None,
+            const_token_address: "AnyBytes | None" = None,
+            chain_id_path: "EthereumERC7730Path | None" = None,
+            const_chain_id: "int | None" = None,
+            callee_path: "EthereumERC7730Path | None" = None,
+            const_callee: "AnyBytes | None" = None,
+            selector_path: "EthereumERC7730Path | None" = None,
+            selector: "AnyBytes | None" = None,
+            amount_path: "EthereumERC7730Path | None" = None,
+            const_amount: "AnyBytes | None" = None,
+            spender_path: "EthereumERC7730Path | None" = None,
+            const_spender: "AnyBytes | None" = None,
+            is_delegate_call: "bool | None" = None,
+            lookup_address: "bool | None" = None,
+            lookup_token: "bool | None" = None,
+            lookup_contract: "bool | None" = None,
+            bundle_id: "int | None" = None,
         ) -> None:
             pass
 
         @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosTxActionRequest"]:
+        def is_type_of(cls, msg: Any) -> TypeGuard["EthereumERC7730FieldInfo"]:
             return isinstance(msg, cls)
 
-    class EosTxActionAck(protobuf.MessageType):
-        common: "EosActionCommon"
-        transfer: "EosActionTransfer | None"
-        delegate: "EosActionDelegate | None"
-        undelegate: "EosActionUndelegate | None"
-        refund: "EosActionRefund | None"
-        buy_ram: "EosActionBuyRam | None"
-        buy_ram_bytes: "EosActionBuyRamBytes | None"
-        sell_ram: "EosActionSellRam | None"
-        vote_producer: "EosActionVoteProducer | None"
-        update_auth: "EosActionUpdateAuth | None"
-        delete_auth: "EosActionDeleteAuth | None"
-        link_auth: "EosActionLinkAuth | None"
-        unlink_auth: "EosActionUnlinkAuth | None"
-        new_account: "EosActionNewAccount | None"
-        unknown: "EosActionUnknown | None"
+    class EthereumERC7730EnumEntry(protobuf.MessageType):
+        key: "int"
+        value: "str"
+        wide_key: "AnyBytes | None"
 
         def __init__(
             self,
             *,
-            common: "EosActionCommon",
-            transfer: "EosActionTransfer | None" = None,
-            delegate: "EosActionDelegate | None" = None,
-            undelegate: "EosActionUndelegate | None" = None,
-            refund: "EosActionRefund | None" = None,
-            buy_ram: "EosActionBuyRam | None" = None,
-            buy_ram_bytes: "EosActionBuyRamBytes | None" = None,
-            sell_ram: "EosActionSellRam | None" = None,
-            vote_producer: "EosActionVoteProducer | None" = None,
-            update_auth: "EosActionUpdateAuth | None" = None,
-            delete_auth: "EosActionDeleteAuth | None" = None,
-            link_auth: "EosActionLinkAuth | None" = None,
-            unlink_auth: "EosActionUnlinkAuth | None" = None,
-            new_account: "EosActionNewAccount | None" = None,
-            unknown: "EosActionUnknown | None" = None,
+            key: "int",
+            value: "str",
+            wide_key: "AnyBytes | None" = None,
         ) -> None:
             pass
 
         @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosTxActionAck"]:
+        def is_type_of(cls, msg: Any) -> TypeGuard["EthereumERC7730EnumEntry"]:
             return isinstance(msg, cls)
 
-    class EosSignedTx(protobuf.MessageType):
-        signature: "str"
+    class EthereumDisplayFormatInfo(protobuf.MessageType):
+        chain_id: "int"
+        address: "AnyBytes"
+        func_sig: "AnyBytes"
+        intent: "str"
+        parameter_definitions: "list[EthereumABIValueInfo]"
+        field_definitions: "list[EthereumERC7730FieldInfo]"
+        provider_name: "str | None"
 
         def __init__(
             self,
             *,
-            signature: "str",
+            chain_id: "int",
+            address: "AnyBytes",
+            func_sig: "AnyBytes",
+            intent: "str",
+            parameter_definitions: "list[EthereumABIValueInfo] | None" = None,
+            field_definitions: "list[EthereumERC7730FieldInfo] | None" = None,
+            provider_name: "str | None" = None,
         ) -> None:
             pass
 
         @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosSignedTx"]:
+        def is_type_of(cls, msg: Any) -> TypeGuard["EthereumDisplayFormatInfo"]:
             return isinstance(msg, cls)
 
-    class EosTxHeader(protobuf.MessageType):
-        expiration: "int"
-        ref_block_num: "int"
-        ref_block_prefix: "int"
-        max_net_usage_words: "int"
-        max_cpu_usage_ms: "int"
-        delay_sec: "int"
+    class EthereumERC7730PathStep(protobuf.MessageType):
+        field: "int | None"
+        index: "int | None"
+        each: "bool | None"
+        slice_start: "int | None"
+        slice_end: "int | None"
 
         def __init__(
             self,
             *,
-            expiration: "int",
-            ref_block_num: "int",
-            ref_block_prefix: "int",
-            max_net_usage_words: "int",
-            max_cpu_usage_ms: "int",
-            delay_sec: "int",
+            field: "int | None" = None,
+            index: "int | None" = None,
+            each: "bool | None" = None,
+            slice_start: "int | None" = None,
+            slice_end: "int | None" = None,
         ) -> None:
             pass
 
         @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosTxHeader"]:
-            return isinstance(msg, cls)
-
-    class EosAsset(protobuf.MessageType):
-        amount: "int"
-        symbol: "int"
-
-        def __init__(
-            self,
-            *,
-            amount: "int",
-            symbol: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosAsset"]:
-            return isinstance(msg, cls)
-
-    class EosPermissionLevel(protobuf.MessageType):
-        actor: "int"
-        permission: "int"
-
-        def __init__(
-            self,
-            *,
-            actor: "int",
-            permission: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosPermissionLevel"]:
-            return isinstance(msg, cls)
-
-    class EosAuthorizationKey(protobuf.MessageType):
-        type: "int"
-        key: "AnyBytes | None"
-        address_n: "list[int]"
-        weight: "int"
-
-        def __init__(
-            self,
-            *,
-            type: "int",
-            weight: "int",
-            address_n: "list[int] | None" = None,
-            key: "AnyBytes | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosAuthorizationKey"]:
-            return isinstance(msg, cls)
-
-    class EosAuthorizationAccount(protobuf.MessageType):
-        account: "EosPermissionLevel"
-        weight: "int"
-
-        def __init__(
-            self,
-            *,
-            account: "EosPermissionLevel",
-            weight: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosAuthorizationAccount"]:
-            return isinstance(msg, cls)
-
-    class EosAuthorizationWait(protobuf.MessageType):
-        wait_sec: "int"
-        weight: "int"
-
-        def __init__(
-            self,
-            *,
-            wait_sec: "int",
-            weight: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosAuthorizationWait"]:
-            return isinstance(msg, cls)
-
-    class EosAuthorization(protobuf.MessageType):
-        threshold: "int"
-        keys: "list[EosAuthorizationKey]"
-        accounts: "list[EosAuthorizationAccount]"
-        waits: "list[EosAuthorizationWait]"
-
-        def __init__(
-            self,
-            *,
-            threshold: "int",
-            keys: "list[EosAuthorizationKey] | None" = None,
-            accounts: "list[EosAuthorizationAccount] | None" = None,
-            waits: "list[EosAuthorizationWait] | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosAuthorization"]:
-            return isinstance(msg, cls)
-
-    class EosActionCommon(protobuf.MessageType):
-        account: "int"
-        name: "int"
-        authorization: "list[EosPermissionLevel]"
-
-        def __init__(
-            self,
-            *,
-            account: "int",
-            name: "int",
-            authorization: "list[EosPermissionLevel] | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionCommon"]:
-            return isinstance(msg, cls)
-
-    class EosActionTransfer(protobuf.MessageType):
-        sender: "int"
-        receiver: "int"
-        quantity: "EosAsset"
-        memo: "str"
-
-        def __init__(
-            self,
-            *,
-            sender: "int",
-            receiver: "int",
-            quantity: "EosAsset",
-            memo: "str",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionTransfer"]:
-            return isinstance(msg, cls)
-
-    class EosActionDelegate(protobuf.MessageType):
-        sender: "int"
-        receiver: "int"
-        net_quantity: "EosAsset"
-        cpu_quantity: "EosAsset"
-        transfer: "bool"
-
-        def __init__(
-            self,
-            *,
-            sender: "int",
-            receiver: "int",
-            net_quantity: "EosAsset",
-            cpu_quantity: "EosAsset",
-            transfer: "bool",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionDelegate"]:
-            return isinstance(msg, cls)
-
-    class EosActionUndelegate(protobuf.MessageType):
-        sender: "int"
-        receiver: "int"
-        net_quantity: "EosAsset"
-        cpu_quantity: "EosAsset"
-
-        def __init__(
-            self,
-            *,
-            sender: "int",
-            receiver: "int",
-            net_quantity: "EosAsset",
-            cpu_quantity: "EosAsset",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionUndelegate"]:
-            return isinstance(msg, cls)
-
-    class EosActionRefund(protobuf.MessageType):
-        owner: "int"
-
-        def __init__(
-            self,
-            *,
-            owner: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionRefund"]:
-            return isinstance(msg, cls)
-
-    class EosActionBuyRam(protobuf.MessageType):
-        payer: "int"
-        receiver: "int"
-        quantity: "EosAsset"
-
-        def __init__(
-            self,
-            *,
-            payer: "int",
-            receiver: "int",
-            quantity: "EosAsset",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionBuyRam"]:
-            return isinstance(msg, cls)
-
-    class EosActionBuyRamBytes(protobuf.MessageType):
-        payer: "int"
-        receiver: "int"
-        bytes: "int"
-
-        def __init__(
-            self,
-            *,
-            payer: "int",
-            receiver: "int",
-            bytes: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionBuyRamBytes"]:
-            return isinstance(msg, cls)
-
-    class EosActionSellRam(protobuf.MessageType):
-        account: "int"
-        bytes: "int"
-
-        def __init__(
-            self,
-            *,
-            account: "int",
-            bytes: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionSellRam"]:
-            return isinstance(msg, cls)
-
-    class EosActionVoteProducer(protobuf.MessageType):
-        voter: "int"
-        proxy: "int"
-        producers: "list[int]"
-
-        def __init__(
-            self,
-            *,
-            voter: "int",
-            proxy: "int",
-            producers: "list[int] | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionVoteProducer"]:
-            return isinstance(msg, cls)
-
-    class EosActionUpdateAuth(protobuf.MessageType):
-        account: "int"
-        permission: "int"
-        parent: "int"
-        auth: "EosAuthorization"
-
-        def __init__(
-            self,
-            *,
-            account: "int",
-            permission: "int",
-            parent: "int",
-            auth: "EosAuthorization",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionUpdateAuth"]:
-            return isinstance(msg, cls)
-
-    class EosActionDeleteAuth(protobuf.MessageType):
-        account: "int"
-        permission: "int"
-
-        def __init__(
-            self,
-            *,
-            account: "int",
-            permission: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionDeleteAuth"]:
-            return isinstance(msg, cls)
-
-    class EosActionLinkAuth(protobuf.MessageType):
-        account: "int"
-        code: "int"
-        type: "int"
-        requirement: "int"
-
-        def __init__(
-            self,
-            *,
-            account: "int",
-            code: "int",
-            type: "int",
-            requirement: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionLinkAuth"]:
-            return isinstance(msg, cls)
-
-    class EosActionUnlinkAuth(protobuf.MessageType):
-        account: "int"
-        code: "int"
-        type: "int"
-
-        def __init__(
-            self,
-            *,
-            account: "int",
-            code: "int",
-            type: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionUnlinkAuth"]:
-            return isinstance(msg, cls)
-
-    class EosActionNewAccount(protobuf.MessageType):
-        creator: "int"
-        name: "int"
-        owner: "EosAuthorization"
-        active: "EosAuthorization"
-
-        def __init__(
-            self,
-            *,
-            creator: "int",
-            name: "int",
-            owner: "EosAuthorization",
-            active: "EosAuthorization",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionNewAccount"]:
-            return isinstance(msg, cls)
-
-    class EosActionUnknown(protobuf.MessageType):
-        data_size: "int"
-        data_chunk: "AnyBytes"
-
-        def __init__(
-            self,
-            *,
-            data_size: "int",
-            data_chunk: "AnyBytes",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["EosActionUnknown"]:
+        def is_type_of(cls, msg: Any) -> TypeGuard["EthereumERC7730PathStep"]:
             return isinstance(msg, cls)
 
     class EthereumGetPublicKey(protobuf.MessageType):
@@ -3787,6 +3633,7 @@ if TYPE_CHECKING:
         definitions: "EthereumDefinitions | None"
         chunkify: "bool | None"
         payment_req: "PaymentRequest | None"
+        supports_definition_request: "bool | None"
 
         def __init__(
             self,
@@ -3804,6 +3651,7 @@ if TYPE_CHECKING:
             definitions: "EthereumDefinitions | None" = None,
             chunkify: "bool | None" = None,
             payment_req: "PaymentRequest | None" = None,
+            supports_definition_request: "bool | None" = None,
         ) -> None:
             pass
 
@@ -3826,6 +3674,8 @@ if TYPE_CHECKING:
         definitions: "EthereumDefinitions | None"
         chunkify: "bool | None"
         payment_req: "PaymentRequest | None"
+        supports_definition_request: "bool | None"
+        auth7702: "EthereumAuth7702 | None"
 
         def __init__(
             self,
@@ -3844,6 +3694,8 @@ if TYPE_CHECKING:
             definitions: "EthereumDefinitions | None" = None,
             chunkify: "bool | None" = None,
             payment_req: "PaymentRequest | None" = None,
+            supports_definition_request: "bool | None" = None,
+            auth7702: "EthereumAuth7702 | None" = None,
         ) -> None:
             pass
 
@@ -3856,10 +3708,12 @@ if TYPE_CHECKING:
         signature_v: "int | None"
         signature_r: "AnyBytes | None"
         signature_s: "AnyBytes | None"
+        auth7702_list: "list[EthereumAuth7702Tuple]"
 
         def __init__(
             self,
             *,
+            auth7702_list: "list[EthereumAuth7702Tuple] | None" = None,
             data_length: "int | None" = None,
             signature_v: "int | None" = None,
             signature_r: "AnyBytes | None" = None,
@@ -3883,6 +3737,38 @@ if TYPE_CHECKING:
 
         @classmethod
         def is_type_of(cls, msg: Any) -> TypeGuard["EthereumTxAck"]:
+            return isinstance(msg, cls)
+
+    class EthereumDefinitionRequest(protobuf.MessageType):
+        chain_id: "int"
+        token_address: "AnyBytes"
+        func_sig: "AnyBytes | None"
+
+        def __init__(
+            self,
+            *,
+            chain_id: "int",
+            token_address: "AnyBytes",
+            func_sig: "AnyBytes | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["EthereumDefinitionRequest"]:
+            return isinstance(msg, cls)
+
+    class EthereumDefinitionAck(protobuf.MessageType):
+        definitions: "EthereumDefinitions | None"
+
+        def __init__(
+            self,
+            *,
+            definitions: "EthereumDefinitions | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["EthereumDefinitionAck"]:
             return isinstance(msg, cls)
 
     class EthereumSignMessage(protobuf.MessageType):
@@ -3980,12 +3866,14 @@ if TYPE_CHECKING:
     class EthereumDefinitions(protobuf.MessageType):
         encoded_network: "AnyBytes | None"
         encoded_token: "AnyBytes | None"
+        encoded_display_format: "AnyBytes | None"
 
         def __init__(
             self,
             *,
             encoded_network: "AnyBytes | None" = None,
             encoded_token: "AnyBytes | None" = None,
+            encoded_display_format: "AnyBytes | None" = None,
         ) -> None:
             pass
 
@@ -4007,6 +3895,34 @@ if TYPE_CHECKING:
 
         @classmethod
         def is_type_of(cls, msg: Any) -> TypeGuard["EthereumAccessList"]:
+            return isinstance(msg, cls)
+
+    class EthereumAuth7702(protobuf.MessageType):
+        delegate: "str"
+
+        def __init__(
+            self,
+            *,
+            delegate: "str",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["EthereumAuth7702"]:
+            return isinstance(msg, cls)
+
+    class EthereumAuth7702Tuple(protobuf.MessageType):
+        items: "list[AnyBytes]"
+
+        def __init__(
+            self,
+            *,
+            items: "list[AnyBytes] | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["EthereumAuth7702Tuple"]:
             return isinstance(msg, cls)
 
     class EthereumSignTypedData(protobuf.MessageType):
@@ -4125,11 +4041,13 @@ if TYPE_CHECKING:
 
     class EvoluGetNode(protobuf.MessageType):
         proof_of_delegated_identity: "AnyBytes"
+        node_rotation_index: "int"
 
         def __init__(
             self,
             *,
             proof_of_delegated_identity: "AnyBytes",
+            node_rotation_index: "int | None" = None,
         ) -> None:
             pass
 
@@ -4172,12 +4090,14 @@ if TYPE_CHECKING:
     class EvoluRegistrationRequest(protobuf.MessageType):
         certificate_chain: "list[AnyBytes]"
         signature: "AnyBytes"
+        rotation_index: "int | None"
 
         def __init__(
             self,
             *,
             signature: "AnyBytes",
             certificate_chain: "list[AnyBytes] | None" = None,
+            rotation_index: "int | None" = None,
         ) -> None:
             pass
 
@@ -4187,11 +4107,15 @@ if TYPE_CHECKING:
 
     class EvoluGetDelegatedIdentityKey(protobuf.MessageType):
         thp_credential: "AnyBytes | None"
+        rotation_index: "int | None"
+        rotate: "bool | None"
 
         def __init__(
             self,
             *,
             thp_credential: "AnyBytes | None" = None,
+            rotation_index: "int | None" = None,
+            rotate: "bool | None" = None,
         ) -> None:
             pass
 
@@ -4201,16 +4125,198 @@ if TYPE_CHECKING:
 
     class EvoluDelegatedIdentityKey(protobuf.MessageType):
         private_key: "AnyBytes"
+        rotation_index: "int | None"
 
         def __init__(
             self,
             *,
             private_key: "AnyBytes",
+            rotation_index: "int | None" = None,
         ) -> None:
             pass
 
         @classmethod
         def is_type_of(cls, msg: Any) -> TypeGuard["EvoluDelegatedIdentityKey"]:
+            return isinstance(msg, cls)
+
+    class EvoluIndexManagement(protobuf.MessageType):
+        rotation_index: "int | None"
+
+        def __init__(
+            self,
+            *,
+            rotation_index: "int | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["EvoluIndexManagement"]:
+            return isinstance(msg, cls)
+
+    class EvoluIndexManagementResponse(protobuf.MessageType):
+        rotation_index: "int | None"
+
+        def __init__(
+            self,
+            *,
+            rotation_index: "int | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["EvoluIndexManagementResponse"]:
+            return isinstance(msg, cls)
+
+    class ExtAppLoad(protobuf.MessageType):
+        id: "str"
+        version: "Version"
+        fingerprint: "AnyBytes | None"
+
+        def __init__(
+            self,
+            *,
+            id: "str",
+            version: "Version",
+            fingerprint: "AnyBytes | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["ExtAppLoad"]:
+            return isinstance(msg, cls)
+
+    class ExtAppLoaded(protobuf.MessageType):
+        instance_id: "int"
+        version: "Version"
+
+        def __init__(
+            self,
+            *,
+            instance_id: "int",
+            version: "Version",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["ExtAppLoaded"]:
+            return isinstance(msg, cls)
+
+    class ExtAppHeaderRequest(protobuf.MessageType):
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["ExtAppHeaderRequest"]:
+            return isinstance(msg, cls)
+
+    class ExtAppHeaderAck(protobuf.MessageType):
+        header: "AnyBytes"
+        proof: "AnyBytes"
+        root_packet_timestamp: "int"
+
+        def __init__(
+            self,
+            *,
+            header: "AnyBytes",
+            proof: "AnyBytes",
+            root_packet_timestamp: "int",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["ExtAppHeaderAck"]:
+            return isinstance(msg, cls)
+
+    class ExtAppRootPacketRequest(protobuf.MessageType):
+        app_ring: "int"
+
+        def __init__(
+            self,
+            *,
+            app_ring: "int",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["ExtAppRootPacketRequest"]:
+            return isinstance(msg, cls)
+
+    class ExtAppRootPacketAck(protobuf.MessageType):
+        root_packet: "AnyBytes"
+
+        def __init__(
+            self,
+            *,
+            root_packet: "AnyBytes",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["ExtAppRootPacketAck"]:
+            return isinstance(msg, cls)
+
+    class ExtAppDataChunkRequest(protobuf.MessageType):
+        index: "int"
+
+        def __init__(
+            self,
+            *,
+            index: "int",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["ExtAppDataChunkRequest"]:
+            return isinstance(msg, cls)
+
+    class ExtAppDataChunkAck(protobuf.MessageType):
+        data: "AnyBytes"
+        hash: "AnyBytes"
+
+        def __init__(
+            self,
+            *,
+            data: "AnyBytes",
+            hash: "AnyBytes",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["ExtAppDataChunkAck"]:
+            return isinstance(msg, cls)
+
+    class ExtAppMessage(protobuf.MessageType):
+        instance_id: "int"
+        message_id: "int"
+        data: "AnyBytes"
+
+        def __init__(
+            self,
+            *,
+            instance_id: "int",
+            message_id: "int",
+            data: "AnyBytes",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["ExtAppMessage"]:
+            return isinstance(msg, cls)
+
+    class ExtAppResponse(protobuf.MessageType):
+        message_id: "int"
+        data: "AnyBytes"
+        finished: "bool"
+
+        def __init__(
+            self,
+            *,
+            message_id: "int",
+            data: "AnyBytes",
+            finished: "bool | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["ExtAppResponse"]:
             return isinstance(msg, cls)
 
     class MoneroTransactionSourceEntry(protobuf.MessageType):
@@ -5065,334 +5171,6 @@ if TYPE_CHECKING:
         def is_type_of(cls, msg: Any) -> TypeGuard["MoneroExportedKeyImage"]:
             return isinstance(msg, cls)
 
-    class NEMGetAddress(protobuf.MessageType):
-        address_n: "list[int]"
-        network: "int"
-        show_display: "bool | None"
-        chunkify: "bool | None"
-
-        def __init__(
-            self,
-            *,
-            address_n: "list[int] | None" = None,
-            network: "int | None" = None,
-            show_display: "bool | None" = None,
-            chunkify: "bool | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMGetAddress"]:
-            return isinstance(msg, cls)
-
-    class NEMAddress(protobuf.MessageType):
-        address: "str"
-
-        def __init__(
-            self,
-            *,
-            address: "str",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMAddress"]:
-            return isinstance(msg, cls)
-
-    class NEMSignTx(protobuf.MessageType):
-        transaction: "NEMTransactionCommon"
-        multisig: "NEMTransactionCommon | None"
-        transfer: "NEMTransfer | None"
-        cosigning: "bool | None"
-        provision_namespace: "NEMProvisionNamespace | None"
-        mosaic_creation: "NEMMosaicCreation | None"
-        supply_change: "NEMMosaicSupplyChange | None"
-        aggregate_modification: "NEMAggregateModification | None"
-        importance_transfer: "NEMImportanceTransfer | None"
-        chunkify: "bool | None"
-
-        def __init__(
-            self,
-            *,
-            transaction: "NEMTransactionCommon",
-            multisig: "NEMTransactionCommon | None" = None,
-            transfer: "NEMTransfer | None" = None,
-            cosigning: "bool | None" = None,
-            provision_namespace: "NEMProvisionNamespace | None" = None,
-            mosaic_creation: "NEMMosaicCreation | None" = None,
-            supply_change: "NEMMosaicSupplyChange | None" = None,
-            aggregate_modification: "NEMAggregateModification | None" = None,
-            importance_transfer: "NEMImportanceTransfer | None" = None,
-            chunkify: "bool | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMSignTx"]:
-            return isinstance(msg, cls)
-
-    class NEMSignedTx(protobuf.MessageType):
-        data: "AnyBytes"
-        signature: "AnyBytes"
-
-        def __init__(
-            self,
-            *,
-            data: "AnyBytes",
-            signature: "AnyBytes",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMSignedTx"]:
-            return isinstance(msg, cls)
-
-    class NEMDecryptMessage(protobuf.MessageType):
-        address_n: "list[int]"
-        network: "int | None"
-        public_key: "AnyBytes | None"
-        payload: "AnyBytes | None"
-
-        def __init__(
-            self,
-            *,
-            address_n: "list[int] | None" = None,
-            network: "int | None" = None,
-            public_key: "AnyBytes | None" = None,
-            payload: "AnyBytes | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMDecryptMessage"]:
-            return isinstance(msg, cls)
-
-    class NEMDecryptedMessage(protobuf.MessageType):
-        payload: "AnyBytes"
-
-        def __init__(
-            self,
-            *,
-            payload: "AnyBytes",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMDecryptedMessage"]:
-            return isinstance(msg, cls)
-
-    class NEMTransactionCommon(protobuf.MessageType):
-        address_n: "list[int]"
-        network: "int"
-        timestamp: "int"
-        fee: "int"
-        deadline: "int"
-        signer: "AnyBytes | None"
-
-        def __init__(
-            self,
-            *,
-            timestamp: "int",
-            fee: "int",
-            deadline: "int",
-            address_n: "list[int] | None" = None,
-            network: "int | None" = None,
-            signer: "AnyBytes | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMTransactionCommon"]:
-            return isinstance(msg, cls)
-
-    class NEMTransfer(protobuf.MessageType):
-        recipient: "str"
-        amount: "int"
-        payload: "AnyBytes | None"
-        public_key: "AnyBytes | None"
-        mosaics: "list[NEMMosaic]"
-
-        def __init__(
-            self,
-            *,
-            recipient: "str",
-            amount: "int",
-            mosaics: "list[NEMMosaic] | None" = None,
-            payload: "AnyBytes | None" = None,
-            public_key: "AnyBytes | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMTransfer"]:
-            return isinstance(msg, cls)
-
-    class NEMProvisionNamespace(protobuf.MessageType):
-        namespace: "str"
-        parent: "str | None"
-        sink: "str"
-        fee: "int"
-
-        def __init__(
-            self,
-            *,
-            namespace: "str",
-            sink: "str",
-            fee: "int",
-            parent: "str | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMProvisionNamespace"]:
-            return isinstance(msg, cls)
-
-    class NEMMosaicCreation(protobuf.MessageType):
-        definition: "NEMMosaicDefinition"
-        sink: "str"
-        fee: "int"
-
-        def __init__(
-            self,
-            *,
-            definition: "NEMMosaicDefinition",
-            sink: "str",
-            fee: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMMosaicCreation"]:
-            return isinstance(msg, cls)
-
-    class NEMMosaicSupplyChange(protobuf.MessageType):
-        namespace: "str"
-        mosaic: "str"
-        type: "NEMSupplyChangeType"
-        delta: "int"
-
-        def __init__(
-            self,
-            *,
-            namespace: "str",
-            mosaic: "str",
-            type: "NEMSupplyChangeType",
-            delta: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMMosaicSupplyChange"]:
-            return isinstance(msg, cls)
-
-    class NEMAggregateModification(protobuf.MessageType):
-        modifications: "list[NEMCosignatoryModification]"
-        relative_change: "int | None"
-
-        def __init__(
-            self,
-            *,
-            modifications: "list[NEMCosignatoryModification] | None" = None,
-            relative_change: "int | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMAggregateModification"]:
-            return isinstance(msg, cls)
-
-    class NEMImportanceTransfer(protobuf.MessageType):
-        mode: "NEMImportanceTransferMode"
-        public_key: "AnyBytes"
-
-        def __init__(
-            self,
-            *,
-            mode: "NEMImportanceTransferMode",
-            public_key: "AnyBytes",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMImportanceTransfer"]:
-            return isinstance(msg, cls)
-
-    class NEMMosaic(protobuf.MessageType):
-        namespace: "str"
-        mosaic: "str"
-        quantity: "int"
-
-        def __init__(
-            self,
-            *,
-            namespace: "str",
-            mosaic: "str",
-            quantity: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMMosaic"]:
-            return isinstance(msg, cls)
-
-    class NEMMosaicDefinition(protobuf.MessageType):
-        name: "str | None"
-        ticker: "str | None"
-        namespace: "str"
-        mosaic: "str"
-        divisibility: "int | None"
-        levy: "NEMMosaicLevy | None"
-        fee: "int | None"
-        levy_address: "str | None"
-        levy_namespace: "str | None"
-        levy_mosaic: "str | None"
-        supply: "int | None"
-        mutable_supply: "bool | None"
-        transferable: "bool | None"
-        description: "str"
-        networks: "list[int]"
-
-        def __init__(
-            self,
-            *,
-            namespace: "str",
-            mosaic: "str",
-            description: "str",
-            networks: "list[int] | None" = None,
-            name: "str | None" = None,
-            ticker: "str | None" = None,
-            divisibility: "int | None" = None,
-            levy: "NEMMosaicLevy | None" = None,
-            fee: "int | None" = None,
-            levy_address: "str | None" = None,
-            levy_namespace: "str | None" = None,
-            levy_mosaic: "str | None" = None,
-            supply: "int | None" = None,
-            mutable_supply: "bool | None" = None,
-            transferable: "bool | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMMosaicDefinition"]:
-            return isinstance(msg, cls)
-
-    class NEMCosignatoryModification(protobuf.MessageType):
-        type: "NEMModificationType"
-        public_key: "AnyBytes"
-
-        def __init__(
-            self,
-            *,
-            type: "NEMModificationType",
-            public_key: "AnyBytes",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["NEMCosignatoryModification"]:
-            return isinstance(msg, cls)
-
     class NostrGetPubkey(protobuf.MessageType):
         address_n: "list[int]"
 
@@ -5519,21 +5297,23 @@ if TYPE_CHECKING:
         flags: "int"
         sequence: "int"
         last_ledger_sequence: "int | None"
-        payment: "RipplePayment"
+        payment: "RipplePayment | None"
         chunkify: "bool | None"
         payment_req: "PaymentRequest | None"
+        account_delete: "RippleAccountDelete | None"
 
         def __init__(
             self,
             *,
             fee: "int",
             sequence: "int",
-            payment: "RipplePayment",
             address_n: "list[int] | None" = None,
             flags: "int | None" = None,
             last_ledger_sequence: "int | None" = None,
+            payment: "RipplePayment | None" = None,
             chunkify: "bool | None" = None,
             payment_req: "PaymentRequest | None" = None,
+            account_delete: "RippleAccountDelete | None" = None,
         ) -> None:
             pass
 
@@ -5573,6 +5353,20 @@ if TYPE_CHECKING:
 
         @classmethod
         def is_type_of(cls, msg: Any) -> TypeGuard["RipplePayment"]:
+            return isinstance(msg, cls)
+
+    class RippleAccountDelete(protobuf.MessageType):
+        destination: "str"
+
+        def __init__(
+            self,
+            *,
+            destination: "str",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["RippleAccountDelete"]:
             return isinstance(msg, cls)
 
     class SolanaGetPublicKey(protobuf.MessageType):
@@ -5680,6 +5474,7 @@ if TYPE_CHECKING:
         serialized_tx: "AnyBytes"
         additional_info: "SolanaTxAdditionalInfo | None"
         payment_req: "PaymentRequest | None"
+        chunkify: "bool | None"
 
         def __init__(
             self,
@@ -5688,6 +5483,7 @@ if TYPE_CHECKING:
             address_n: "list[int] | None" = None,
             additional_info: "SolanaTxAdditionalInfo | None" = None,
             payment_req: "PaymentRequest | None" = None,
+            chunkify: "bool | None" = None,
         ) -> None:
             pass
 
@@ -5707,6 +5503,74 @@ if TYPE_CHECKING:
 
         @classmethod
         def is_type_of(cls, msg: Any) -> TypeGuard["SolanaTxSignature"]:
+            return isinstance(msg, cls)
+
+    class SolanaOffchainMessageV1(protobuf.MessageType):
+        message: "str"
+        signers: "list[AnyBytes]"
+
+        def __init__(
+            self,
+            *,
+            message: "str",
+            signers: "list[AnyBytes] | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["SolanaOffchainMessageV1"]:
+            return isinstance(msg, cls)
+
+    class SolanaSignMessage(protobuf.MessageType):
+        address_n: "list[int]"
+        chunkify: "bool | None"
+        message: "SolanaOffchainMessageV1"
+
+        def __init__(
+            self,
+            *,
+            message: "SolanaOffchainMessageV1",
+            address_n: "list[int] | None" = None,
+            chunkify: "bool | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["SolanaSignMessage"]:
+            return isinstance(msg, cls)
+
+    class SolanaMessageSignature(protobuf.MessageType):
+        signature: "AnyBytes"
+        signed_data: "AnyBytes | None"
+
+        def __init__(
+            self,
+            *,
+            signature: "AnyBytes",
+            signed_data: "AnyBytes | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["SolanaMessageSignature"]:
+            return isinstance(msg, cls)
+
+    class SolanaVerifyMessage(protobuf.MessageType):
+        chunkify: "bool | None"
+        message: "SolanaOffchainMessageV1"
+        signatures: "list[AnyBytes]"
+
+        def __init__(
+            self,
+            *,
+            message: "SolanaOffchainMessageV1",
+            signatures: "list[AnyBytes] | None" = None,
+            chunkify: "bool | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["SolanaVerifyMessage"]:
             return isinstance(msg, cls)
 
     class StellarAsset(protobuf.MessageType):
@@ -6129,6 +5993,464 @@ if TYPE_CHECKING:
         def is_type_of(cls, msg: Any) -> TypeGuard["StellarSignedTx"]:
             return isinstance(msg, cls)
 
+    class StellarSCVal(protobuf.MessageType):
+        type: "StellarSCValType"
+        b: "bool | None"
+        u32: "int | None"
+        i32: "int | None"
+        u64: "int | None"
+        i64: "int | None"
+        timepoint: "int | None"
+        duration: "int | None"
+        u128: "StellarUInt128Parts | None"
+        i128: "StellarInt128Parts | None"
+        u256: "StellarUInt256Parts | None"
+        i256: "StellarInt256Parts | None"
+        bytes: "AnyBytes | None"
+        string: "AnyBytes | None"
+        symbol: "str | None"
+        vec: "list[StellarSCVal]"
+        map: "list[StellarSCValMapEntry]"
+        address: "str | None"
+
+        def __init__(
+            self,
+            *,
+            type: "StellarSCValType",
+            vec: "list[StellarSCVal] | None" = None,
+            map: "list[StellarSCValMapEntry] | None" = None,
+            b: "bool | None" = None,
+            u32: "int | None" = None,
+            i32: "int | None" = None,
+            u64: "int | None" = None,
+            i64: "int | None" = None,
+            timepoint: "int | None" = None,
+            duration: "int | None" = None,
+            u128: "StellarUInt128Parts | None" = None,
+            i128: "StellarInt128Parts | None" = None,
+            u256: "StellarUInt256Parts | None" = None,
+            i256: "StellarInt256Parts | None" = None,
+            bytes: "AnyBytes | None" = None,
+            string: "AnyBytes | None" = None,
+            symbol: "str | None" = None,
+            address: "str | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSCVal"]:
+            return isinstance(msg, cls)
+
+    class StellarInvokeContractArgs(protobuf.MessageType):
+        contract_address: "str"
+        function_name: "str"
+        args: "list[StellarSCVal]"
+        asset_hint: "StellarAsset | None"
+
+        def __init__(
+            self,
+            *,
+            contract_address: "str",
+            function_name: "str",
+            args: "list[StellarSCVal] | None" = None,
+            asset_hint: "StellarAsset | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarInvokeContractArgs"]:
+            return isinstance(msg, cls)
+
+    class StellarContractIDPreimage(protobuf.MessageType):
+        type: "StellarContractIDPreimageType"
+        from_address: "StellarContractIDPreimageFromAddress | None"
+
+        def __init__(
+            self,
+            *,
+            type: "StellarContractIDPreimageType",
+            from_address: "StellarContractIDPreimageFromAddress | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarContractIDPreimage"]:
+            return isinstance(msg, cls)
+
+    class StellarContractExecutable(protobuf.MessageType):
+        type: "StellarContractExecutableType"
+        wasm_hash: "AnyBytes | None"
+
+        def __init__(
+            self,
+            *,
+            type: "StellarContractExecutableType",
+            wasm_hash: "AnyBytes | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarContractExecutable"]:
+            return isinstance(msg, cls)
+
+    class StellarCreateContractArgsV2(protobuf.MessageType):
+        contract_id_preimage: "StellarContractIDPreimage"
+        executable: "StellarContractExecutable"
+        constructor_args: "list[StellarSCVal]"
+
+        def __init__(
+            self,
+            *,
+            contract_id_preimage: "StellarContractIDPreimage",
+            executable: "StellarContractExecutable",
+            constructor_args: "list[StellarSCVal] | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarCreateContractArgsV2"]:
+            return isinstance(msg, cls)
+
+    class StellarSorobanAuthorizedFunction(protobuf.MessageType):
+        type: "StellarSorobanAuthorizedFunctionType"
+        contract_fn: "StellarInvokeContractArgs | None"
+        create_contract_v2_host_fn: "StellarCreateContractArgsV2 | None"
+
+        def __init__(
+            self,
+            *,
+            type: "StellarSorobanAuthorizedFunctionType",
+            contract_fn: "StellarInvokeContractArgs | None" = None,
+            create_contract_v2_host_fn: "StellarCreateContractArgsV2 | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSorobanAuthorizedFunction"]:
+            return isinstance(msg, cls)
+
+    class StellarSorobanAuthorizedInvocation(protobuf.MessageType):
+        function: "StellarSorobanAuthorizedFunction"
+        sub_invocations: "list[StellarSorobanAuthorizedInvocation]"
+
+        def __init__(
+            self,
+            *,
+            function: "StellarSorobanAuthorizedFunction",
+            sub_invocations: "list[StellarSorobanAuthorizedInvocation] | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSorobanAuthorizedInvocation"]:
+            return isinstance(msg, cls)
+
+    class StellarHostFunction(protobuf.MessageType):
+        type: "StellarHostFunctionType"
+        invoke_contract: "StellarInvokeContractArgs | None"
+        create_contract_v2: "StellarCreateContractArgsV2 | None"
+
+        def __init__(
+            self,
+            *,
+            type: "StellarHostFunctionType",
+            invoke_contract: "StellarInvokeContractArgs | None" = None,
+            create_contract_v2: "StellarCreateContractArgsV2 | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarHostFunction"]:
+            return isinstance(msg, cls)
+
+    class StellarSorobanAddressCredentials(protobuf.MessageType):
+        address: "str"
+        nonce: "int"
+        signature_expiration_ledger: "int"
+        signature: "StellarSCVal"
+
+        def __init__(
+            self,
+            *,
+            address: "str",
+            nonce: "int",
+            signature_expiration_ledger: "int",
+            signature: "StellarSCVal",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSorobanAddressCredentials"]:
+            return isinstance(msg, cls)
+
+    class StellarSorobanDelegateSignature(protobuf.MessageType):
+        address: "str"
+        signature: "StellarSCVal"
+        nested_delegates: "list[StellarSorobanDelegateSignature]"
+
+        def __init__(
+            self,
+            *,
+            address: "str",
+            signature: "StellarSCVal",
+            nested_delegates: "list[StellarSorobanDelegateSignature] | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSorobanDelegateSignature"]:
+            return isinstance(msg, cls)
+
+    class StellarSorobanAddressCredentialsWithDelegates(protobuf.MessageType):
+        address_credentials: "StellarSorobanAddressCredentials"
+        delegates: "list[StellarSorobanDelegateSignature]"
+
+        def __init__(
+            self,
+            *,
+            address_credentials: "StellarSorobanAddressCredentials",
+            delegates: "list[StellarSorobanDelegateSignature] | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSorobanAddressCredentialsWithDelegates"]:
+            return isinstance(msg, cls)
+
+    class StellarSorobanCredentials(protobuf.MessageType):
+        type: "StellarSorobanCredentialsType"
+        address_v2: "StellarSorobanAddressCredentials | None"
+        address_with_delegates: "StellarSorobanAddressCredentialsWithDelegates | None"
+
+        def __init__(
+            self,
+            *,
+            type: "StellarSorobanCredentialsType",
+            address_v2: "StellarSorobanAddressCredentials | None" = None,
+            address_with_delegates: "StellarSorobanAddressCredentialsWithDelegates | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSorobanCredentials"]:
+            return isinstance(msg, cls)
+
+    class StellarSorobanAuthorizationEntry(protobuf.MessageType):
+        credentials: "StellarSorobanCredentials"
+        root_invocation: "StellarSorobanAuthorizedInvocation"
+
+        def __init__(
+            self,
+            *,
+            credentials: "StellarSorobanCredentials",
+            root_invocation: "StellarSorobanAuthorizedInvocation",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSorobanAuthorizationEntry"]:
+            return isinstance(msg, cls)
+
+    class StellarInvokeHostFunctionOp(protobuf.MessageType):
+        source_account: "str | None"
+        function: "StellarHostFunction"
+        auth: "list[StellarSorobanAuthorizationEntry]"
+
+        def __init__(
+            self,
+            *,
+            function: "StellarHostFunction",
+            auth: "list[StellarSorobanAuthorizationEntry] | None" = None,
+            source_account: "str | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarInvokeHostFunctionOp"]:
+            return isinstance(msg, cls)
+
+    class StellarSignSorobanAuthorization(protobuf.MessageType):
+        address_n: "list[int]"
+        network_passphrase: "str"
+        envelope_type: "StellarSorobanAuthorizationEnvelopeType"
+        soroban_authorization_with_address: "StellarSorobanAuthorizationWithAddress | None"
+
+        def __init__(
+            self,
+            *,
+            network_passphrase: "str",
+            envelope_type: "StellarSorobanAuthorizationEnvelopeType",
+            address_n: "list[int] | None" = None,
+            soroban_authorization_with_address: "StellarSorobanAuthorizationWithAddress | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSignSorobanAuthorization"]:
+            return isinstance(msg, cls)
+
+    class StellarSorobanAuthorizationSignature(protobuf.MessageType):
+        public_key: "AnyBytes"
+        signature: "AnyBytes"
+
+        def __init__(
+            self,
+            *,
+            public_key: "AnyBytes",
+            signature: "AnyBytes",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSorobanAuthorizationSignature"]:
+            return isinstance(msg, cls)
+
+    class StellarTxExtRequest(protobuf.MessageType):
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarTxExtRequest"]:
+            return isinstance(msg, cls)
+
+    class StellarTxExt(protobuf.MessageType):
+        v: "int"
+        soroban_data: "AnyBytes | None"
+
+        def __init__(
+            self,
+            *,
+            v: "int",
+            soroban_data: "AnyBytes | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarTxExt"]:
+            return isinstance(msg, cls)
+
+    class StellarUInt128Parts(protobuf.MessageType):
+        hi: "int"
+        lo: "int"
+
+        def __init__(
+            self,
+            *,
+            hi: "int",
+            lo: "int",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarUInt128Parts"]:
+            return isinstance(msg, cls)
+
+    class StellarInt128Parts(protobuf.MessageType):
+        hi: "int"
+        lo: "int"
+
+        def __init__(
+            self,
+            *,
+            hi: "int",
+            lo: "int",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarInt128Parts"]:
+            return isinstance(msg, cls)
+
+    class StellarUInt256Parts(protobuf.MessageType):
+        hi_hi: "int"
+        hi_lo: "int"
+        lo_hi: "int"
+        lo_lo: "int"
+
+        def __init__(
+            self,
+            *,
+            hi_hi: "int",
+            hi_lo: "int",
+            lo_hi: "int",
+            lo_lo: "int",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarUInt256Parts"]:
+            return isinstance(msg, cls)
+
+    class StellarInt256Parts(protobuf.MessageType):
+        hi_hi: "int"
+        hi_lo: "int"
+        lo_hi: "int"
+        lo_lo: "int"
+
+        def __init__(
+            self,
+            *,
+            hi_hi: "int",
+            hi_lo: "int",
+            lo_hi: "int",
+            lo_lo: "int",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarInt256Parts"]:
+            return isinstance(msg, cls)
+
+    class StellarSCValMapEntry(protobuf.MessageType):
+        key: "StellarSCVal"
+        value: "StellarSCVal"
+
+        def __init__(
+            self,
+            *,
+            key: "StellarSCVal",
+            value: "StellarSCVal",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSCValMapEntry"]:
+            return isinstance(msg, cls)
+
+    class StellarContractIDPreimageFromAddress(protobuf.MessageType):
+        address: "str"
+        salt: "AnyBytes"
+
+        def __init__(
+            self,
+            *,
+            address: "str",
+            salt: "AnyBytes",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarContractIDPreimageFromAddress"]:
+            return isinstance(msg, cls)
+
+    class StellarSorobanAuthorizationWithAddress(protobuf.MessageType):
+        nonce: "int"
+        signature_expiration_ledger: "int"
+        address: "str"
+        invocation: "StellarSorobanAuthorizedInvocation"
+
+        def __init__(
+            self,
+            *,
+            nonce: "int",
+            signature_expiration_ledger: "int",
+            address: "str",
+            invocation: "StellarSorobanAuthorizedInvocation",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["StellarSorobanAuthorizationWithAddress"]:
+            return isinstance(msg, cls)
+
     class TelemetryGet(protobuf.MessageType):
 
         @classmethod
@@ -6153,320 +6475,6 @@ if TYPE_CHECKING:
 
         @classmethod
         def is_type_of(cls, msg: Any) -> TypeGuard["Telemetry"]:
-            return isinstance(msg, cls)
-
-    class TezosGetAddress(protobuf.MessageType):
-        address_n: "list[int]"
-        show_display: "bool | None"
-        chunkify: "bool | None"
-
-        def __init__(
-            self,
-            *,
-            address_n: "list[int] | None" = None,
-            show_display: "bool | None" = None,
-            chunkify: "bool | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosGetAddress"]:
-            return isinstance(msg, cls)
-
-    class TezosAddress(protobuf.MessageType):
-        address: "str"
-        mac: "AnyBytes | None"
-
-        def __init__(
-            self,
-            *,
-            address: "str",
-            mac: "AnyBytes | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosAddress"]:
-            return isinstance(msg, cls)
-
-    class TezosGetPublicKey(protobuf.MessageType):
-        address_n: "list[int]"
-        show_display: "bool | None"
-        chunkify: "bool | None"
-
-        def __init__(
-            self,
-            *,
-            address_n: "list[int] | None" = None,
-            show_display: "bool | None" = None,
-            chunkify: "bool | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosGetPublicKey"]:
-            return isinstance(msg, cls)
-
-    class TezosPublicKey(protobuf.MessageType):
-        public_key: "str"
-
-        def __init__(
-            self,
-            *,
-            public_key: "str",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosPublicKey"]:
-            return isinstance(msg, cls)
-
-    class TezosSignTx(protobuf.MessageType):
-        address_n: "list[int]"
-        branch: "AnyBytes"
-        reveal: "TezosRevealOp | None"
-        transaction: "TezosTransactionOp | None"
-        origination: "TezosOriginationOp | None"
-        delegation: "TezosDelegationOp | None"
-        proposal: "TezosProposalOp | None"
-        ballot: "TezosBallotOp | None"
-        chunkify: "bool | None"
-
-        def __init__(
-            self,
-            *,
-            branch: "AnyBytes",
-            address_n: "list[int] | None" = None,
-            reveal: "TezosRevealOp | None" = None,
-            transaction: "TezosTransactionOp | None" = None,
-            origination: "TezosOriginationOp | None" = None,
-            delegation: "TezosDelegationOp | None" = None,
-            proposal: "TezosProposalOp | None" = None,
-            ballot: "TezosBallotOp | None" = None,
-            chunkify: "bool | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosSignTx"]:
-            return isinstance(msg, cls)
-
-    class TezosSignedTx(protobuf.MessageType):
-        signature: "str"
-        sig_op_contents: "AnyBytes"
-        operation_hash: "str"
-
-        def __init__(
-            self,
-            *,
-            signature: "str",
-            sig_op_contents: "AnyBytes",
-            operation_hash: "str",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosSignedTx"]:
-            return isinstance(msg, cls)
-
-    class TezosContractID(protobuf.MessageType):
-        tag: "TezosContractType"
-        hash: "AnyBytes"
-
-        def __init__(
-            self,
-            *,
-            tag: "TezosContractType",
-            hash: "AnyBytes",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosContractID"]:
-            return isinstance(msg, cls)
-
-    class TezosRevealOp(protobuf.MessageType):
-        source: "AnyBytes"
-        fee: "int"
-        counter: "int"
-        gas_limit: "int"
-        storage_limit: "int"
-        public_key: "AnyBytes"
-
-        def __init__(
-            self,
-            *,
-            source: "AnyBytes",
-            fee: "int",
-            counter: "int",
-            gas_limit: "int",
-            storage_limit: "int",
-            public_key: "AnyBytes",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosRevealOp"]:
-            return isinstance(msg, cls)
-
-    class TezosTransactionOp(protobuf.MessageType):
-        source: "AnyBytes"
-        fee: "int"
-        counter: "int"
-        gas_limit: "int"
-        storage_limit: "int"
-        amount: "int"
-        destination: "TezosContractID"
-        parameters: "AnyBytes | None"
-        parameters_manager: "TezosParametersManager | None"
-
-        def __init__(
-            self,
-            *,
-            source: "AnyBytes",
-            fee: "int",
-            counter: "int",
-            gas_limit: "int",
-            storage_limit: "int",
-            amount: "int",
-            destination: "TezosContractID",
-            parameters: "AnyBytes | None" = None,
-            parameters_manager: "TezosParametersManager | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosTransactionOp"]:
-            return isinstance(msg, cls)
-
-    class TezosOriginationOp(protobuf.MessageType):
-        source: "AnyBytes"
-        fee: "int"
-        counter: "int"
-        gas_limit: "int"
-        storage_limit: "int"
-        manager_pubkey: "AnyBytes | None"
-        balance: "int"
-        spendable: "bool | None"
-        delegatable: "bool | None"
-        delegate: "AnyBytes | None"
-        script: "AnyBytes"
-
-        def __init__(
-            self,
-            *,
-            source: "AnyBytes",
-            fee: "int",
-            counter: "int",
-            gas_limit: "int",
-            storage_limit: "int",
-            balance: "int",
-            script: "AnyBytes",
-            manager_pubkey: "AnyBytes | None" = None,
-            spendable: "bool | None" = None,
-            delegatable: "bool | None" = None,
-            delegate: "AnyBytes | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosOriginationOp"]:
-            return isinstance(msg, cls)
-
-    class TezosDelegationOp(protobuf.MessageType):
-        source: "AnyBytes"
-        fee: "int"
-        counter: "int"
-        gas_limit: "int"
-        storage_limit: "int"
-        delegate: "AnyBytes"
-
-        def __init__(
-            self,
-            *,
-            source: "AnyBytes",
-            fee: "int",
-            counter: "int",
-            gas_limit: "int",
-            storage_limit: "int",
-            delegate: "AnyBytes",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosDelegationOp"]:
-            return isinstance(msg, cls)
-
-    class TezosProposalOp(protobuf.MessageType):
-        source: "AnyBytes"
-        period: "int"
-        proposals: "list[AnyBytes]"
-
-        def __init__(
-            self,
-            *,
-            source: "AnyBytes",
-            period: "int",
-            proposals: "list[AnyBytes] | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosProposalOp"]:
-            return isinstance(msg, cls)
-
-    class TezosBallotOp(protobuf.MessageType):
-        source: "AnyBytes"
-        period: "int"
-        proposal: "AnyBytes"
-        ballot: "TezosBallotType"
-
-        def __init__(
-            self,
-            *,
-            source: "AnyBytes",
-            period: "int",
-            proposal: "AnyBytes",
-            ballot: "TezosBallotType",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosBallotOp"]:
-            return isinstance(msg, cls)
-
-    class TezosParametersManager(protobuf.MessageType):
-        set_delegate: "AnyBytes | None"
-        cancel_delegate: "bool | None"
-        transfer: "TezosManagerTransfer | None"
-
-        def __init__(
-            self,
-            *,
-            set_delegate: "AnyBytes | None" = None,
-            cancel_delegate: "bool | None" = None,
-            transfer: "TezosManagerTransfer | None" = None,
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosParametersManager"]:
-            return isinstance(msg, cls)
-
-    class TezosManagerTransfer(protobuf.MessageType):
-        destination: "TezosContractID"
-        amount: "int"
-
-        def __init__(
-            self,
-            *,
-            destination: "TezosContractID",
-            amount: "int",
-        ) -> None:
-            pass
-
-        @classmethod
-        def is_type_of(cls, msg: Any) -> TypeGuard["TezosManagerTransfer"]:
             return isinstance(msg, cls)
 
     class ThpDeviceProperties(protobuf.MessageType):
@@ -6863,6 +6871,7 @@ if TYPE_CHECKING:
         data: "AnyBytes | None"
         timestamp: "int"
         fee_limit: "int | None"
+        chunkify: "bool | None"
 
         def __init__(
             self,
@@ -6874,6 +6883,7 @@ if TYPE_CHECKING:
             address_n: "list[int] | None" = None,
             data: "AnyBytes | None" = None,
             fee_limit: "int | None" = None,
+            chunkify: "bool | None" = None,
         ) -> None:
             pass
 
@@ -6905,9 +6915,26 @@ if TYPE_CHECKING:
         def is_type_of(cls, msg: Any) -> TypeGuard["TronTransferContract"]:
             return isinstance(msg, cls)
 
+    class TronVoteWitnessContract(protobuf.MessageType):
+        owner_address: "AnyBytes"
+        votes: "list[TronVote]"
+
+        def __init__(
+            self,
+            *,
+            owner_address: "AnyBytes",
+            votes: "list[TronVote] | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["TronVoteWitnessContract"]:
+            return isinstance(msg, cls)
+
     class TronTriggerSmartContract(protobuf.MessageType):
         owner_address: "AnyBytes"
         contract_address: "AnyBytes"
+        call_value: "int | None"
         data: "AnyBytes"
 
         def __init__(
@@ -6916,6 +6943,7 @@ if TYPE_CHECKING:
             owner_address: "AnyBytes",
             contract_address: "AnyBytes",
             data: "AnyBytes",
+            call_value: "int | None" = None,
         ) -> None:
             pass
 
@@ -6973,6 +7001,64 @@ if TYPE_CHECKING:
         def is_type_of(cls, msg: Any) -> TypeGuard["TronWithdrawUnfreeze"]:
             return isinstance(msg, cls)
 
+    class TronWithdrawBalance(protobuf.MessageType):
+        owner_address: "AnyBytes"
+
+        def __init__(
+            self,
+            *,
+            owner_address: "AnyBytes",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["TronWithdrawBalance"]:
+            return isinstance(msg, cls)
+
+    class TronDelegateResourceContract(protobuf.MessageType):
+        owner_address: "AnyBytes"
+        resource: "TronResourceCode"
+        balance: "int"
+        receiver_address: "AnyBytes"
+        lock: "bool | None"
+        lock_period: "int | None"
+
+        def __init__(
+            self,
+            *,
+            owner_address: "AnyBytes",
+            balance: "int",
+            receiver_address: "AnyBytes",
+            resource: "TronResourceCode | None" = None,
+            lock: "bool | None" = None,
+            lock_period: "int | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["TronDelegateResourceContract"]:
+            return isinstance(msg, cls)
+
+    class TronUnDelegateResourceContract(protobuf.MessageType):
+        owner_address: "AnyBytes"
+        resource: "TronResourceCode"
+        balance: "int"
+        receiver_address: "AnyBytes"
+
+        def __init__(
+            self,
+            *,
+            owner_address: "AnyBytes",
+            balance: "int",
+            receiver_address: "AnyBytes",
+            resource: "TronResourceCode | None" = None,
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["TronUnDelegateResourceContract"]:
+            return isinstance(msg, cls)
+
     class TronSignature(protobuf.MessageType):
         signature: "AnyBytes"
 
@@ -7013,6 +7099,22 @@ if TYPE_CHECKING:
         def is_type_of(cls, msg: Any) -> TypeGuard["TronRawTransaction"]:
             return isinstance(msg, cls)
 
+    class TronVote(protobuf.MessageType):
+        address: "AnyBytes"
+        count: "int"
+
+        def __init__(
+            self,
+            *,
+            address: "AnyBytes",
+            count: "int",
+        ) -> None:
+            pass
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["TronVote"]:
+            return isinstance(msg, cls)
+
     class TronRawContract(protobuf.MessageType):
         type: "TronRawContractType"
         parameter: "TronRawParameter"
@@ -7046,6 +7148,14 @@ if TYPE_CHECKING:
             return isinstance(msg, cls)
 
     class WebAuthnListResidentCredentials(protobuf.MessageType):
+        batch_size: "int | None"
+
+        def __init__(
+            self,
+            *,
+            batch_size: "int | None" = None,
+        ) -> None:
+            pass
 
         @classmethod
         def is_type_of(cls, msg: Any) -> TypeGuard["WebAuthnListResidentCredentials"]:
@@ -7081,16 +7191,24 @@ if TYPE_CHECKING:
 
     class WebAuthnCredentials(protobuf.MessageType):
         credentials: "list[WebAuthnCredential]"
+        is_done: "bool"
 
         def __init__(
             self,
             *,
             credentials: "list[WebAuthnCredential] | None" = None,
+            is_done: "bool | None" = None,
         ) -> None:
             pass
 
         @classmethod
         def is_type_of(cls, msg: Any) -> TypeGuard["WebAuthnCredentials"]:
+            return isinstance(msg, cls)
+
+    class WebAuthnCredentialsAck(protobuf.MessageType):
+
+        @classmethod
+        def is_type_of(cls, msg: Any) -> TypeGuard["WebAuthnCredentialsAck"]:
             return isinstance(msg, cls)
 
     class WebAuthnCredential(protobuf.MessageType):

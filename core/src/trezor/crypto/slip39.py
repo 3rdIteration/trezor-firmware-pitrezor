@@ -38,7 +38,7 @@ from trezor.crypto import random
 from trezor.errors import MnemonicError
 
 if TYPE_CHECKING:
-    from typing import Callable, Collection, Iterable
+    from collections.abc import Callable, Collection, Iterable
 
     Indices = tuple[int, ...]
     MnemonicGroups = dict[int, tuple[int, set[tuple[int, bytes]]]]
@@ -166,17 +166,17 @@ def decrypt(
     here, because passphrase function is symmetric in SLIP-39. We are using the terms
     "encrypt" and "decrypt" instead.
     """
-    l = encrypted_master_secret[: len(encrypted_master_secret) // 2]
-    r = encrypted_master_secret[len(encrypted_master_secret) // 2 :]
+    left = encrypted_master_secret[: len(encrypted_master_secret) // 2]
+    right = encrypted_master_secret[len(encrypted_master_secret) // 2 :]
     salt = _get_salt(identifier, extendable)
     for i in reversed(range(_ROUND_COUNT)):
-        (l, r) = (
-            r,
-            _xor(l, _round_function(i, passphrase, iteration_exponent, salt, r)),
+        left, right = (
+            right,
+            _xor(left, _round_function(i, passphrase, iteration_exponent, salt, right)),
         )
         if progress_callback:
             progress_callback(_ROUND_COUNT - i, _ROUND_COUNT)
-    return r + l
+    return right + left
 
 
 def generate_random_identifier() -> int:
@@ -211,13 +211,8 @@ def split_ems(
             f"The requested group threshold ({group_threshold}) must not exceed the number of groups ({len(groups)})."
         )
 
-    if any(
-        member_threshold == 1 and member_count > 1
-        for member_threshold, member_count in groups
-    ):
-        raise ValueError(
-            "Creating multiple member shares with member threshold 1 is not allowed. Use 1-of-1 member sharing instead."
-        )
+    for member_threshold, member_count in groups:
+        check_member_parameters(member_threshold, member_count)
 
     # Split the Encrypted Master Secret on the group level.
     group_shares = _split_secret(group_threshold, len(groups), encrypted_master_secret)
@@ -534,6 +529,15 @@ def _check_parameters(threshold: int, share_count: int) -> None:
     if share_count > MAX_SHARE_COUNT:
         raise ValueError(
             f"The requested number of shares ({share_count}) must not exceed {MAX_SHARE_COUNT}."
+        )
+
+
+def check_member_parameters(member_threshold: int, member_count: int) -> None:
+    _check_parameters(member_threshold, member_count)
+
+    if member_threshold == 1 and member_count > 1:
+        raise ValueError(
+            "Creating multiple member shares with member threshold 1 is not allowed. Use 1-of-1 member sharing instead."
         )
 
 

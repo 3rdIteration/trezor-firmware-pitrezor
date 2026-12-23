@@ -23,25 +23,40 @@
 
 #include <trezor_rtl.h>
 
+#include <sys/applet.h>
 #include <sys/systask.h>
 
+#include "memzero.h"
 #include "syscall_probe.h"
 #include "syscall_verifiers.h"
 
 #ifdef KERNEL
 
 // Checks if bitblt destination is accessible
-#define CHECK_BB_DST(_bb)                                       \
-  if (!probe_write_access((_bb)->dst_row,                       \
-                          (_bb)->dst_stride * (_bb)->height)) { \
-    goto access_violation;                                      \
+#define CHECK_BB_DST(_bb)                                               \
+  if (!probe_write_access((_bb)->dst_row, (size_t)(_bb)->dst_stride *   \
+                                              (size_t)(_bb)->height)) { \
+    goto access_violation;                                              \
   }
 
 // Checks if bitblt source is accessible
 #define CHECK_BB_SRC(_bb)                                                      \
-  if (!probe_read_access((_bb)->src_row, (_bb)->src_stride * (_bb)->height)) { \
+  if (!probe_read_access((_bb)->src_row,                                       \
+                         (size_t)(_bb)->src_stride * (size_t)(_bb)->height)) { \
     goto access_violation;                                                     \
   }
+
+// The macros above multiply a stride by a height into a `size_t`. That cannot
+// overflow while both dimensions stay 16-bit, since an unsigned product needs
+// only as many bits as its operands have together. Widening any of the fields
+// would need a checked multiply here instead.
+_Static_assert(sizeof(((gfx_bitblt_t *)0)->dst_stride) +
+                           sizeof(((gfx_bitblt_t *)0)->height) <=
+                       sizeof(size_t) &&
+                   sizeof(((gfx_bitblt_t *)0)->src_stride) +
+                           sizeof(((gfx_bitblt_t *)0)->height) <=
+                       sizeof(size_t),
+               "bitblt dimensions may overflow the probe length");
 
 // ---------------------------------------------------------------------
 
@@ -55,7 +70,16 @@ void sysevents_poll__verified(const sysevents_t *awaited,
     goto access_violation;
   }
 
-  sysevents_poll(awaited, signalled, deadline);
+  sysevents_t awaited_copy = *awaited;
+
+  applet_t *applet = syscall_get_context();
+  if (applet->privileges.unlimited_syscalls != sectrue) {
+    syshandle_mask_t allowed_handles = SYSHANDLE_MASK_IPC;
+    awaited_copy.read_ready &= allowed_handles;
+    awaited_copy.write_ready &= allowed_handles;
+  }
+
+  sysevents_poll(&awaited_copy, signalled, deadline);
   return;
 
 access_violation:
@@ -128,6 +152,10 @@ bool syslog_start_record__verified(const log_source_t *source,
     goto access_violation;
   }
 
+  if (!probe_read_access(source->name, source->name_len)) {
+    goto access_violation;
+  }
+
   return syslog_start_record(source, level);
 access_violation:
   apptask_access_violation();
@@ -136,7 +164,9 @@ access_violation:
 
 ssize_t syslog_write_chunk__verified(const char *text, size_t text_len,
                                      bool end_record) {
-  if (!probe_read_access(text, text_len)) {
+  // NULL text is allowed for a zero-length write, `syslog_write_chunk()`
+  // still processes it and may end the record
+  if (!probe_read_access_opt(text, text_len)) {
     goto access_violation;
   }
 
@@ -147,12 +177,12 @@ access_violation:
   return -1;
 }
 
-bool syslog_set_filter__verified(const char *module_name, log_level_t level) {
-  if (!probe_read_access(module_name, strlen(module_name))) {
+bool syslog_set_filter__verified(const char *filter, size_t filter_len) {
+  if (!probe_read_access(filter, filter_len)) {
     goto access_violation;
   }
 
-  return syslog_set_filter(module_name, level);
+  return syslog_set_filter(filter, filter_len);
 
 access_violation:
   apptask_access_violation();
@@ -198,20 +228,27 @@ void ipc_message_free__verified(ipc_message_t *msg) {
   // because the msg->data is treated as a "token" and validated
   // in the ipc_message_free() itself.
 
-  ipc_message_free(msg);
+  // Work on a copy so that the token cannot be changed after it has been
+  // validated by the implementation.
+  ipc_message_t msg_copy = *msg;
+
+  ipc_message_free(&msg_copy);
   return;
 
 access_violation:
   apptask_access_violation();
 }
 
-bool ipc_send__verified(systask_id_t remote, uint32_t fn, const void *data,
+bool ipc_send__verified(systask_id_t remote, uint16_t service,
+                        uint16_t message_id, const void *data,
                         size_t data_size) {
-  if (!probe_read_access(data, data_size)) {
+  // NULL data is allowed for a zero-length message, `ipc_send()` accepts it and
+  // sends an empty message.
+  if (!probe_read_access_opt(data, data_size)) {
     goto access_violation;
   }
 
-  return ipc_send(remote, fn, data, data_size);
+  return ipc_send(remote, service, message_id, data, data_size);
 
 access_violation:
   apptask_access_violation();
@@ -227,7 +264,17 @@ bool boot_image_check__verified(const boot_image_t *image) {
     goto access_violation;
   }
 
-  return boot_image_check(image);
+  // Work on a copy so that the verified fields cannot differ from
+  // the ones the implementation uses.
+  boot_image_t image_copy = *image;
+
+  // Same rule as in boot_image_replace__verified(): the image must lie in
+  // the caller's code areas.
+  if (!probe_code_read_access(image_copy.image_ptr, image_copy.image_size)) {
+    goto access_violation;
+  }
+
+  return boot_image_check(&image_copy);
 
 access_violation:
   apptask_access_violation();
@@ -239,11 +286,17 @@ void boot_image_replace__verified(const boot_image_t *image) {
     goto access_violation;
   }
 
-  if (!probe_read_access(image->image_ptr, image->image_size)) {
+  // Work on a copy so that the verified fields cannot differ from
+  // the ones the implementation uses.
+  boot_image_t image_copy = *image;
+
+  // The implementation reads the image more than once, so it must lie in
+  // memory the caller cannot change while the call runs.
+  if (!probe_code_read_access(image_copy.image_ptr, image_copy.image_size)) {
     goto access_violation;
   }
 
-  boot_image_replace(image);
+  boot_image_replace(&image_copy);
   return;
 
 access_violation:
@@ -253,7 +306,7 @@ access_violation:
 // ---------------------------------------------------------------------
 
 void system_exit__verified(int exit_code) {
-  systask_t *task = systask_active();
+  systask_t *task = &syscall_get_context()->task;
 
   systask_exit(task, exit_code);
 }
@@ -265,37 +318,34 @@ void system_exit_error__verified(const char *title, size_t title_len,
   char message_copy[64] = {0};
   char footer_copy[64] = {0};
 
+  if (!probe_read_access_opt(title, title_len)) {
+    goto access_violation;
+  }
+
   if (title != NULL) {
-    if (!probe_read_access(title, title_len)) {
-      goto access_violation;
-    }
     title_len = MIN(title_len, sizeof(title_copy) - 1);
     title = strncpy(title_copy, title, title_len);
-  } else {
-    title_len = 0;
+  }
+
+  if (!probe_read_access_opt(message, message_len)) {
+    goto access_violation;
   }
 
   if (message != NULL) {
-    if (!probe_read_access(message, message_len)) {
-      goto access_violation;
-    }
     message_len = MIN(message_len, sizeof(message_copy) - 1);
     message = strncpy(message_copy, message, message_len);
-  } else {
-    message_len = 0;
+  }
+
+  if (!probe_read_access_opt(footer, footer_len)) {
+    goto access_violation;
   }
 
   if (footer != NULL) {
-    if (!probe_read_access(footer, footer_len)) {
-      goto access_violation;
-    }
     footer_len = MIN(footer_len, sizeof(footer_copy) - 1);
     footer = strncpy(footer_copy, footer, footer_len);
-  } else {
-    footer_len = 0;
   }
 
-  systask_t *task = systask_active();
+  systask_t *task = &syscall_get_context()->task;
 
   systask_exit_error(task, title, title_len, message, message_len, footer,
                      footer_len);
@@ -311,27 +361,25 @@ void system_exit_fatal__verified(const char *message, size_t message_len,
   char message_copy[64] = {0};
   char file_copy[64] = {0};
 
+  if (!probe_read_access_opt(message, message_len)) {
+    goto access_violation;
+  }
+
   if (message != NULL) {
-    if (!probe_read_access(message, message_len)) {
-      goto access_violation;
-    }
     message_len = MIN(message_len, sizeof(message_copy) - 1);
     message = strncpy(message_copy, message, message_len);
-  } else {
-    message_len = 0;
+  }
+
+  if (!probe_read_access_opt(file, file_len)) {
+    goto access_violation;
   }
 
   if (file != NULL) {
-    if (!probe_read_access(file, file_len)) {
-      goto access_violation;
-    }
     file_len = MIN(file_len, sizeof(file_copy) - 1);
     file = strncpy(file_copy, file, file_len);
-  } else {
-    file_len = 0;
   }
 
-  systask_t *task = systask_active();
+  systask_t *task = &syscall_get_context()->task;
 
   systask_exit_fatal(task, message, message_len, file, file_len, line);
 
@@ -424,7 +472,8 @@ access_violation:
 }
 
 secbool usb_start__verified(const usb_start_params_t *params) {
-  if (!probe_read_access(params, sizeof(*params))) {
+  // NULL params is allowed and keeps the settings from usb_init()
+  if (!probe_read_access_opt_const_size(params, sizeof(*params))) {
     goto access_violation;
   }
 
@@ -528,8 +577,16 @@ optiga_sign_result __wur optiga_sign__verified(
     goto access_violation;
   }
 
-  return optiga_sign(index, digest, digest_size, signature, max_sig_size,
-                     sig_size);
+  // Work on a copy so that the value cannot change while the
+  // implementation uses it.
+  size_t sig_size_copy = 0;
+
+  optiga_sign_result result = optiga_sign(index, digest, digest_size, signature,
+                                          max_sig_size, &sig_size_copy);
+
+  *sig_size = sig_size_copy;
+
+  return result;
 
 access_violation:
   apptask_access_violation();
@@ -581,26 +638,87 @@ access_violation:
 
 // ---------------------------------------------------------------------
 
+#ifdef USE_SECRET_KEYS
 #include <sec/secret_keys.h>
 
 secbool secret_key_delegated_identity__verified(
-    uint8_t dest[ECDSA_PRIVATE_KEY_SIZE]) {
+    uint16_t rotation_index, uint8_t dest[ECDSA_PRIVATE_KEY_SIZE]) {
   if (!probe_write_access(dest, ECDSA_PRIVATE_KEY_SIZE)) {
     goto access_violation;
   }
 
-  return secret_key_delegated_identity(dest);
+  return secret_key_delegated_identity(rotation_index, dest);
+
+access_violation:
+  apptask_access_violation();
+  return secfalse;
+}
+#endif
+
+#ifdef USE_MCU_ATTESTATION
+#include <sec/mcu_attestation.h>
+
+secbool mcu_attestation_cert_size__verified(size_t *cert_size) {
+  if (!probe_write_access(cert_size, sizeof(*cert_size))) {
+    goto access_violation;
+  }
+
+  return mcu_attestation_cert_size(cert_size);
 
 access_violation:
   apptask_access_violation();
   return secfalse;
 }
 
+secbool mcu_attestation_cert_read__verified(uint8_t *cert, size_t max_cert_size,
+                                            size_t *cert_size) {
+  if (!probe_write_access(cert, max_cert_size)) {
+    goto access_violation;
+  }
+
+  if (!probe_write_access(cert_size, sizeof(*cert_size))) {
+    goto access_violation;
+  }
+
+  return mcu_attestation_cert_read(cert, max_cert_size, cert_size);
+
+access_violation:
+  apptask_access_violation();
+  return secfalse;
+}
+
+secbool mcu_attestation_sign__verified(const uint8_t *challenge,
+                                       size_t challenge_size,
+                                       uint8_t *signature) {
+  if (!probe_read_access(challenge, challenge_size)) {
+    goto access_violation;
+  }
+
+  if (!probe_write_access(signature, MCU_ATTESTATION_SIG_SIZE)) {
+    goto access_violation;
+  }
+
+  // Sign into a local buffer and copy out only the final signature.
+  uint8_t local_sig[MCU_ATTESTATION_SIG_SIZE];
+  secbool ret = mcu_attestation_sign(challenge, challenge_size, local_sig);
+  if (ret == sectrue) {
+    memcpy(signature, local_sig, sizeof(local_sig));
+  }
+  memzero(local_sig, sizeof(local_sig));
+  return ret;
+
+access_violation:
+  apptask_access_violation();
+  return secfalse;
+}
+#endif  // USE_MCU_ATTESTATION
+
 // ---------------------------------------------------------------------
 
 #ifdef USE_TELEMETRY
 bool telemetry_get__verified(telemetry_data_t *out) {
-  if (!probe_write_access(out, sizeof(*out))) {
+  // NULL out is allowed and only queries whether telemetry is available
+  if (!probe_write_access_opt_const_size(out, sizeof(*out))) {
     goto access_violation;
   }
 
@@ -627,7 +745,8 @@ static secbool storage_callback_wrapper(uint32_t wait, uint32_t progress,
 }
 
 void storage_setup__verified(PIN_UI_WAIT_CALLBACK callback) {
-  if (!probe_execute_access(callback)) {
+  // NULL callback is allowed and disables the UI progress callback
+  if (!probe_execute_access_opt(callback)) {
     goto access_violation;
   }
   storage_callback = callback;
@@ -642,15 +761,30 @@ access_violation:
 storage_unlock_result_t storage_unlock__verified(const uint8_t *pin,
                                                  size_t pin_len,
                                                  const uint8_t *ext_salt) {
-  if (!probe_read_access(pin, pin_len)) {
+  // `storage_unlock()` accepts a NULL pin and returns an error code
+  if (!probe_read_access_opt(pin, pin_len)) {
     goto access_violation;
   }
 
-  if (!probe_read_access(ext_salt, EXTERNAL_SALT_SIZE)) {
+  // NULL ext_salt is allowed and means no external salt is used
+  if (!probe_read_access_opt_const_size(ext_salt, EXTERNAL_SALT_SIZE)) {
     goto access_violation;
   }
 
-  return storage_unlock(pin, pin_len, ext_salt);
+  // `storage_unlock()` reads the PIN more than once and calls the progress
+  // callback in between, so it must work on a copy.
+  uint8_t pin_copy[STORAGE_MAX_PIN_LEN];
+  if (pin != NULL) {
+    if (pin_len > sizeof(pin_copy)) {
+      return UNLOCK_INCORRECT_PIN;
+    }
+    memcpy(pin_copy, pin, pin_len);
+    pin = pin_copy;
+  }
+
+  storage_unlock_result_t result = storage_unlock(pin, pin_len, ext_salt);
+  memzero(pin_copy, sizeof(pin_copy));
+  return result;
 
 access_violation:
   apptask_access_violation();
@@ -659,15 +793,31 @@ access_violation:
 
 storage_pin_change_result_t storage_change_pin__verified(
     const uint8_t *newpin, size_t newpin_len, const uint8_t *new_ext_salt) {
-  if (!probe_read_access(newpin, newpin_len)) {
+  // `storage_change_pin()` accepts a NULL newpin and returns an error code
+  if (!probe_read_access_opt(newpin, newpin_len)) {
     goto access_violation;
   }
 
-  if (!probe_read_access(new_ext_salt, EXTERNAL_SALT_SIZE)) {
+  // NULL new_ext_salt is allowed and means no external salt is used
+  if (!probe_read_access_opt_const_size(new_ext_salt, EXTERNAL_SALT_SIZE)) {
     goto access_violation;
   }
 
-  return storage_change_pin(newpin, newpin_len, new_ext_salt);
+  // `storage_change_pin()` reads the new PIN more than once and calls the
+  // progress callback in between, so it must work on a copy.
+  uint8_t newpin_copy[STORAGE_MAX_PIN_LEN];
+  if (newpin != NULL) {
+    if (newpin_len > sizeof(newpin_copy)) {
+      return PIN_CHANGE_WRONG_ARGUMENT;
+    }
+    memcpy(newpin_copy, newpin, newpin_len);
+    newpin = newpin_copy;
+  }
+
+  storage_pin_change_result_t result =
+      storage_change_pin(newpin, newpin_len, new_ext_salt);
+  memzero(newpin_copy, sizeof(newpin_copy));
+  return result;
 
 access_violation:
   apptask_access_violation();
@@ -691,20 +841,47 @@ secbool storage_change_wipe_code__verified(const uint8_t *pin, size_t pin_len,
                                            const uint8_t *ext_salt,
                                            const uint8_t *wipe_code,
                                            size_t wipe_code_len) {
-  if (!probe_read_access(pin, pin_len)) {
+  // `storage_change_wipe_code()` accepts a NULL pin and returns secfalse
+  if (!probe_read_access_opt(pin, pin_len)) {
     goto access_violation;
   }
 
-  if (!probe_read_access(ext_salt, EXTERNAL_SALT_SIZE)) {
+  // NULL ext_salt is allowed and means no external salt is used
+  if (!probe_read_access_opt_const_size(ext_salt, EXTERNAL_SALT_SIZE)) {
     goto access_violation;
   }
 
-  if (!probe_read_access(wipe_code, wipe_code_len)) {
+  // `storage_change_wipe_code()` accepts a NULL wipe_code and returns secfalse
+  if (!probe_read_access_opt(wipe_code, wipe_code_len)) {
     goto access_violation;
   }
 
-  return storage_change_wipe_code(pin, pin_len, ext_salt, wipe_code,
-                                  wipe_code_len);
+  // `storage_change_wipe_code()` reads the PIN and the wipe code more than
+  // once and calls the progress callback in between, so it must work on
+  // copies.
+  uint8_t pin_copy[STORAGE_MAX_PIN_LEN];
+  uint8_t wipe_code_copy[STORAGE_MAX_PIN_LEN];
+  if (pin != NULL) {
+    if (pin_len > sizeof(pin_copy)) {
+      return secfalse;
+    }
+    memcpy(pin_copy, pin, pin_len);
+    pin = pin_copy;
+  }
+  if (wipe_code != NULL) {
+    if (wipe_code_len > sizeof(wipe_code_copy)) {
+      memzero(pin_copy, sizeof(pin_copy));
+      return secfalse;
+    }
+    memcpy(wipe_code_copy, wipe_code, wipe_code_len);
+    wipe_code = wipe_code_copy;
+  }
+
+  secbool result = storage_change_wipe_code(pin, pin_len, ext_salt, wipe_code,
+                                            wipe_code_len);
+  memzero(pin_copy, sizeof(pin_copy));
+  memzero(wipe_code_copy, sizeof(wipe_code_copy));
+  return result;
 
 access_violation:
   apptask_access_violation();
@@ -713,7 +890,8 @@ access_violation:
 
 secbool storage_get__verified(const uint16_t key, void *val,
                               const uint16_t max_len, uint16_t *len) {
-  if (!probe_write_access(val, max_len)) {
+  // NULL val and max_len 0 is allowed and queries the value length only
+  if (!probe_write_access_opt(val, max_len)) {
     goto access_violation;
   }
 
@@ -721,7 +899,15 @@ secbool storage_get__verified(const uint16_t key, void *val,
     goto access_violation;
   }
 
-  return storage_get(key, val, max_len, len);
+  // Work on a copy so that the value cannot change while the
+  // implementation uses it.
+  uint16_t len_copy = 0;
+
+  secbool result = storage_get(key, val, max_len, &len_copy);
+
+  *len = len_copy;
+
+  return result;
 
 access_violation:
   apptask_access_violation();
@@ -730,7 +916,8 @@ access_violation:
 
 secbool storage_set__verified(const uint16_t key, const void *val,
                               const uint16_t len) {
-  if (!probe_read_access(val, len)) {
+  // NULL is allowed for a zero-length value.
+  if (!probe_read_access_opt(val, len)) {
     goto access_violation;
   }
 
@@ -746,7 +933,15 @@ secbool storage_next_counter__verified(const uint16_t key, uint32_t *count) {
     goto access_violation;
   }
 
-  return storage_next_counter(key, count);
+  // Work on a copy so that the value cannot change while the
+  // implementation uses it.
+  uint32_t count_copy = 0;
+
+  secbool result = storage_next_counter(key, &count_copy);
+
+  *count = count_copy;
+
+  return result;
 
 access_violation:
   apptask_access_violation();
@@ -767,16 +962,16 @@ access_violation:
   apptask_access_violation();
 }
 
-bool rng_fill_buffer_strong__verified(void *buffer, size_t buffer_size) {
+void rng_fill_buffer_strong__verified(void *buffer, size_t buffer_size) {
   if (!probe_write_access(buffer, buffer_size)) {
     goto access_violation;
   }
 
-  return rng_fill_buffer_strong(buffer, buffer_size);
+  rng_fill_buffer_strong(buffer, buffer_size);
+  return;
 
 access_violation:
   apptask_access_violation();
-  return false;
 }
 
 // ---------------------------------------------------------------------
@@ -808,9 +1003,10 @@ access_violation:
 
 // ---------------------------------------------------------------------
 
-int firmware_hash_start__verified(const uint8_t *challenge,
-                                  size_t challenge_len) {
-  if (!probe_read_access(challenge, challenge_len)) {
+ts_t firmware_hash_start__verified(const uint8_t *challenge,
+                                   size_t challenge_len) {
+  // challenge is optional, so we allow NULL with size 0
+  if (!probe_read_access_opt(challenge, challenge_len)) {
     goto access_violation;
   }
 
@@ -818,22 +1014,26 @@ int firmware_hash_start__verified(const uint8_t *challenge,
 
 access_violation:
   apptask_access_violation();
-  return -1;
+  return TS_EACCES;
 }
 
-int firmware_hash_continue__verified(uint8_t *hash, size_t hash_len) {
-  if (!probe_write_access(hash, hash_len)) {
+ts_t firmware_hash_continue__verified(firmware_hash_t *hash,
+                                      int32_t *progress) {
+  if (!probe_write_access(hash, sizeof(firmware_hash_t))) {
+    goto access_violation;
+  }
+  if (!probe_write_access(progress, sizeof(*progress))) {
     goto access_violation;
   }
 
-  return firmware_hash_continue(hash, hash_len);
+  return firmware_hash_continue(hash, progress);
 
 access_violation:
   apptask_access_violation();
-  return -1;
+  return TS_EACCES;
 }
 
-secbool firmware_get_vendor__verified(char *buff, size_t buff_size) {
+ts_t firmware_get_vendor__verified(char *buff, size_t buff_size) {
   if (!probe_write_access(buff, buff_size)) {
     goto access_violation;
   }
@@ -842,7 +1042,7 @@ secbool firmware_get_vendor__verified(char *buff, size_t buff_size) {
 
 access_violation:
   apptask_access_violation();
-  return secfalse;
+  return TS_EACCES;
 }
 
 // ---------------------------------------------------------------------
@@ -850,7 +1050,9 @@ access_violation:
 #ifdef USE_BLE
 
 bool ble_enter_pairing_mode__verified(const uint8_t *name, size_t name_len) {
-  if (!probe_read_access(name, name_len)) {
+  // NULL name with name_len 0 is allowed and keeps the advertising name
+  // unchanged
+  if (!probe_read_access_opt(name, name_len)) {
     goto access_violation;
   }
 
@@ -937,7 +1139,8 @@ access_violation:
 }
 
 bool ble_unpair__verified(const bt_le_addr_t *addr) {
-  if (!probe_read_access(addr, sizeof(*addr))) {
+  // NULL addr is allowed and unpairs the currently connected device
+  if (!probe_read_access_opt_const_size(addr, sizeof(*addr))) {
     goto access_violation;
   }
 
@@ -950,7 +1153,12 @@ access_violation:
 }
 
 uint8_t ble_get_bond_list__verified(bt_le_addr_t *bonds, size_t count) {
-  if (!probe_write_access(bonds, sizeof(bt_le_addr_t) * count)) {
+  // Reject counts for which the size below would overflow
+  if (count > SIZE_MAX / sizeof(*bonds)) {
+    goto access_violation;
+  }
+
+  if (!probe_write_access(bonds, sizeof(*bonds) * count)) {
     goto access_violation;
   }
 
@@ -969,7 +1177,9 @@ access_violation:
 #ifdef USE_NRF
 
 bool nrf_update_required__verified(const uint8_t *data, size_t len) {
-  if (!probe_read_access(data, len)) {
+  // The image is embedded in the caller's code areas; accept it only from
+  // there, where the caller cannot change it while the call runs.
+  if (!probe_code_read_access(data, len)) {
     goto access_violation;
   }
 
@@ -981,7 +1191,9 @@ access_violation:
 }
 
 bool nrf_update__verified(const uint8_t *data, size_t len) {
-  if (!probe_read_access(data, len)) {
+  // The image is embedded in the caller's code areas; accept it only from
+  // there, where the caller cannot change it while the call runs.
+  if (!probe_code_read_access(data, len)) {
     goto access_violation;
   }
 
@@ -990,6 +1202,53 @@ bool nrf_update__verified(const uint8_t *data, size_t len) {
 access_violation:
   apptask_access_violation();
   return false;
+}
+
+#endif
+
+// ---------------------------------------------------------------------
+
+#ifdef USE_NFC
+
+bool nfc_get_event__verified(nfc_event_t *event) {
+  if (!probe_write_access(event, sizeof(*event))) {
+    goto access_violation;
+  }
+
+  return nfc_get_event(event);
+
+access_violation:
+  apptask_access_violation();
+  return false;
+}
+
+ts_t nfc_get_device_info__verified(nfc_dev_info_t *dev_info) {
+  if (!probe_write_access(dev_info, sizeof(*dev_info))) {
+    goto access_violation;
+  }
+
+  return nfc_get_device_info(dev_info);
+
+access_violation:
+  apptask_access_violation();
+  return TS_EACCES;
+}
+
+ts_t nfc_transceive__verified(const nfc_apdu_message_t *cmd,
+                              nfc_apdu_message_t *resp) {
+  if (!probe_read_access(cmd, sizeof(*cmd))) {
+    goto access_violation;
+  }
+
+  if (!probe_write_access(resp, sizeof(*resp))) {
+    goto access_violation;
+  }
+
+  return nfc_transceive(cmd, resp);
+
+access_violation:
+  apptask_access_violation();
+  return TS_EACCES;
 }
 
 #endif
@@ -1031,7 +1290,9 @@ access_violation:
 }
 
 pm_status_t pm_suspend__verified(wakeup_flags_t *wakeup_reason) {
-  if (!probe_write_access(wakeup_reason, sizeof(*wakeup_reason))) {
+  // NULL wakeup_reason is allowed and means the caller isn't interested
+  if (!probe_write_access_opt_const_size(wakeup_reason,
+                                         sizeof(*wakeup_reason))) {
     goto access_violation;
   }
 
@@ -1053,7 +1314,21 @@ jpegdec_state_t jpegdec_process__verified(jpegdec_input_t *input) {
     goto access_violation;
   }
 
-  return jpegdec_process(input);
+  // Work on a copy so that the verified fields cannot differ from
+  // the ones the implementation uses.
+  jpegdec_input_t input_copy = *input;
+
+  // `jpegdec_process()` consumes `data[offset]` up to `data[size]`
+  if (!probe_read_access(input_copy.data, input_copy.size)) {
+    goto access_violation;
+  }
+
+  jpegdec_state_t state = jpegdec_process(&input_copy);
+
+  // `jpegdec_process()` advances `offset` by the number of consumed bytes
+  *input = input_copy;
+
+  return state;
 
 access_violation:
   apptask_access_violation();
@@ -1369,62 +1644,164 @@ bool tropic_data_read__verified(uint16_t udata_slot, uint8_t *data,
     goto access_violation;
   }
 
-  return tropic_data_read(udata_slot, data, size);
+  // Work on a copy so that the value cannot change while the
+  // implementation uses it.
+  uint16_t size_copy = 0;
+
+  bool result = tropic_data_read(udata_slot, data, &size_copy);
+
+  *size = size_copy;
+
+  return result;
+
 access_violation:
   apptask_access_violation();
   return false;
+}
+
+secbool tropic_ensure_fw_updated__verified(void) {
+  return tropic_ensure_fw_updated();
+}
+
+tropic_fw_update_state_t tropic_get_update_state__verified(void) {
+  return tropic_get_update_state();
 }
 #endif
 
 #ifdef USE_APP_LOADING
 
-ts_t app_task_spawn__verified(const app_hash_t *hash, systask_id_t *task_id) {
+ts_t app_root_update__verified(const void *root_packet, size_t root_packet_size,
+                               app_root_state_t *state) {
+  if (!probe_read_access(root_packet, root_packet_size)) {
+    goto access_violation;
+  }
+
+  if (!probe_write_access(state, sizeof(*state))) {
+    goto access_violation;
+  }
+
+  return app_root_update(root_packet, root_packet_size, state);
+
+access_violation:
+  apptask_access_violation();
+  return TS_EACCES;
+}
+
+ts_t app_root_get_timestamp__verified(app_ring_t ring, int64_t *timestamp) {
+  if (!probe_write_access(timestamp, sizeof(*timestamp))) {
+    goto access_violation;
+  }
+
+  return app_root_get_timestamp(ring, timestamp);
+
+access_violation:
+  apptask_access_violation();
+  return TS_EACCES;
+}
+
+ts_t app_arena_get_info__verified(app_arena_info_t *info) {
+  if (!probe_write_access(info, sizeof(*info))) {
+    goto access_violation;
+  }
+
+  return app_arena_get_info(info);
+
+access_violation:
+  apptask_access_violation();
+  return TS_EACCES;
+}
+
+ts_t app_arena_create_image__verified(const void *header, size_t header_size,
+                                      const sha256_digest_t *proof,
+                                      size_t proof_size,
+                                      app_image_handle_t *handle) {
+  if (!probe_read_access(header, header_size)) {
+    goto access_violation;
+  }
+
+  if (!probe_read_access(proof, proof_size)) {
+    goto access_violation;
+  }
+
+  if (!probe_write_access(handle, sizeof(*handle))) {
+    goto access_violation;
+  }
+
+  return app_arena_create_image(header, header_size, proof, proof_size, handle);
+
+access_violation:
+  apptask_access_violation();
+  return TS_EACCES;
+}
+
+ts_t app_arena_next_image__verified(app_image_iter_t *state,
+                                    app_image_handle_t *handle) {
+  if (!probe_write_access(state, sizeof(*state))) {
+    goto access_violation;
+  }
+
+  if (!probe_write_access(handle, sizeof(*handle))) {
+    goto access_violation;
+  }
+
+  return app_arena_next_image(state, handle);
+
+access_violation:
+  apptask_access_violation();
+  return TS_EACCES;
+}
+
+ts_t app_image_get_info__verified(app_image_handle_t handle,
+                                  app_image_info_t *info) {
+  if (!probe_write_access(info, sizeof(*info))) {
+    goto access_violation;
+  }
+
+  return app_image_get_info(handle, info);
+
+access_violation:
+  apptask_access_violation();
+  return TS_EACCES;
+}
+
+ts_t app_image_write_chunk__verified(app_image_handle_t handle,
+                                     const void *data, size_t size,
+                                     const sha256_digest_t *hash) {
+  if (!probe_read_access(data, size)) {
+    goto access_violation;
+  }
+
   if (!probe_read_access(hash, sizeof(*hash))) {
     goto access_violation;
   }
 
+  return app_image_write_chunk(handle, data, size, hash);
+
+access_violation:
+  apptask_access_violation();
+  return TS_EACCES;
+}
+
+ts_t app_image_run__verified(app_image_handle_t handle, systask_id_t *task_id) {
   if (!probe_write_access(task_id, sizeof(*task_id))) {
     goto access_violation;
   }
 
-  return app_task_spawn(hash, task_id);
+  return app_image_run(handle, task_id);
+
 access_violation:
+
   apptask_access_violation();
   return TS_EACCES;
 }
 
-ts_t app_task_get_pminfo__verified(systask_id_t task_id,
-                                   systask_postmortem_t *pminfo) {
+ts_t app_image_get_pminfo__verified(app_image_handle_t handle,
+                                    systask_postmortem_t *pminfo) {
   if (!probe_write_access(pminfo, sizeof(*pminfo))) {
     goto access_violation;
   }
 
-  return app_task_get_pminfo(task_id, pminfo);
-access_violation:
-  apptask_access_violation();
-  return TS_EACCES;
-}
-
-app_cache_handle_t app_cache_create_image__verified(const app_hash_t *hash,
-                                                    size_t image_size) {
-  if (!probe_read_access(hash, sizeof(*hash))) {
-    goto access_violation;
-  }
-
-  return app_cache_create_image(hash, image_size);
-
-access_violation:
-  apptask_access_violation();
-  return APP_CACHE_INVALID_HANDLE;
-}
-
-ts_t app_cache_write_image__verified(app_cache_handle_t handle,
-                                     uintptr_t offset, const void *data,
-                                     size_t data_size) {
-  if (!probe_read_access(data, data_size)) {
-    goto access_violation;
-  }
-  return app_cache_write_image(handle, offset, data, data_size);
+  return app_image_get_pminfo(handle, pminfo);
 
 access_violation:
   apptask_access_violation();

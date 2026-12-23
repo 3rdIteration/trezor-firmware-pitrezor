@@ -1,49 +1,41 @@
 use core::cmp::Ordering;
 
-use crate::{
-    error::{value_error, Error},
-    io::BinaryData,
-    micropython::{buffer::StrBuffer, gc::Gc, iter::IterBuf, list::List, obj::Obj, util},
-    storage,
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{
-            image::BlendedImage,
-            text::{
-                op::OpTextLayout,
-                paragraphs::{
-                    Checklist, Paragraph, ParagraphSource, ParagraphVecLong, ParagraphVecShort,
-                    Paragraphs, VecExt,
-                },
-                TextStyle,
-            },
-            Border, ComponentExt, Empty, FormattedText, Jpeg, Label, Never, Timeout,
-        },
-        geometry,
-        layout::{
-            obj::{LayoutMaybeTrace, LayoutObj, RootComponent},
-            util::{ConfirmValueParams, PropsList, RecoveryType},
-        },
-        notification::Notification,
-        ui_firmware::{
-            FirmwareUI, MAX_CHECKLIST_ITEMS, MAX_GROUP_SHARE_LINES, MAX_MENU_ITEMS,
-            MAX_PAIRED_DEVICES, MAX_WORD_QUIZ_ITEMS,
-        },
-        ModelUI,
-    },
+#[cfg(feature = "universal_fw")]
+use super::component::FidoConfirm;
+use super::component::{
+    check_homescreen_format, AddressDetails, Bip39Input, Button, ButtonMsg, ButtonPage,
+    ButtonStyleSheet, CancelConfirmMsg, CancelInfoConfirmMsg, CoinJoinProgress, Dialog, Frame,
+    FrameMsg, Homescreen, IconDialog, Lockscreen, MnemonicKeyboard, NumberInputDialog,
+    NumberInputDialogMsg, PassphraseKeyboard, PinKeyboard, Progress, SelectMenu, SelectWordCount,
+    SelectWordCountLayout, SetBrightnessDialog, ShareWords, SimplePage, Slip39Input,
 };
-
-use super::{
-    component::{
-        check_homescreen_format, AddressDetails, Bip39Input, Button, ButtonMsg, ButtonPage,
-        ButtonStyleSheet, CancelConfirmMsg, CoinJoinProgress, Dialog, FidoConfirm, Frame,
-        Homescreen, IconDialog, Lockscreen, MnemonicKeyboard, NumberInputDialog,
-        PassphraseKeyboard, PinKeyboard, Progress, SelectWordCount, SelectWordCountLayout,
-        SetBrightnessDialog, ShareWords, SimplePage, Slip39Input,
-    },
-    fonts, theme, UIBolt,
+use super::{fonts, theme, UIBolt};
+use crate::io::BinaryData;
+use crate::micropython::buffer::StrBuffer;
+use crate::micropython::gc::Gc;
+use crate::micropython::iter::IterBuf;
+use crate::micropython::list::List;
+use crate::micropython::{util, Error, Obj};
+use crate::storage;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::image::BlendedImage;
+use crate::ui::component::text::op::OpTextLayout;
+use crate::ui::component::text::paragraphs::{
+    Checklist, Paragraph, ParagraphSource, ParagraphVecLong, ParagraphVecShort, Paragraphs, VecExt,
 };
+use crate::ui::component::text::TextStyle;
+use crate::ui::component::{
+    Border, ComponentExt, Empty, FlowMsg, FormattedText, Jpeg, Never, Timeout,
+};
+use crate::ui::layout::obj::{LayoutMaybeTrace, LayoutObj, RootComponent};
+use crate::ui::layout::util::{ConfirmValueParams, PropsList, RecoveryType};
+use crate::ui::notification::Notification;
+use crate::ui::ui_firmware::{
+    DeviceMenuParams, FirmwareUI, SelectMenuItem, MAX_CHECKLIST_ITEMS, MAX_GROUP_SHARE_LINES,
+    MAX_MENU_ITEMS, MAX_WORD_QUIZ_ITEMS,
+};
+use crate::ui::{geometry, ModelUI};
 
 impl FirmwareUI for UIBolt {
     fn confirm_action(
@@ -55,7 +47,7 @@ impl FirmwareUI for UIBolt {
         _cancel: bool,
         verb_cancel: Option<TString<'static>>,
         hold: bool,
-        hold_danger: bool,
+        danger: bool,
         reverse: bool,
         _prompt_screen: bool,
         _prompt_title: Option<TString<'static>>,
@@ -82,7 +74,7 @@ impl FirmwareUI for UIBolt {
         } else {
             ButtonPage::new(paragraphs, theme::BG).with_cancel_confirm(verb_cancel, verb)
         };
-        if hold && hold_danger {
+        if danger {
             page = page.with_confirm_style(theme::button_danger())
         }
         let layout = RootComponent::new(Frame::left_aligned(theme::label_title(), title, page));
@@ -131,7 +123,7 @@ impl FirmwareUI for UIBolt {
         _prompt_screen: bool,
         _cancel: bool,
         _back_button: bool,
-        _warning_footer: Option<TString<'static>>,
+        _footer: Option<(TString<'static>, bool)>,
         _external_menu: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let frame = ConfirmValue::new(title, value, description, verb, verb_cancel, hold)
@@ -151,8 +143,10 @@ impl FirmwareUI for UIBolt {
         _subtitle: Option<TString<'static>>,
         _verb: Option<TString<'static>>,
         _verb_cancel: Option<TString<'static>>,
+        _verb_view_all: Option<TString<'static>>,
         _hold: bool,
         _chunkify: bool,
+        _external_menu: bool,
     ) -> Result<Gc<LayoutObj>, Error> {
         Err::<Gc<LayoutObj>, Error>(Error::NotImplementedError)
     }
@@ -168,7 +162,7 @@ impl FirmwareUI for UIBolt {
         }
 
         if !check_homescreen_format(image, false) {
-            return Err(value_error!(c"Invalid image."));
+            return Err(Error::ValueError(c"Invalid image."));
         };
 
         let buttons = Button::cancel_confirm_text(None, Some(TR::buttons__change.into()));
@@ -183,12 +177,15 @@ impl FirmwareUI for UIBolt {
     fn confirm_coinjoin(
         max_rounds: TString<'static>,
         max_feerate: TString<'static>,
+        max_coordinator_fee_pct: TString<'static>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let paragraphs = Paragraphs::new([
             Paragraph::new(&theme::TEXT_NORMAL, TR::coinjoin__max_rounds),
             Paragraph::new(&theme::TEXT_MONO, max_rounds),
             Paragraph::new(&theme::TEXT_NORMAL, TR::coinjoin__max_mining_fee),
             Paragraph::new(&theme::TEXT_MONO, max_feerate),
+            Paragraph::new(&theme::TEXT_NORMAL, TR::coinjoin__max_coordinator_fee_pct),
+            Paragraph::new(&theme::TEXT_MONO, max_coordinator_fee_pct),
         ]);
 
         let layout = RootComponent::new(Frame::left_aligned(
@@ -228,6 +225,7 @@ impl FirmwareUI for UIBolt {
         Ok(layout)
     }
 
+    #[cfg(feature = "universal_fw")]
     fn confirm_fido(
         title: TString<'static>,
         app_name: TString<'static>,
@@ -253,29 +251,6 @@ impl FirmwareUI for UIBolt {
         let fido_page = FidoConfirm::new(app_name, get_page, page_count, icon, controls);
 
         let layout = RootComponent::new(Frame::centered(theme::label_title(), title, fido_page));
-        Ok(layout)
-    }
-
-    fn confirm_firmware_update(
-        description: TString<'static>,
-        fingerprint: TString<'static>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
-        use super::component::bl_confirm::{Confirm, ConfirmTitle};
-
-        let title_str = TR::firmware_update__title.into();
-        let title = Label::left_aligned(title_str, theme::TEXT_BOLD).vertically_centered();
-        let msg = Label::left_aligned(description, theme::TEXT_NORMAL);
-
-        let left = Button::with_text(TR::buttons__cancel.into()).styled(theme::button_default());
-        let right = Button::with_text(TR::buttons__install.into()).styled(theme::button_confirm());
-
-        let layout = RootComponent::new(
-            Confirm::new(theme::BG, left, right, ConfirmTitle::Text(title), msg).with_info(
-                TR::firmware_update__title_fingerprint.into(),
-                fingerprint,
-                theme::button_moreinfo(),
-            ),
-        );
         Ok(layout)
     }
 
@@ -493,7 +468,7 @@ impl FirmwareUI for UIBolt {
         _subtitle: Option<TString<'static>>,
         items: Obj,
         verb: TString<'static>,
-        verb_info: TString<'static>,
+        verb_info: Option<TString<'static>>,
         _verb_cancel: Option<TString<'static>>,
         _external_menu: bool,
     ) -> Result<Gc<LayoutObj>, Error> {
@@ -521,16 +496,15 @@ impl FirmwareUI for UIBolt {
         }
         .styled(theme::button_confirm());
 
-        if verb_info.is_empty() {
-            // hide the info button if its verb is empty
-            let buttons = Button::cancel_confirm_text(None, Some(verb));
+        if let Some(verb_info) = verb_info {
+            let buttons = Button::cancel_info_confirm(confirm_button, verb_info);
             LayoutObj::new(Frame::left_aligned(
                 theme::label_title(),
                 title,
                 Dialog::new(paragraphs.into_paragraphs(), buttons),
             ))
         } else {
-            let buttons = Button::cancel_info_confirm(confirm_button, verb_info);
+            let buttons = Button::cancel_confirm_text(None, Some(verb));
             LayoutObj::new(Frame::left_aligned(
                 theme::label_title(),
                 title,
@@ -585,25 +559,6 @@ impl FirmwareUI for UIBolt {
                 Dialog::new(paragraphs, Button::cancel_confirm_text(None, button)),
             ))
         }
-    }
-
-    fn flow_confirm_output(
-        _title: Option<TString<'static>>,
-        _subtitle: Option<TString<'static>>,
-        _description: Option<TString<'static>>,
-        _extra: Option<TString<'static>>,
-        _message: TString<'static>,
-        _chunkify: bool,
-        _text_mono: bool,
-        _account_title: TString<'static>,
-        _account: Option<TString<'static>>,
-        _account_path: Option<TString<'static>>,
-        _br_code: u16,
-        _br_name: TString<'static>,
-        _address_item: Option<Obj>,
-        _cancel_text: Option<TString<'static>>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
-        Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
     }
 
     fn flow_confirm_set_new_code(_is_wipe_code: bool) -> Result<impl LayoutMaybeTrace, Error> {
@@ -690,11 +645,28 @@ impl FirmwareUI for UIBolt {
         more_info_callback: Option<impl Fn(u32) -> TString<'static> + 'static>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         debug_assert!(more_info_callback.is_some());
-        let layout = RootComponent::new(Frame::left_aligned(
-            theme::label_title(),
-            title,
-            NumberInputDialog::new(min_count, max_count, count, more_info_callback.unwrap())?,
-        ));
+        // The "more info" content is driven from Python: the menu button in
+        // the header emits `FlowMsg::Info` and the layout returns the
+        // currently displayed number along with the result (see
+        // `ComponentMsgObj for RequestNumberScreen`).
+        // The up-arrow button on the left goes back to the previous screen;
+        // going back is the only way out of the prompt -- interrupting the
+        // flow is not possible.
+        let map_fn: fn(FrameMsg<NumberInputDialogMsg>) -> Option<FlowMsg> = |msg| match msg {
+            FrameMsg::Content(NumberInputDialogMsg::Selected) => Some(FlowMsg::Confirmed),
+            FrameMsg::Content(NumberInputDialogMsg::Back) => Some(FlowMsg::Back),
+            FrameMsg::Button(CancelInfoConfirmMsg::Info) => Some(FlowMsg::Info),
+            _ => None,
+        };
+        let layout = RootComponent::new(
+            Frame::left_aligned(
+                theme::label_title(),
+                title,
+                NumberInputDialog::new(min_count, max_count, count, more_info_callback.unwrap())?,
+            )
+            .with_menu_button()
+            .map(map_fn),
+        );
         Ok(layout)
     }
 
@@ -743,11 +715,11 @@ impl FirmwareUI for UIBolt {
     }
 
     fn select_menu(
-        _items: heapless::Vec<TString<'static>, MAX_MENU_ITEMS>,
+        items: heapless::Vec<SelectMenuItem, MAX_MENU_ITEMS>,
         _current: usize,
-        _cancel: Option<TString<'static>>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
+        let layout = RootComponent::new(SelectMenu::new(items)?);
+        Ok(layout)
     }
 
     fn select_word(
@@ -815,8 +787,8 @@ impl FirmwareUI for UIBolt {
         address: TString<'static>,
         case_sensitive: bool,
         details_title: TString<'static>,
-        account: Option<TString<'static>>,
-        path: Option<TString<'static>>,
+        account: Option<(TString<'static>, TString<'static>)>,
+        path: Option<(TString<'static>, TString<'static>)>,
         xpubs: Obj,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let mut ad = AddressDetails::new(
@@ -842,6 +814,7 @@ impl FirmwareUI for UIBolt {
         button: TString<'static>,
         active: usize,
         items: [TString<'static>; MAX_CHECKLIST_ITEMS],
+        back_button: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let mut paragraphs = ParagraphVecLong::new();
         for (i, item) in items.into_iter().enumerate() {
@@ -868,9 +841,7 @@ impl FirmwareUI for UIBolt {
                 .with_check_width(theme::CHECKLIST_CHECK_WIDTH)
                 .with_current_offset(theme::CHECKLIST_CURRENT_OFFSET)
                 .with_done_offset(theme::CHECKLIST_DONE_OFFSET),
-                theme::button_bar(Button::with_text(button).map(|msg| {
-                    (matches!(msg, ButtonMsg::Clicked)).then(|| CancelConfirmMsg::Confirmed)
-                })),
+                Button::back_confirm(Button::with_text(button), back_button),
             ),
         ));
         Ok(layout)
@@ -901,12 +872,10 @@ impl FirmwareUI for UIBolt {
             theme::BG,
         );
         new_show_modal(
-            title,
+            Some(title),
             TString::empty(),
             description,
-            button,
-            allow_cancel,
-            time_ms,
+            ModalButtons::new(button, allow_cancel, time_ms),
             icon,
             theme::button_default(),
         )
@@ -933,27 +902,7 @@ impl FirmwareUI for UIBolt {
         Ok(layout)
     }
 
-    fn show_device_menu(
-        _init_submenu_idx: Option<u8>,
-        _backup_failed: bool,
-        _backup_needed: bool,
-        _ble_enabled: bool,
-        _paired_devices: heapless::Vec<
-            (TString<'static>, Option<[TString<'static>; 2]>),
-            MAX_PAIRED_DEVICES,
-        >,
-        _connected_idx: Option<u8>,
-        _pin_enabled: Option<bool>,
-        _auto_lock: Option<[TString<'static>; 2]>,
-        _wipe_code_enabled: Option<bool>,
-        _backup_check_allowed: bool,
-        _device_name: Option<TString<'static>>,
-        _brightness: Option<TString<'static>>,
-        _haptics_enabled: Option<bool>,
-        _led_enabled: Option<bool>,
-        _about_items: Obj,
-        _production_year: Option<TString<'static>>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
+    fn show_device_menu(_params: DeviceMenuParams) -> Result<impl LayoutMaybeTrace, Error> {
         Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
     }
 
@@ -1010,13 +959,21 @@ impl FirmwareUI for UIBolt {
     fn show_info(
         title: TString<'static>,
         description: TString<'static>,
-        button: TString<'static>,
+        button: Option<(TString<'static>, bool)>,
         time_ms: u32,
+        external_menu: bool, // TODO: will eventually replace the internal menu
     ) -> Result<Gc<LayoutObj>, Error> {
-        assert!(
-            !button.is_empty() || time_ms > 0,
-            "either button or timeout must be set"
-        );
+        if external_menu {
+            return Err(Error::NotImplementedError);
+        }
+        let buttons = match (button, time_ms) {
+            // either button or timeout must be set
+            (None, 0) => return Err(Error::NotImplementedError),
+            (None, _) => ModalButtons::NoButtonsTimeout(time_ms),
+            // disabled buttons are not supported on Bolt
+            (Some((_, false)), _) => return Err(Error::NotImplementedError),
+            (Some((text, true)), _) => ModalButtons::ConfirmText(text),
+        };
 
         let icon = BlendedImage::new(
             theme::IMAGE_BG_CIRCLE,
@@ -1026,12 +983,10 @@ impl FirmwareUI for UIBolt {
             theme::BG,
         );
         new_show_modal(
-            title,
+            Some(title),
             TString::empty(),
             description,
-            button,
-            false,
-            time_ms,
+            buttons,
             icon,
             theme::button_info(),
         )
@@ -1043,7 +998,7 @@ impl FirmwareUI for UIBolt {
         horizontal: bool,
         chunkify: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        let mut paragraphs = ParagraphVecShort::new();
+        let mut paragraphs = ParagraphVecLong::new();
 
         for para in IterBuf::new().try_iterate(items)? {
             let [key, value, _]: [Obj; 3] = util::iter_into_array(para)?;
@@ -1100,7 +1055,7 @@ impl FirmwareUI for UIBolt {
         let layout = RootComponent::new(
             IconDialog::new(
                 icon,
-                title,
+                Some(title),
                 Button::cancel_confirm(
                     Button::with_icon(theme::ICON_BACK),
                     Button::with_text(button).styled(theme::button_reset()),
@@ -1264,30 +1219,22 @@ impl FirmwareUI for UIBolt {
             theme::BG,
         );
         new_show_modal(
-            title,
+            Some(title),
             TString::empty(),
             description,
-            button,
-            allow_cancel,
-            time_ms,
+            ModalButtons::new(button, allow_cancel, time_ms),
             icon,
             theme::button_confirm(),
         )
     }
 
-    fn show_wait_text(text: TString<'static>) -> Result<impl LayoutMaybeTrace, Error> {
-        Ok(RootComponent::new(
-            Paragraph::new(&theme::TEXT_NORMAL, text).into_paragraphs(),
-        ))
-    }
-
     fn show_warning(
-        title: TString<'static>,
+        title: Option<TString<'static>>,
         button: TString<'static>,
         value: TString<'static>,
         description: TString<'static>,
         allow_cancel: bool,
-        _danger: bool,
+        danger: bool,
     ) -> Result<Gc<LayoutObj>, Error> {
         let icon = BlendedImage::new(
             theme::IMAGE_BG_OCTAGON,
@@ -1296,13 +1243,16 @@ impl FirmwareUI for UIBolt {
             theme::FG,
             theme::BG,
         );
+        if danger && title.is_none() {
+            // Disallow showing "dangerous" warning with no header.
+            return Err(Error::ValueError(c"Non-empty title is required"));
+        }
+
         new_show_modal(
             title,
             value,
             description,
-            button,
-            allow_cancel,
-            0,
+            ModalButtons::new(button, allow_cancel, 0).force_icons(),
             icon,
             theme::button_reset(),
         )
@@ -1317,29 +1267,57 @@ impl FirmwareUI for UIBolt {
     }
 }
 
+enum ModalButtons {
+    /// Will be closed from the outside or layout will be discarded after first
+    /// paint.
+    NoButtons,
+    /// No buttons, will close after timeout.
+    NoButtonsTimeout(u32),
+    /// Single button with text.
+    ConfirmText(TString<'static>),
+    /// Two buttons with an icon.
+    CancelAndConfirm,
+    /// Cancel button has icon, confirm has text.
+    CancelAndText(TString<'static>),
+}
+
+impl ModalButtons {
+    fn new(button: TString<'static>, allow_cancel: bool, time_ms: u32) -> Self {
+        if button.is_empty() && time_ms == 0 {
+            Self::NoButtons
+        } else if button.is_empty() && time_ms > 0 {
+            Self::NoButtonsTimeout(time_ms)
+        } else if allow_cancel {
+            Self::CancelAndText(button)
+        } else {
+            Self::ConfirmText(button)
+        }
+    }
+
+    fn force_icons(self) -> Self {
+        match self {
+            Self::CancelAndText(_) => Self::CancelAndConfirm,
+            x => x,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn new_show_modal(
-    title: TString<'static>,
+    title: Option<TString<'static>>,
     value: TString<'static>,
     description: TString<'static>,
-    button: TString<'static>,
-    allow_cancel: bool,
-    time_ms: u32,
+    buttons: ModalButtons,
     icon: BlendedImage,
     button_style: ButtonStyleSheet,
 ) -> Result<Gc<LayoutObj>, Error> {
-    let no_buttons = button.is_empty();
-    let obj = if no_buttons && time_ms == 0 {
-        // No buttons and no timer, used when we only want to draw the dialog once and
-        // then throw away the layout object.
-        LayoutObj::new(
+    let obj = match buttons {
+        ModalButtons::NoButtons => LayoutObj::new(
             IconDialog::new(icon, title, Empty)
                 .with_value(value)
                 .with_description(description),
-        )?
-    } else if no_buttons && time_ms > 0 {
-        // Timeout, no buttons.
-        LayoutObj::new(
+        )?,
+        ModalButtons::NoButtonsTimeout(time_ms) => LayoutObj::new(
             IconDialog::new(
                 icon,
                 title,
@@ -1347,37 +1325,50 @@ fn new_show_modal(
             )
             .with_value(value)
             .with_description(description),
-        )?
-    } else if allow_cancel {
-        // Two buttons.
-        LayoutObj::new(
-            IconDialog::new(
-                icon,
-                title,
-                Button::cancel_confirm(
-                    Button::with_icon(theme::ICON_CANCEL),
-                    Button::with_text(button).styled(button_style),
-                    false,
-                ),
+        )?,
+        // The button variants are paginated: the icon stays visible on all
+        // pages and only the text is paginated by `ButtonPage`. The `Border`
+        // keeps the whole dialog offset from the screen edges as before. The
+        // text is vertically centered, so like the non-paginated `IconDialog`
+        // it may span all the way down to the buttons.
+        ModalButtons::CancelAndConfirm => LayoutObj::new(Border::new(
+            theme::borders(),
+            ButtonPage::new(
+                IconDialog::new_paginated(icon, title)
+                    .with_value(value)
+                    .with_description(description),
+                theme::BG,
             )
-            .with_value(value)
-            .with_description(description),
-        )?
-    } else {
-        // Single button.
-        LayoutObj::new(
-            IconDialog::new(
-                icon,
-                title,
-                theme::button_bar(Button::with_text(button).styled(button_style).map(|msg| {
-                    (matches!(msg, ButtonMsg::Clicked)).then(|| CancelConfirmMsg::Confirmed)
-                })),
+            .without_content_spacing()
+            .with_cancel_confirm(None, None)
+            .with_confirm_style(button_style),
+        ))?,
+        ModalButtons::CancelAndText(text) => LayoutObj::new(Border::new(
+            theme::borders(),
+            ButtonPage::new(
+                IconDialog::new_paginated(icon, title)
+                    .with_value(value)
+                    .with_description(description),
+                theme::BG,
             )
-            .with_value(value)
-            .with_description(description),
-        )?
+            .without_content_spacing()
+            .with_cancel_confirm(None, Some(text))
+            .with_confirm_style(button_style),
+        ))?,
+        ModalButtons::ConfirmText(text) => LayoutObj::new(Border::new(
+            theme::borders(),
+            ButtonPage::new(
+                IconDialog::new_paginated(icon, title)
+                    .with_value(value)
+                    .with_description(description),
+                theme::BG,
+            )
+            .without_content_spacing()
+            .with_cancel_confirm(None, Some(text))
+            .without_cancel()
+            .with_confirm_style(button_style),
+        ))?,
     };
-
     Ok(obj)
 }
 
@@ -1496,15 +1487,12 @@ impl ConfirmValue {
 mod tests {
     use serde_json;
 
-    use crate::{
-        trace::tests::trace,
-        ui::{
-            component::{text::op::OpTextLayout, Component},
-            geometry::Rect,
-        },
-    };
-
-    use super::{super::constant, *};
+    use super::super::constant;
+    use super::*;
+    use crate::trace::tests::trace;
+    use crate::ui::component::text::op::OpTextLayout;
+    use crate::ui::component::Component;
+    use crate::ui::geometry::Rect;
 
     const SCREEN: Rect = constant::screen().inset(theme::borders());
 

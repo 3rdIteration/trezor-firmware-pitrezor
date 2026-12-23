@@ -5,15 +5,9 @@ import json
 import logging
 import re
 from collections import OrderedDict, defaultdict
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
-from typing import Dict  # for python38 support, must be used in type aliases
-from typing import List  # for python38 support, must be used in type aliases
-from typing import Any, Callable, Iterable, Iterator, cast
-
-from typing_extensions import (  # for python37 support, is not present in typing there
-    Literal,
-    TypedDict,
-)
+from typing import Any, Literal, TypedDict, cast
 
 try:
     import requests
@@ -31,9 +25,9 @@ class SupportItemVersion(TypedDict):
     unsupported: dict[str, str]
 
 
-SupportData = Dict[str, SupportItemVersion]
-SupportInfoItem = Dict[str, Literal[False] ]
-SupportInfo = Dict[str, SupportInfoItem]
+SupportData = dict[str, SupportItemVersion]
+SupportInfoItem = dict[str, Literal[False] | str]
+SupportInfo = dict[str, SupportInfoItem]
 
 
 class Coin(TypedDict):
@@ -92,9 +86,6 @@ class Coin(TypedDict):
     address_bytes: bytes
     dup_key_nontoken: bool
 
-    # Special NEM fields
-    ticker: str
-
     # Fields that are being created
     unsupported: bool
     duplicate: bool
@@ -107,8 +98,8 @@ class Coin(TypedDict):
     bitcore: list[str]
 
 
-Coins = List[Coin]
-CoinBuckets = Dict[str, Coins]
+Coins = list[Coin]
+CoinBuckets = dict[str, Coins]
 
 
 class FidoApp(TypedDict):
@@ -124,7 +115,7 @@ class FidoApp(TypedDict):
     icon: str
 
 
-FidoApps = List[FidoApp]
+FidoApps = list[FidoApp]
 
 
 def load_json(*path: str | Path) -> Any:
@@ -138,20 +129,19 @@ def load_json(*path: str | Path) -> Any:
 
 
 def get_btc_testnet_status(name: str) -> bool:
-    return any((mark in name.lower()) for mark in ("testnet", "regtest"))
+    return any((mark in name.lower()) for mark in ("testnet", "regtest", "signet"))
 
 
 # ====== CoinsInfo ======
 
 
-class CoinsInfo(Dict[str, Coins]):
+class CoinsInfo(dict[str, Coins]):
     """Collection of information about all known kinds of coins.
 
     It contains the following lists:
     `bitcoin` for btc-like coins,
     `eth` for ethereum networks,
     `erc20` for ERC20 tokens,
-    `nem` for NEM mosaics,
     `misc` for other networks.
 
     Accessible as a dict or by attribute: `info["misc"] == info.misc`
@@ -245,8 +235,6 @@ BTC_CHECKS = [
         choice=[
             "secp256k1",
             "secp256k1_decred",
-            "secp256k1_groestl",
-            "secp256k1_smart",
         ],
     ),
     check_key("address_type", int),
@@ -380,19 +368,6 @@ def _load_builtin_erc20_tokens() -> Coins:
             all_tokens.append(cast(Coin, token))
 
     return all_tokens
-
-
-def _load_nem_mosaics() -> Coins:
-    """Loads NEM mosaics from `nem/nem_mosaics.json`"""
-    mosaics: Coins = load_json("nem/nem_mosaics.json")
-    for mosaic in mosaics:
-        shortcut = mosaic["ticker"].strip()
-        mosaic.update(
-            shortcut=shortcut,
-            key=f"nem:{shortcut}",
-            is_testnet=False,
-        )
-    return mosaics
 
 
 def _load_misc() -> Coins:
@@ -590,7 +565,7 @@ def fill_blockchain_links(all_coins: CoinsInfo) -> None:
 
 
 def _btc_sort_key(coin: Coin) -> str:
-    if coin["name"] in ("Bitcoin", "Testnet", "Regtest"):
+    if coin["name"] in ("Bitcoin", "Testnet", "Regtest", "Signet"):
         return "000000" + coin["name"]
     else:
         return coin["name"]
@@ -601,14 +576,12 @@ def collect_coin_info() -> CoinsInfo:
     `coins` for btc-like coins,
     `eth` for ethereum networks,
     `erc20` for ERC20 tokens,
-    `nem` for NEM mosaics,
     `misc` for other networks.
     """
     all_coins = CoinsInfo(
         bitcoin=_load_btc_coins(),
         eth=_load_builtin_ethereum_networks(),
         erc20=_load_builtin_erc20_tokens(),
-        nem=_load_nem_mosaics(),
         misc=_load_misc(),
     )
 
@@ -624,9 +597,6 @@ def sort_coin_infos(all_coins: CoinsInfo) -> None:
     for k, coins in all_coins.items():
         if k == "bitcoin":
             coins.sort(key=_btc_sort_key)
-        elif k == "nem":
-            # do not sort nem
-            pass
         elif k == "eth":
             # sort ethereum networks by chain_id
             coins.sort(key=lambda c: c["chain_id"])

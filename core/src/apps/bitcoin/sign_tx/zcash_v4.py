@@ -10,7 +10,7 @@ from .bitcoinlike import Bitcoinlike
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
-    from typing import Sequence
+    from collections.abc import Sequence
 
     from trezor.messages import PrevTx, SignTx, TxInput, TxOutput
 
@@ -51,7 +51,7 @@ class Zip243SigHasher:
         coin: CoinInfo,
         hash_type: int,
     ) -> bytes:
-        import ustruct as struct
+        import struct
 
         from ..scripts import write_bip143_script_code_prefixed
         from ..writers import get_tx_hash, write_bytes_fixed
@@ -153,7 +153,7 @@ class ZcashV4(Bitcoinlike):
             write_compact_size(serialized_tx, 0)  # nShieldedOutput
             write_compact_size(serialized_tx, 0)  # nJoinSplit
 
-        await helpers.request_tx_finish(self.tx_req)
+        helpers.request_tx_finish(self.tx_req)
 
     async def sign_nonsegwit_input(self, i_sign: int) -> None:
         await self.sign_nonsegwit_bip143_input(i_sign)

@@ -49,8 +49,9 @@ secbool codec_parse_header(const uint8_t *buf, uint16_t *msg_id,
   if (buf[0] != '?' || buf[1] != '#' || buf[2] != '#') {
     return secfalse;
   }
-  *msg_id = (buf[3] << 8) + buf[4];
-  *msg_size = (buf[5] << 24) + (buf[6] << 16) + (buf[7] << 8) + buf[8];
+  *msg_id = ((uint16_t)buf[3] << 8) | buf[4];
+  *msg_size = ((uint32_t)buf[5] << 24) | ((uint32_t)buf[6] << 16) |
+              ((uint32_t)buf[7] << 8) | buf[8];
   return sectrue;
 }
 
@@ -110,8 +111,7 @@ secbool codec_send_msg(wire_iface_t *iface, uint16_t msg_id,
   pb_ostream_t sizestream = {.callback = NULL,
                              .state = NULL,
                              .max_size = SIZE_MAX,
-                             .bytes_written = 0,
-                             .errmsg = NULL};
+                             .bytes_written = 0};
   if (!pb_encode(&sizestream, fields, msg)) {
     return secfalse;
   }
@@ -137,8 +137,7 @@ secbool codec_send_msg(wire_iface_t *iface, uint16_t msg_id,
   pb_ostream_t stream = {.callback = &write,
                          .state = &state,
                          .max_size = SIZE_MAX,
-                         .bytes_written = 0,
-                         .errmsg = NULL};
+                         .bytes_written = 0};
 
   if (!pb_encode(&stream, fields, msg)) {
     return secfalse;
@@ -152,7 +151,7 @@ static void read_retry(wire_iface_t *iface, uint8_t *buf) {
 
   for (int retry = 0;; retry++) {
     int r = iface->read(buf, packet_size);
-    if (r != packet_size) {  // reading failed
+    if (r < 0 || (size_t)r != packet_size) {  // reading failed
       if (r == 0 && retry < 10) {
         // only timeout => let's try again
         continue;
@@ -169,6 +168,10 @@ static bool read(pb_istream_t *stream, uint8_t *buf, size_t count) {
   packet_read_state_t *state = (packet_read_state_t *)(stream->state);
 
   size_t packet_size = state->iface->rx_packet_size;
+
+  if (packet_size <= MSG_HEADER2_LEN) {
+    return false;
+  }
 
   size_t read = 0;
   // while we have data left
@@ -204,10 +207,8 @@ secbool codec_recv_message(wire_iface_t *iface, uint32_t msg_size, uint8_t *buf,
   packet_read_state_t state = {
       .iface = iface, .packet_pos = MSG_HEADER1_LEN, .buf = buf};
 
-  pb_istream_t stream = {.callback = &read,
-                         .state = &state,
-                         .bytes_left = msg_size,
-                         .errmsg = NULL};
+  pb_istream_t stream = {
+      .callback = &read, .state = &state, .bytes_left = msg_size};
 
   if (!pb_decode_noinit(&stream, fields, msg)) {
     return secfalse;
@@ -224,12 +225,17 @@ void codec_flush(wire_iface_t *iface, uint32_t msg_size, uint8_t *buf) {
 
   size_t packet_size = iface->rx_packet_size;
 
+  if (packet_size <= MSG_HEADER1_LEN) {
+    return;
+  }
+
   if (msg_size > (packet_size - MSG_HEADER1_LEN)) {
     // calculate how many blocks need to be read to drain the message (rounded
-    // up to not leave any behind)
-    remaining_chunks = (msg_size - (packet_size - MSG_HEADER1_LEN) +
-                        ((packet_size - MSG_HEADER2_LEN) - 1)) /
-                       (packet_size - MSG_HEADER2_LEN);
+    // up to not leave any behind); use uint64_t to avoid 32-bit wrap for large
+    // attacker-supplied msg_size values
+    uint64_t num = (uint64_t)msg_size - (packet_size - MSG_HEADER1_LEN) +
+                   (packet_size - MSG_HEADER2_LEN - 1);
+    remaining_chunks = (int)(num / (packet_size - MSG_HEADER2_LEN));
   }
 
   for (int i = 0; i < remaining_chunks; i++) {

@@ -3,23 +3,20 @@ pub mod font;
 pub mod image;
 pub mod toif;
 
-use super::geometry::{Offset, Point, Rect};
-
-#[cfg(feature = "backlight")]
-use crate::{time::Duration, trezorhal::time};
-
-use crate::{strutil::TString, trezorhal::display};
-
-#[cfg(feature = "backlight")]
-use crate::ui::lerp::Lerp;
-
-#[cfg(feature = "backlight")]
-use crate::{time::Stopwatch, ui::util::animation_disabled};
-
-// Reexports
-pub use crate::ui::display::toif::Icon;
 pub use color::Color;
 pub use font::{Font, Glyph, GlyphMetrics};
+#[cfg(feature = "backlight")]
+use sys::time::{sleep, Duration};
+
+use super::geometry::{Offset, Point, Rect};
+use crate::strutil::TString;
+use crate::trezorhal::display;
+// Reexports
+pub use crate::ui::display::toif::Icon;
+#[cfg(feature = "backlight")]
+use crate::ui::lerp::Lerp;
+#[cfg(feature = "backlight")]
+use crate::{time::Stopwatch, ui::util::animation_disabled};
 
 pub const LOADER_MIN: u16 = 0;
 pub const LOADER_MAX: u16 = 1000;
@@ -59,7 +56,7 @@ pub fn fade_backlight_duration(target: u8, duration_ms: u32) {
         }
         let val = u8::lerp(current, target, elapsed / duration);
         set_backlight(val);
-        time::sleep(Duration::from_millis(1));
+        sleep(Duration::from_millis(1));
     }
     //account for imprecise rounding
     set_backlight(target);
@@ -122,7 +119,7 @@ pub fn sync() {
 }
 
 pub fn refresh() {
-    #[cfg(feature = "ui_debug_overlay")]
+    #[cfg(feature = "debuglink")]
     if display::is_recording() {
         display::record_screen();
     }

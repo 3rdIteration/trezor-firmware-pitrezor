@@ -110,6 +110,11 @@ static bool is_enabled(const ble_driver_t *drv) {
 
 bool ble_init(void) {
   ble_driver_t *drv = &g_ble_driver;
+
+  if (drv->initialized) {
+    return true;
+  }
+
   memset(drv, 0, sizeof(*drv));
   sock_init(&drv->data_sock);
   sock_init(&drv->event_sock);
@@ -213,8 +218,22 @@ bool ble_enter_pairing_mode(const uint8_t *name, size_t name_len) {
   if (!drv->initialized) {
     return false;
   }
+
+  if (name_len > BLE_ADV_NAME_LEN) {
+    return false;
+  }
+
+  if (name == NULL && name_len > 0) {
+    return false;
+  }
+
   drv->mode_current = BLE_MODE_PAIRING;
-  memcpy(drv->adv_name, name, MIN(name_len, BLE_ADV_NAME_LEN));
+
+  if (name != NULL && name_len > 0) {
+    memset(drv->adv_name, 0, sizeof(drv->adv_name));
+    memcpy(drv->adv_name, name, name_len);
+  }
+
   return send_to_emu('p');
 }
 
@@ -282,7 +301,7 @@ bool ble_get_event(ble_event_t *event) {
   ssize_t r = sock_recvfrom(&drv->event_sock, buf, sizeof(buf));
   if (r <= 0) {
     return false;
-  } else if (r > sizeof(ble_event_t)) {
+  } else if ((size_t)r > sizeof(ble_event_t)) {
     LOG_ERR("event packet too long: %zd", r);
     return false;
   }
@@ -361,6 +380,14 @@ void ble_get_state(ble_state_t *state) {
 void ble_set_name(const uint8_t *name, size_t len) {
   ble_driver_t *drv = &g_ble_driver;
 
+  if (!drv->initialized) {
+    return;
+  }
+
+  if (len > BLE_ADV_NAME_LEN) {
+    return;
+  }
+
   memcpy(drv->adv_name, name, MIN(len, BLE_ADV_NAME_LEN));
 }
 
@@ -395,6 +422,11 @@ bool ble_write(const uint8_t *data, uint16_t len) {
     return false;
   }
 
+  if (len > BLE_TX_PACKET_SIZE) {
+    // the hardware driver rejects these, do not let the emulator diverge
+    return false;
+  }
+
   if (!drv->connected) {
     LOG_ERR("ble_write while disconnected");
     return false;
@@ -421,10 +453,17 @@ uint32_t ble_read(uint8_t *data, uint16_t max_len) {
 
   if (!drv->connected) {
     LOG_ERR("ble_read while disconnected");
-    return false;
+    return 0;
   }
 
-  uint8_t buf[max_len] = {};
+  // A datagram is consumed whole, so a caller that cannot take a full packet
+  // has to be refused before the read - otherwise the remainder is discarded.
+  // The hardware driver rejects these for the same reason.
+  if (max_len < BLE_RX_PACKET_SIZE) {
+    return 0;
+  }
+
+  uint8_t buf[BLE_RX_PACKET_SIZE] = {0};
   ssize_t r = sock_recvfrom(&drv->data_sock, buf, sizeof(buf));
   if (r <= 0) {
     return 0;

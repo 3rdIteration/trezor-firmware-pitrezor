@@ -1,31 +1,22 @@
-use crate::{
-    error,
-    micropython::{gc::Gc, list::List},
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{
-            paginated::Paginate as _,
-            swipe_detect::SwipeSettings,
-            text::paragraphs::{Paragraph, Paragraphs},
-            EventCtx,
-        },
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow, SwipePage,
-        },
-        geometry::Direction,
-    },
-};
-
-use super::super::{
-    component::{
-        FidoCredential, Footer, Frame, PagedVerticalMenu, PromptScreen, SwipeContent, VerticalMenu,
-    },
-    theme,
-};
-
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use super::super::component::{
+    FidoCredential, Footer, Frame, Header, PagedVerticalMenu, PromptScreen, SwipeContent,
+    VerticalMenu,
+};
+use super::super::theme;
+use crate::micropython::gc::Gc;
+use crate::micropython::list::List;
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::paginated::Paginate as _;
+use crate::ui::component::swipe_detect::SwipeSettings;
+use crate::ui::component::text::paragraphs::{Paragraph, Paragraphs};
+use crate::ui::component::EventCtx;
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow, SwipePage};
+use crate::ui::geometry::Direction;
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub enum ConfirmFido {
@@ -97,19 +88,19 @@ pub fn new_confirm_fido(
     app_name: TString<'static>,
     icon_name: Option<TString<'static>>,
     accounts: Gc<List>,
-) -> Result<SwipeFlow, error::Error> {
+) -> Result<SwipeFlow, Error> {
     let num_accounts = accounts.len();
     SINGLE_CRED.store(num_accounts <= 1, Ordering::Relaxed);
     CRED_SELECTED.store(0, Ordering::Relaxed);
 
-    let content_intro = Frame::left_aligned(
-        title,
+    let header = Header::left_aligned(title).with_menu_button();
+    let content_intro = Frame::with_header(
+        header,
         SwipeContent::new(Paragraphs::new(Paragraph::new::<TString>(
             &theme::TEXT_MAIN_GREY_LIGHT,
             TR::fido__select_intro.into(),
         ))),
     )
-    .with_menu_button()
     .with_swipeup_footer(None)
     .map_to_button_msg();
 
@@ -123,15 +114,16 @@ pub fn new_confirm_fido(
             .unwrap_or_else(|_| TString::from_str("-"))
     };
 
-    let content_choose_credential = Frame::left_aligned(
-        TR::fido__title_select_credential.into(),
+    let header = Header::left_aligned(TR::fido__title_select_credential.into())
+        .with_subtitle(TR::fido__title_for_authentication.into())
+        .with_menu_button();
+    let content_choose_credential = Frame::with_header(
+        header,
         SwipeContent::new(SwipePage::vertical(PagedVerticalMenu::new(
             num_accounts,
             label_fn,
         ))),
     )
-    .with_subtitle(TR::fido__title_for_authentication.into())
-    .with_menu_button()
     .with_footer_page_hint(
         TR::fido__more_credentials.into(),
         TR::buttons__go_back.into(),
@@ -148,29 +140,29 @@ pub fn new_confirm_fido(
         let account = unwrap!(accounts.get(current));
         account.try_into().unwrap_or_else(|_| TString::from_str(""))
     };
-    let content_details = Frame::left_aligned(
-        TR::fido__title_credential_details.into(),
+    let header = Header::left_aligned(TR::fido__title_credential_details.into());
+    let header = if single_cred() {
+        header.with_menu_button()
+    } else {
+        header.with_cancel_button()
+    };
+    let content_details = Frame::with_header(
+        header,
         SwipeContent::new(FidoCredential::new(icon_name, app_name, get_account)),
     )
-    .with_swipeup_footer(Some(title));
-    let content_details = if single_cred() {
-        content_details.with_menu_button()
-    } else {
-        content_details.with_cancel_button()
-    }
+    .with_swipeup_footer(Some(title))
     .map_to_button_msg();
 
-    let content_tap = Frame::left_aligned(title, PromptScreen::new_tap_to_confirm())
-        .with_menu_button()
+    let header = Header::left_aligned(title).with_menu_button();
+    let content_tap = Frame::with_header(header, PromptScreen::new_tap_to_confirm())
         .with_footer(TR::instructions__tap_to_confirm.into(), None)
         .with_swipe(Direction::Down, SwipeSettings::Default)
         .map(super::util::map_to_confirm);
 
-    let content_menu = Frame::left_aligned(
-        "".into(),
+    let content_menu = Frame::with_header(
+        Header::left_aligned("".into()).with_cancel_button(),
         VerticalMenu::empty().cancel_item(TR::buttons__cancel.into()),
     )
-    .with_cancel_button()
     .map(super::util::map_to_choice);
 
     let initial_page = if single_cred() {
@@ -178,7 +170,7 @@ pub fn new_confirm_fido(
     } else {
         &ConfirmFido::Intro
     };
-    let mut flow = SwipeFlow::new(initial_page)?;
+    let mut flow = SwipeFlow::new(initial_page);
     flow.add_page(&ConfirmFido::Intro, content_intro)?
         .add_page(&ConfirmFido::ChooseCredential, content_choose_credential)?
         .add_page(&ConfirmFido::Details, content_details)?

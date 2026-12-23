@@ -5,7 +5,6 @@ from trezor.crypto.curve import curve25519
 
 
 class TestCryptoCurve25519(unittest.TestCase):
-
     vectors = [
         (
             "38c9d9b17911de26ed812f5cc19c0029e8d016bcbc6078bc9db2af33f1761e4a",
@@ -22,8 +21,8 @@ class TestCryptoCurve25519(unittest.TestCase):
 
     def test_multiply(self):
         for sk, pk, session in self.vectors:
-            session2 = curve25519.multiply(unhexlify(sk), unhexlify(pk))
-            self.assertEqual(session2, unhexlify(session))
+            session2 = curve25519.multiply(bytes.fromhex(sk), bytes.fromhex(pk))
+            self.assertEqual(session2, bytes.fromhex(session))
 
     def test_multiply_random(self):
         for _ in range(100):

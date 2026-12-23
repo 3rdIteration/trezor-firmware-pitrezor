@@ -2,7 +2,6 @@
  * This file is part of the Trezor project, https://trezor.io/
  *
  * Copyright (C) 2017 Saleem Rashid <trezor@saleemrashid.com>
- * Modified Copyright (C) 2018-2025 Yannick Heneault <yheneaul@gmail.com>
  *
  * This library is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as published by
@@ -20,15 +19,14 @@
 
 #include "oled.h"
 
-#include <SDL.h>
-
-#ifdef PIZERO
-#include "pizero/pizero.h"
-#endif
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 static SDL_Renderer *renderer = NULL;
 static SDL_Texture *texture = NULL;
-static SDL_Rect dstrect;
+static SDL_FRect dstrect;
 
 #define ENV_OLED_FULLSCREEN "TREZOR_OLED_FULLSCREEN"
 #define ENV_OLED_SCALE "TREZOR_OLED_SCALE"
@@ -54,7 +52,7 @@ static int emulatorScale(void) {
 }
 
 void oledInit(void) {
-  if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+  if (!SDL_Init(SDL_INIT_VIDEO)) {
     fprintf(stderr, "Failed to initialize SDL: %s\n", SDL_GetError());
     exit(1);
   }
@@ -63,50 +61,82 @@ void oledInit(void) {
   int scale = emulatorScale();
   int fullscreen = emulatorFullscreen();
 
-  SDL_Window *window = SDL_CreateWindow(
-      "Trezor^emu", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
-      OLED_WIDTH * scale, OLED_HEIGHT * scale,
-      fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+  SDL_Window *window = NULL;
+
+  // SDL3 renderer creation can fail on Wayland.
+  // On failure falls back to X11 via XWayland.
+  for (int attempt = 1; attempt <= 2; attempt++) {
+    if (attempt == 2) {
+      // Second attempt: tear down Wayland, reinit with X11
+      fprintf(stderr, "Renderer failed on Wayland (%s), retrying with X11\n",
+              SDL_GetError());
+      SDL_DestroyWindow(window);
+      window = NULL;
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
+
+      SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "x11", SDL_HINT_OVERRIDE);
+      if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+        fprintf(stderr, "Failed to initialize SDL with X11: %s\n",
+                SDL_GetError());
+        exit(1);
+      }
+    }
+
+    window =
+        SDL_CreateWindow("Trezor^emu", OLED_WIDTH * scale, OLED_HEIGHT * scale,
+                         fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
+    if (window == NULL) {
+      break;
+    }
+
+    renderer = SDL_CreateRenderer(window, NULL);
+    if (renderer) {
+      break;  // success
+    }
+
+    // Retry if we're on Wayland and this is the first attempt
+    const char *video_driver = SDL_GetCurrentVideoDriver();
+    if (attempt == 1 && video_driver && strcmp(video_driver, "wayland") == 0) {
+      continue;  // try fallback with x11
+    }
+    break;  // no fallback possible
+  }
 
   if (window == NULL) {
     fprintf(stderr, "Failed to create window: %s\n", SDL_GetError());
     exit(1);
   }
 
-  renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_PRESENTVSYNC);
   if (!renderer) {
     fprintf(stderr, "Failed to create renderer: %s\n", SDL_GetError());
     exit(1);
   }
   if (fullscreen) {
-    SDL_DisplayMode current_mode;
-    if (SDL_GetCurrentDisplayMode(0, &current_mode) != 0) {
+    SDL_DisplayID display = SDL_GetPrimaryDisplay();
+    const SDL_DisplayMode *current_mode = SDL_GetCurrentDisplayMode(display);
+    if (!current_mode) {
       fprintf(stderr, "Failed to get current display mode: %s\n",
               SDL_GetError());
       exit(1);
     }
 
-    dstrect.x = (current_mode.w - OLED_WIDTH * scale) / 2;
-    dstrect.y = (current_mode.h - OLED_HEIGHT * scale) / 2;
+    dstrect.x = (current_mode->w - OLED_WIDTH * scale) / 2.0f;
+    dstrect.y = (current_mode->h - OLED_HEIGHT * scale) / 2.0f;
 
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
     SDL_RenderClear(renderer);
-    SDL_ShowCursor(SDL_DISABLE);
+    SDL_HideCursor();
   } else {
     dstrect.x = 0;
     dstrect.y = 0;
   }
 
-  dstrect.w = OLED_WIDTH * scale;
-  dstrect.h = OLED_HEIGHT * scale;
+  dstrect.w = (float)(OLED_WIDTH * scale);
+  dstrect.h = (float)(OLED_HEIGHT * scale);
 
   texture =
       SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
                         SDL_TEXTUREACCESS_STREAMING, OLED_WIDTH, OLED_HEIGHT);
-
-#ifdef PIZERO
-  pizeroInit();	
-#endif
 
   oledClear();
   oledRefresh();
@@ -131,12 +161,8 @@ void oledRefresh(void) {
   }
 
   SDL_UpdateTexture(texture, NULL, data, OLED_WIDTH * sizeof(uint32_t));
-  SDL_RenderCopy(renderer, texture, NULL, &dstrect);
+  SDL_RenderTexture(renderer, texture, NULL, &dstrect);
   SDL_RenderPresent(renderer);
-
-#ifdef PIZERO
-  pizeroRefresh(buffer);
-#endif
 
   /* Return it back */
   oledInvertDebugLink();
@@ -146,7 +172,7 @@ void emulatorPoll(void) {
   SDL_Event event;
 
   if (SDL_PollEvent(&event)) {
-    if (event.type == SDL_QUIT) {
+    if (event.type == SDL_EVENT_QUIT) {
       exit(1);
     }
   }

@@ -150,10 +150,10 @@ bool syslog_start_record(const log_source_t* source, log_level_t level) {
     irq_unlock(irq_key);
 #endif
 
-    int name_len = (int)MIN(source->name_len, INT32_MAX);
+    int name_len = (int)MIN(source->name_len, (size_t)INT32_MAX);
 
     dbg_console_printf("%s%" PRIu32 ".%03" PRIu32 " " ESC_COLOR_SOURCE
-                       "%*s" ESC_COLOR_NORMAL " %s ",
+                       "%.*s" ESC_COLOR_NORMAL " %s ",
                        eol, seconds, msec, name_len, source->name, level_str);
 
     return true;
@@ -266,33 +266,3 @@ void syslog_tsh_error(ts_t status, const char* file, int line) {
   syslog_printf(&source, LOG_LEVEL_ERR, "%s at %s:%d", ts_string(status), file,
                 line);
 }
-
-#ifdef TREZOR_PRODTEST
-
-#include <rtl/cli.h>
-
-static void prodtest_set_log_filter(cli_t* cli) {
-  const char* filter = cli_arg(cli, "filter");
-  size_t filter_len = strlen(filter);
-
-  if (filter_len == 0) {
-    cli_error_arg(cli, "Expecting filter string.");
-    return;
-  }
-
-  if (cli_arg_count(cli) > 1) {
-    cli_error_arg_count(cli);
-    return;
-  }
-
-  if (!syslog_set_filter(filter, filter_len)) {
-    cli_error(cli, CLI_ERROR, "Failed to set log filter.");
-  }
-
-  cli_ok(cli, "");
-}
-
-PRODTEST_CLI_CMD(.name = "log-filter", .func = prodtest_set_log_filter,
-                 .info = "Set logging filter", .args = "<filter>");
-
-#endif  // TREZOR_PRODTEST

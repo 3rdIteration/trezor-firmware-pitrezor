@@ -1,26 +1,17 @@
 pub mod backlight;
 pub mod bootloader;
 
-use crate::{
-    time::ShortDuration,
-    ui::{
-        component::{
-            text::{
-                layout::Chunks, paragraphs::PARAGRAPH_BOTTOM_SPACE, LineBreaking, PageBreaking,
-                TextStyle,
-            },
-            FixedHeightBar,
-        },
-        display::Color,
-        geometry::{Insets, Offset},
-        util::{include_icon, include_res},
-    },
-};
+use sys::time::ShortDuration;
 
-use super::{
-    component::{ButtonStyle, ButtonStyleSheet, LoaderStyle, LoaderStyleSheet, ResultStyle},
-    fonts,
-};
+use super::component::{ButtonStyle, ButtonStyleSheet, LoaderStyle, LoaderStyleSheet, ResultStyle};
+use super::fonts;
+use crate::ui::component::text::layout::Chunks;
+use crate::ui::component::text::paragraphs::PARAGRAPH_BOTTOM_SPACE;
+use crate::ui::component::text::{LineBreaking, PageBreaking, TextStyle};
+use crate::ui::component::FixedHeightBar;
+use crate::ui::display::Color;
+use crate::ui::geometry::{Insets, Offset};
+use crate::ui::util::{include_icon, include_res};
 
 pub const ERASE_HOLD_DURATION: ShortDuration = ShortDuration::from_millis(1500);
 
@@ -62,9 +53,11 @@ include_icon!(ICON_FORWARD, "layout_bolt/res/caret-right24.toif");
 include_icon!(ICON_UP, "layout_bolt/res/caret-up24.toif");
 include_icon!(ICON_DOWN, "layout_bolt/res/caret-down24.toif");
 include_icon!(ICON_CLICK, "layout_bolt/res/finger24.toif");
+include_icon!(ICON_EYE, "layout_bolt/res/eye24.toif");
 
 include_icon!(ICON_CORNER_CANCEL, "layout_bolt/res/x32.toif");
 include_icon!(ICON_CORNER_INFO, "layout_bolt/res/info32.toif");
+include_icon!(ICON_CORNER_MENU, "layout_bolt/res/menu32.toif");
 
 // Checklist symbols.
 include_icon!(ICON_LIST_CURRENT, "layout_bolt/res/arrow-right16.toif");
@@ -696,10 +689,6 @@ pub const fn borders() -> Insets {
 
 pub const fn borders_horizontal_scroll() -> Insets {
     Insets::new(6, 6, 0, 6)
-}
-
-pub const fn borders_notification() -> Insets {
-    Insets::new(48, 6, 6, 6)
 }
 
 pub const RESULT_ERROR: ResultStyle =

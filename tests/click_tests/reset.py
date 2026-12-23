@@ -1,11 +1,26 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 import re
 from typing import TYPE_CHECKING
 
 from shamir_mnemonic import shamir  # type: ignore
 
 from trezorlib.debuglink import LayoutType
-
-from .. import translations as TR
+from trezorlib.testing import translations as TR
 
 if TYPE_CHECKING:
     from trezorlib.debuglink import DebugLink
@@ -32,7 +47,12 @@ def confirm_new_wallet(debug: "DebugLink") -> None:
 
 
 def confirm_read(debug: "DebugLink", middle_r: bool = False) -> None:
-    if debug.layout_type in (LayoutType.Bolt, LayoutType.Eckhart):
+    if debug.layout_type is LayoutType.Bolt:
+        # long translations may not fit on a single page
+        for _ in range(debug.read_layout().page_count() - 1):
+            debug.swipe_up()
+        debug.click(debug.screen_buttons.ok())
+    elif debug.layout_type is LayoutType.Eckhart:
         debug.click(debug.screen_buttons.ok())
     elif debug.layout_type is LayoutType.Caesar:
         page_count = debug.read_layout().page_count()
@@ -56,7 +76,13 @@ def cancel_backup(
         debug.click(debug.screen_buttons.cancel())
         debug.click(debug.screen_buttons.cancel())
     elif debug.layout_type is LayoutType.Caesar:
-        debug.press_left()
+        if TR.backup__new_wallet_created in debug.read_layout().text_content():
+            # "Skip" from the menu
+            debug.press_left()
+            debug.button_actions.navigate_to_menu_item(0)
+        else:
+            debug.press_left()
+        # confirm skipping
         debug.press_left()
     elif debug.layout_type is LayoutType.Delizia:
         debug.click(debug.screen_buttons.menu())
@@ -92,10 +118,7 @@ def set_selection(debug: "DebugLink", diff: int) -> None:
 
         for _ in range(diff):
             debug.click(button)
-        if debug.layout_type in (LayoutType.Bolt, LayoutType.Eckhart):
-            debug.click(debug.screen_buttons.ok())
-        else:
-            debug.swipe_up()
+        debug.click(debug.screen_buttons.ok())
     elif debug.layout_type is LayoutType.Caesar:
         layout = debug.read_layout()
         if (

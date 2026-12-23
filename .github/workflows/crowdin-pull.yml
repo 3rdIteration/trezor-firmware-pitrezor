@@ -24,22 +24,24 @@ concurrency:
 
 jobs:
   crowdin-pull-and-pr:
-    if: github.ref_name == 'main'  # run only when dispatched from main
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # actions/checkout@v6.0.2
         with:
           submodules: recursive
 
       - name: Setup environment
-        uses: ./.github/actions/environment
+        uses: $/.github/actions/environment
+        with:
+          nix-dev-shell: default
 
       - name: Split en.json into per-layout files
-        run: nix-shell --run "uv run python core/translations/crowdin.py split"
+        run: $UV_RUN python core/translations/crowdin.py split
 
       - name: Download translations from Crowdin
-        uses: crowdin/github-action@v2
+        uses: crowdin/github-action@8818ff65bfc4322384f983ea37e3926948c11745  # crowdin/github-action@v2.15.0
         with:
           config: core/translations/crowdin.yml
           upload_sources: false
@@ -52,25 +54,29 @@ jobs:
           CROWDIN_PROJECT_ID: ${{ secrets.CROWDIN_PROJECT_ID }}
 
       - name: Merge translations
-        run: nix-shell --run "uv run python core/translations/crowdin.py merge"
+        run: $UV_RUN python core/translations/crowdin.py merge
 
       - name: Regenerate translation signatures
-        run: nix-shell --run "uv run make -C core translations"
+        run: $UV_RUN make -C core translations
 
       - name: Generate GitHub App token
         id: trezor-bot-token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3  # actions/create-github-app-token@v3.1.1
         with:
-          app-id: ${{ secrets.TREZOR_BOT_APP_ID }}
+          client-id: ${{ secrets.TREZOR_BOT_CLIENT_ID }}
           private-key: ${{ secrets.TREZOR_BOT_PRIVATE_KEY }}
 
       - name: Create PR
-        uses: peter-evans/create-pull-request@v8
+        uses: peter-evans/create-pull-request@c0f553fe549906ede9cf27b5156039d195d2ece0  # peter-evans/create-pull-request@v8.1.0
         with:
           token: ${{ steps.trezor-bot-token.outputs.token }}
-          commit-message: "chore(translations): sync Crowdin translations"
+          commit-message: |
+            chore(translations): sync Crowdin translations
+
+            [no changelog]
           title: "Crowdin translations update"
           body: "Automated update of translations pulled from Crowdin."
+          draft: true
           branch: ci/crowdin-sync-${{ github.ref_name }}-${{ github.run_id }}
           base: ${{ github.ref_name }}
           labels: translations

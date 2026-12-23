@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -35,12 +35,12 @@ EXTRA_GROUP_SHARE = [
 ]
 
 # secrets generated using model T
+SECRET_20 = "c2d2e26ad06023c60145f150abe2dd2b"
+SECRET_33 = "c41d5cf80fed71a008a3a0ae0458ff0c6d621b1a5522bccbfedbcfad87005c06"
+
 VECTORS = (
-    (MNEMONIC_SLIP39_ADVANCED_20, "c2d2e26ad06023c60145f150abe2dd2b"),
-    (
-        MNEMONIC_SLIP39_ADVANCED_33,
-        "c41d5cf80fed71a008a3a0ae0458ff0c6d621b1a5522bccbfedbcfad87005c06",
-    ),
+    pytest.param(MNEMONIC_SLIP39_ADVANCED_20, SECRET_20, id="20_words"),
+    pytest.param(MNEMONIC_SLIP39_ADVANCED_33, SECRET_33, id="33_words"),
 )
 
 
@@ -56,6 +56,7 @@ def _test_secret(
             pin_protection=False,
             passphrase_protection=False,
             label="label",
+            backup_method=messages.BackupMethod.Display,
         )
 
     assert session.features.initialized is True
@@ -80,7 +81,7 @@ def test_extra_share_entered(session: Session):
     _test_secret(
         session,
         shares=EXTRA_GROUP_SHARE + MNEMONIC_SLIP39_ADVANCED_20,
-        secret=VECTORS[0][1],
+        secret=SECRET_20,
     )
 
 
@@ -89,7 +90,12 @@ def test_abort(session: Session):
         IF = InputFlowSlip39AdvancedRecoveryAbort(session)
         client.set_input_flow(IF.get())
         with pytest.raises(exceptions.Cancelled):
-            device.recover(session, pin_protection=False, label="label")
+            device.recover(
+                session,
+                pin_protection=False,
+                label="label",
+                backup_method=messages.BackupMethod.Display,
+            )
         session.refresh_features()
         assert session.features.initialized is False
 
@@ -100,7 +106,12 @@ def test_noabort(session: Session):
             session, EXTRA_GROUP_SHARE + MNEMONIC_SLIP39_ADVANCED_20
         )
         client.set_input_flow(IF.get())
-        device.recover(session, pin_protection=False, label="label")
+        device.recover(
+            session,
+            pin_protection=False,
+            label="label",
+            backup_method=messages.BackupMethod.Display,
+        )
         session.refresh_features()
         assert session.features.initialized is True
 
@@ -118,7 +129,12 @@ def test_same_share(session: Session):
         )
         client.set_input_flow(IF.get())
         with pytest.raises(exceptions.Cancelled):
-            device.recover(session, pin_protection=False, label="label")
+            device.recover(
+                session,
+                pin_protection=False,
+                label="label",
+                backup_method=messages.BackupMethod.Display,
+            )
 
 
 def test_group_threshold_reached(session: Session):
@@ -133,4 +149,9 @@ def test_group_threshold_reached(session: Session):
         )
         client.set_input_flow(IF.get())
         with pytest.raises(exceptions.Cancelled):
-            device.recover(session, pin_protection=False, label="label")
+            device.recover(
+                session,
+                pin_protection=False,
+                label="label",
+                backup_method=messages.BackupMethod.Display,
+            )

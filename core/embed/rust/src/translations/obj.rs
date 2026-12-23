@@ -1,24 +1,27 @@
-use crate::{
-    error::Error,
-    io::InputStream,
-    micropython::{
-        buffer::get_buffer,
-        ffi,
-        macros::{
-            attr_tuple, obj_dict, obj_fn_0, obj_fn_1, obj_fn_2, obj_map, obj_module, obj_type,
-        },
-        map::Map,
-        module::Module,
-        obj::Obj,
-        qstr::Qstr,
-        simple_type::SimpleTypeObj,
-        typ::Type,
-        util,
-    },
-    trezorhal::translations,
-};
-
+use super::error::Error as TranslationsError;
 use super::translated_string::TranslatedString;
+use crate::io::InputStream;
+use crate::micropython::buffer::get_buffer;
+use crate::micropython::error::Error;
+use crate::micropython::exception::Exception;
+use crate::micropython::macros::{
+    attr_tuple, obj_dict, obj_fn_0, obj_fn_1, obj_fn_2, obj_map, obj_module, obj_type,
+};
+use crate::micropython::map::Map;
+use crate::micropython::module::Module;
+use crate::micropython::obj::Obj;
+use crate::micropython::qstr::{Attribute, Qstr};
+use crate::micropython::simple_type::SimpleTypeObj;
+use crate::micropython::typ::FullType;
+use crate::micropython::{ffi, util};
+use crate::trezorhal::translations;
+
+impl From<TranslationsError> for Error {
+    fn from(error: TranslationsError) -> Self {
+        let exc = Exception::new_with_arg(&util::EXTERNAL_DATA_ERROR, error.to_string());
+        Error::Exception(exc)
+    }
+}
 
 // SAFETY: Caller is supposed to be MicroPython, or copy MicroPython contracts
 // about the meaning of arguments.
@@ -29,8 +32,8 @@ unsafe extern "C" fn tr_attr_fn(_self_in: Obj, attr: ffi::qstr, dest: *mut Obj) 
             // Null destination would mean a `setattr`.
             return Err(Error::TypeError);
         }
-        let attr = Qstr::from_u16(attr as u16);
-        let result = if let Some(translation) = TranslatedString::from_qstr(attr) {
+        let attr = Attribute::from_raw(attr);
+        let result = if let Some(translation) = TranslatedString::from_attribute(attr) {
             translation.map_translated(|t| t.try_into())?
             // TODO fall back to English (which is static and can be converted
             // infallibly) if the allocation fails?
@@ -43,7 +46,7 @@ unsafe extern "C" fn tr_attr_fn(_self_in: Obj, attr: ffi::qstr, dest: *mut Obj) 
     unsafe { util::try_or_raise(block) }
 }
 
-static TR_TYPE: Type = obj_type! {
+static TR_TYPE: FullType = obj_type! {
     name: Qstr::MP_QSTR_TR,
     attr_fn: tr_attr_fn,
 };
@@ -51,15 +54,15 @@ static TR_TYPE: Type = obj_type! {
 static TR_OBJ: SimpleTypeObj = SimpleTypeObj::new(&TR_TYPE);
 
 fn make_translations_header(header: &super::blob::TranslationsHeader<'_>) -> Result<Obj, Error> {
-    let version_objs: [Obj; 4] = {
+    let version_tuple = {
         let v = header.version;
-        [v[0].into(), v[1].into(), v[2].into(), v[3].into()]
+        (v[0], v[1], v[2], v[3])
     };
     attr_tuple! {
         Qstr::MP_QSTR_language => header.language.try_into()?,
-        Qstr::MP_QSTR_version => util::new_tuple(&version_objs)?,
+        Qstr::MP_QSTR_version => version_tuple.try_into()?,
         Qstr::MP_QSTR_data_len => header.data_len.try_into()?,
-        Qstr::MP_QSTR_data_hash => header.data_hash.as_ref().try_into()?,
+        Qstr::MP_QSTR_data_hash => header.data_hash.as_slice().try_into()?,
         Qstr::MP_QSTR_total_len => header.total_len.try_into()?,
     }
 }
@@ -91,7 +94,7 @@ pub extern "C" fn translations_header_from_flash(_cls_in: Obj) -> Obj {
     unsafe { util::try_or_raise(block) }
 }
 
-static TRANSLATIONS_HEADER_TYPE: Type = obj_type! {
+static TRANSLATIONS_HEADER_TYPE: FullType = obj_type! {
     name: Qstr::MP_QSTR_TranslationsHeader,
     locals: &obj_dict!(obj_map! {
         Qstr::MP_QSTR_load_from_flash => obj_fn_1!(translations_header_from_flash).as_obj(),
@@ -161,6 +164,17 @@ extern "C" fn verify(data: Obj) -> Obj {
     unsafe { util::try_or_raise(block) }
 }
 
+extern "C" fn version_matches_firmware(translations_version: Obj, firmware_version: Obj) -> Obj {
+    let block = || {
+        let tver: [u8; 4] = util::iter_into_array(translations_version)?;
+        let fver: [u8; 4] = util::iter_into_array(firmware_version)?;
+        let matches = tver[..3] == fver[..3];
+        Ok(matches.into())
+    };
+
+    unsafe { util::try_or_raise(block) }
+}
+
 #[no_mangle]
 #[rustfmt::skip]
 pub static mp_module_trezortranslate: Module = obj_module! {
@@ -202,6 +216,10 @@ pub static mp_module_trezortranslate: Module = obj_module! {
     /// def verify(data: AnyBytes) -> None:
     ///     """Verify the translations blob."""
     Qstr::MP_QSTR_verify => obj_fn_1!(verify).as_obj(),
+
+    /// def version_matches_firmware(translations_version: tuple[int, int, int, int], firmware_version: tuple[int, int, int, int]) -> bool:
+    ///     """Returns true if translations version and firmware version are compatible."""
+    Qstr::MP_QSTR_version_matches_firmware => obj_fn_2!(version_matches_firmware).as_obj(),
 
     /// class TranslationsHeader:
     ///     """Metadata about the translations blob."""

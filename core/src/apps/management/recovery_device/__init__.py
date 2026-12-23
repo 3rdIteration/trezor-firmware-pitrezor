@@ -8,7 +8,14 @@ if TYPE_CHECKING:
 # List of RecoveryDevice fields that can be set when doing dry-run recovery.
 # All except `type` are allowed for T1 compatibility, but their values are ignored.
 # If set, `enforce_wordlist` must be True, because we do not support non-enforcing.
-DRY_RUN_ALLOWED_FIELDS = ("type", "word_count", "enforce_wordlist", "input_method")
+# `backup_method` allows choosing between different ways to input the shares (on Core devices).
+DRY_RUN_ALLOWED_FIELDS = (
+    "type",
+    "word_count",
+    "enforce_wordlist",
+    "input_method",
+    "backup_method",
+)
 
 
 async def recovery_device(msg: RecoveryDevice) -> Success:
@@ -43,9 +50,11 @@ async def recovery_device(msg: RecoveryDevice) -> Success:
         if storage_device.is_initialized():
             raise wire.UnexpectedMessage("Already initialized")
     elif recovery_type in (RecoveryType.DryRun, RecoveryType.UnlockRepeatedBackup):
-        if not storage_device.is_initialized():
-            raise wire.NotInitialized("Device is not initialized")
-        elif recovery_type is RecoveryType.DryRun:
+        from apps.common.seed import raise_if_not_initialized
+
+        raise_if_not_initialized()
+
+        if recovery_type is RecoveryType.DryRun:
             if storage_device.no_backup():
                 raise wire.ProcessError("Dry-run not available for seedless devices")
             elif storage_device.needs_backup() or storage_device.unfinished_backup():
@@ -70,7 +79,7 @@ async def recovery_device(msg: RecoveryDevice) -> Success:
     # --------------------------------------------------------
 
     if storage_recovery.is_in_progress():
-        return await recovery_process()
+        return await recovery_process(method=msg.backup_method)
 
     if recovery_type == RecoveryType.NormalRecovery:
         await confirm_reset_device(recovery=True)
@@ -105,4 +114,4 @@ async def recovery_device(msg: RecoveryDevice) -> Success:
 
     workflow.set_default(recovery_homescreen)
 
-    return await recovery_process()
+    return await recovery_process(method=msg.backup_method)

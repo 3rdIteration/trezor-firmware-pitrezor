@@ -1,3 +1,19 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 import secrets
 import time
 import typing as t
@@ -10,34 +26,27 @@ import typing_extensions as tx
 
 from tests.common import get_test_address
 from trezorlib import exceptions, protobuf
-from trezorlib.debuglink import TrezorTestContext as Client
+from trezorlib.debuglink import TrezorTestContext
 from trezorlib.messages import (
     ButtonAck,
     ButtonRequest,
     Cancel,
     Failure,
     FailureType,
-    ThpCodeEntryChallenge,
-    ThpCodeEntryCommitment,
-    ThpCodeEntryCpaceTrezor,
+    ThpCodeEntryCpaceHostTag,
     ThpCredentialRequest,
     ThpCredentialResponse,
     ThpEndRequest,
     ThpEndResponse,
-    ThpPairingMethod,
     ThpPairingRequest,
-    ThpSelectMethod,
 )
 from trezorlib.models import T2T1
-from trezorlib.thp import channel, curve25519, pairing
+from trezorlib.thp import channel, curve25519
 from trezorlib.thp.credentials import StaticCredential
+from trezorlib.thp.pairing import CodeEntry, ControllerLifecycle, QrCode
 
-from .connect import (
-    break_channel,
-    nfc_pairing,
-    prepare_channel_for_handshake,
-    prepare_channel_for_pairing,
-)
+from .common import LOW_ORDER_POINTS
+from .connect import break_channel, prepare_channel_for_pairing
 
 if t.TYPE_CHECKING:
     P = tx.ParamSpec("P")
@@ -45,6 +54,10 @@ if t.TYPE_CHECKING:
 MT = t.TypeVar("MT", bound=protobuf.MessageType)
 
 pytestmark = [pytest.mark.protocol("thp")]
+
+ignore_ephemeral_keypair_warning = pytest.mark.filterwarnings(
+    "ignore:One of ephemeral keypairs is already set. This is OK for testing, but should NEVER happen in production!"
+)
 
 
 @contextmanager
@@ -56,69 +69,65 @@ def deterministic_secrets() -> t.Generator[None, None, None]:
         yield
 
 
-def test_pairing_qr_code(client: Client) -> None:
-    if client.model != T2T1:
+def test_pairing_qr_code(test_ctx: TrezorTestContext) -> None:
+    if test_ctx.model != T2T1:
         pytest.xfail(reason="UI is implemented only for T2T1")
 
-    prepare_channel_for_pairing(client)
-    method = pairing.QrCode(client.pairing)
+    pairing = prepare_channel_for_pairing(test_ctx)
+    method = QrCode(pairing)
 
     # QR Code shown
 
     # Read code from "Trezor's display" using debuglink
 
-    pairing_info = client.debug.pairing_info(
-        thp_channel_id=client.channel.channel_id.to_bytes(2, "big")
+    pairing_info = test_ctx.debug.pairing_info(
+        thp_channel_id=pairing.channel.channel_id.to_bytes(2, "big")
     )
     code = pairing_info.code_qr_code
 
     # Compute tag for response
-    sha_ctx = sha256(client.channel.handshake_hash)
+    sha_ctx = sha256(pairing.channel.handshake_hash)
     assert code is not None
     sha_ctx.update(code)
     tag = sha_ctx.digest()
 
     method.send_qr_code(tag)
-    client.pairing.finish()
+    pairing.finish()
 
 
-@pytest.mark.filterwarnings(
-    "ignore:One of ephemeral keypairs is already set. This is OK for testing, but should NEVER happen in production!"
-)
+@ignore_ephemeral_keypair_warning
 @deterministic_secrets()
-def test_pairing_code_entry(client: Client) -> None:
-    prepare_channel_for_pairing(client, fixed_entropy=True)
-    method = pairing.CodeEntry(client.pairing)
+def test_pairing_code_entry(test_ctx: TrezorTestContext) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx, fixed_entropy=True)
+    method = CodeEntry(pairing)
 
     # Code Entry code shown
-    pairing_info = client.debug.pairing_info(
-        thp_channel_id=client.channel.channel_id.to_bytes(2, "big")
+    pairing_info = test_ctx.debug.pairing_info(
+        thp_channel_id=pairing.channel.channel_id.to_bytes(2, "big")
     )
     code = pairing_info.code_entry_code
     assert code is not None
     method.send_code(f"{code:06}")
 
-    client.pairing.finish()
+    pairing.finish()
 
 
-@pytest.mark.filterwarnings(
-    "ignore:One of ephemeral keypairs is already set. This is OK for testing, but should NEVER happen in production!"
-)
+@ignore_ephemeral_keypair_warning
 @deterministic_secrets()
-def test_pairing_code_entry_invalid_cpace_key(client: Client) -> None:
-    prepare_channel_for_pairing(client, fixed_entropy=True)
-    method = pairing.CodeEntry(client.pairing)
+def test_pairing_code_entry_invalid_cpace_key(test_ctx: TrezorTestContext) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx, fixed_entropy=True)
+    method = CodeEntry(pairing)
 
     # Code Entry code shown
-    pairing_info = client.debug.pairing_info(
-        thp_channel_id=client.channel.channel_id.to_bytes(2, "big")
+    pairing_info = test_ctx.debug.pairing_info(
+        thp_channel_id=pairing.channel.channel_id.to_bytes(2, "big")
     )
     code = pairing_info.code_entry_code
     assert code is not None
     code_str = f"{code:06}"
 
     invalid_msg = method._perform_cpace(code_str)
-    invalid_msg.cpace_host_public_key = b"\x00" * 32
+    invalid_msg.cpace_host_public_key = b"\x11" * 32
     method._perform_cpace = lambda code: invalid_msg
     with pytest.raises(
         exceptions.TrezorFailure, match="DataError: Unexpected Code Entry Tag"
@@ -126,17 +135,17 @@ def test_pairing_code_entry_invalid_cpace_key(client: Client) -> None:
         method.send_code(code_str)
 
 
-@pytest.mark.filterwarnings(
-    "ignore:One of ephemeral keypairs is already set. This is OK for testing, but should NEVER happen in production!"
-)
+@ignore_ephemeral_keypair_warning
 @deterministic_secrets()
-def test_pairing_code_entry_invalid_cpace_key_length(client: Client) -> None:
-    prepare_channel_for_pairing(client, fixed_entropy=True)
-    method = pairing.CodeEntry(client.pairing)
+def test_pairing_code_entry_invalid_cpace_key_length(
+    test_ctx: TrezorTestContext,
+) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx, fixed_entropy=True)
+    method = CodeEntry(pairing)
 
     # Code Entry code shown
-    pairing_info = client.debug.pairing_info(
-        thp_channel_id=client.channel.channel_id.to_bytes(2, "big")
+    pairing_info = test_ctx.debug.pairing_info(
+        thp_channel_id=pairing.channel.channel_id.to_bytes(2, "big")
     )
     code = pairing_info.code_entry_code
     assert code is not None
@@ -152,35 +161,46 @@ def test_pairing_code_entry_invalid_cpace_key_length(client: Client) -> None:
         method.send_code(code_str)
 
 
-@pytest.mark.filterwarnings(
-    "ignore:One of ephemeral keypairs is already set. This is OK for testing, but should NEVER happen in production!"
-)
+@ignore_ephemeral_keypair_warning
 @deterministic_secrets()
-def test_pairing_code_entry_cancel(client: Client) -> None:
-    prepare_channel_for_pairing(client, fixed_entropy=True)
-    client.pairing.start()
-    session = client.pairing.session
-    session.call(
-        ThpSelectMethod(selected_pairing_method=ThpPairingMethod.CodeEntry),
-        expect=ThpCodeEntryCommitment,
-    )
-    session.call(
-        ThpCodeEntryChallenge(challenge=secrets.token_bytes(16)),
-        expect=ThpCodeEntryCpaceTrezor,
-    )
+@pytest.mark.parametrize(
+    "key",
+    [
+        pytest.param(bytes.fromhex(point_hex), id=name)
+        for name, point_hex in LOW_ORDER_POINTS.items()
+    ],
+)
+def test_pairing_code_entry_forbbidden_cpace_key(
+    test_ctx: TrezorTestContext, key: bytes
+) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx, fixed_entropy=True)
+    method = CodeEntry(pairing)
+    attack_msg = ThpCodeEntryCpaceHostTag(cpace_host_public_key=key, tag=b"\x00" * 32)
+    method._perform_cpace = lambda code: attack_msg
+    with pytest.raises(
+        exceptions.TrezorFailure,
+        match="DataError: Invalid CPACE host public key",
+    ):
+        method.send_code("123456")
 
+
+@ignore_ephemeral_keypair_warning
+@deterministic_secrets()
+def test_pairing_code_entry_cancel(test_ctx: TrezorTestContext) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx, fixed_entropy=True)
+    CodeEntry(pairing)
     # Code Entry code shown
 
     # Press Cancel button
-    client.debug.press_yes()
-    failure = Failure.ensure_isinstance(session.read())
+    test_ctx.debug.press_yes()
+    failure = Failure.ensure_isinstance(pairing.session.read())
     assert failure.code is FailureType.ActionCancelled
 
 
-def test_pairing_cancel_1(client: Client) -> None:
-    prepare_channel_for_pairing(client)
+def test_pairing_cancel_1(test_ctx: TrezorTestContext) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx)
 
-    session = client.pairing.session
+    session = pairing.session
     session.write(
         ThpPairingRequest(host_name="localhost", app_name="TestTrezor Cancel 1")
     )
@@ -193,42 +213,39 @@ def test_pairing_cancel_1(client: Client) -> None:
     assert failure.code == FailureType.ActionCancelled
 
 
-def test_pairing_cancel_2(client: Client) -> None:
-    prepare_channel_for_pairing(client)
+def test_pairing_cancel_2(test_ctx: TrezorTestContext) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx)
 
-    session = client.pairing.session
+    session = pairing.session
     session.write(
         ThpPairingRequest(host_name="localhost", app_name="TestTrezor Cancel 2")
     )
     button_req = ButtonRequest.ensure_isinstance(session.read())
     assert button_req.name == "thp_pairing_request"
     session.write(ButtonAck())
-    client.debug.press_no()
+    test_ctx.debug.press_no()
     failure = Failure.ensure_isinstance(session.read())
     assert failure.code == FailureType.ActionCancelled
 
 
-def test_pairing_nfc(client: Client) -> None:
-    prepare_channel_for_pairing(client)
-    nfc_pairing(client)
-    client.pairing.finish()
+def test_pairing_nfc(test_ctx: TrezorTestContext) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx, nfc_pairing=True)
+    pairing.finish()
 
 
-def test_connection_confirmation_cancel(client: Client) -> None:
-    prepare_channel_for_pairing(client)
-    nfc_pairing(client)
+def test_connection_confirmation_cancel(test_ctx: TrezorTestContext) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx, nfc_pairing=True)
 
     # Request credential with confirmation after pairing
-    credential = client.pairing.request_credential()
-    client.pairing.finish()
+    credential = pairing.request_credential()
+    pairing.finish()
 
-    break_channel(client)
+    break_channel(pairing.client)
 
     # Connect using credential with confirmation
-    prepare_channel_for_handshake(client)
-    client.channel.open([credential])
+    pairing = prepare_channel_for_pairing(test_ctx, credential=credential)
 
-    session = client.pairing.session
+    session = pairing.session
     session.write(ThpEndRequest())
     button_req = ButtonRequest.ensure_isinstance(session.read())
     assert button_req.name == "thp_connection_request"
@@ -236,34 +253,32 @@ def test_connection_confirmation_cancel(client: Client) -> None:
     failure = Failure.ensure_isinstance(session.read())
     assert failure.code == FailureType.ActionCancelled
 
-    time.sleep(0.2)  # TODO fix this behavior
-    prepare_channel_for_handshake(client)
-    client.channel.open([credential])
-    assert client.pairing.is_paired()
-    client.pairing.finish()
+    pairing = prepare_channel_for_pairing(test_ctx, credential=credential)
+    assert pairing.is_paired()
+    pairing.finish()
 
 
-def test_autoconnect_credential_request_cancel(client: Client) -> None:
-    prepare_channel_for_pairing(client)
-    nfc_pairing(client)
+def test_autoconnect_credential_request_cancel(test_ctx: TrezorTestContext) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx, nfc_pairing=True)
 
     # Request credential with confirmation after pairing
-    credential = client.pairing.request_credential()
-    client.pairing.finish()
-    break_channel(client)
+    credential = pairing.request_credential()
+    pairing.finish()
+    break_channel(pairing.client)
+
     # Connect using credential with confirmation and request autoconnect
-    prepare_channel_for_pairing(client, credential=credential)
-    session = client.pairing.session
+    pairing = prepare_channel_for_pairing(test_ctx, credential=credential)
+    session = pairing.session
     session.write(
         ThpCredentialRequest(
-            host_static_public_key=client.channel.get_host_static_pubkey(),
+            host_static_public_key=pairing.channel.get_host_static_pubkey(),
             autoconnect=True,
         )
     )
     button_req = ButtonRequest.ensure_isinstance(session.read())
     assert button_req.name == "thp_connection_request"
     session.write(ButtonAck())
-    client.debug.press_yes()
+    test_ctx.debug.press_yes()
     button_req = ButtonRequest.ensure_isinstance(session.read())
     assert button_req.name == "thp_autoconnect_credential_request"
     session.write(Cancel())
@@ -271,34 +286,33 @@ def test_autoconnect_credential_request_cancel(client: Client) -> None:
     assert failure.code == FailureType.ActionCancelled
 
 
-def test_credential_phase(client: Client) -> None:
-    prepare_channel_for_pairing(client)
-    nfc_pairing(client)
+def test_credential_phase(test_ctx: TrezorTestContext) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx, nfc_pairing=True)
 
     # Request credential with confirmation after pairing
-    credential = client.pairing.request_credential(autoconnect=False)
-    client.pairing.finish()
+    credential = pairing.request_credential(autoconnect=False)
+    pairing.finish()
 
-    break_channel(client)
+    break_channel(pairing.client)
 
     # Connect using credential with confirmation
-    prepare_channel_for_handshake(client)
-    client.channel.open([credential])
-    assert client.pairing.is_paired()
-    with client:
-        client.set_expected_responses(
+    pairing = prepare_channel_for_pairing(test_ctx, credential=credential)
+    assert pairing.is_paired()
+    with test_ctx:
+        test_ctx.set_expected_responses(
             [ButtonRequest(name="thp_connection_request"), ThpEndResponse]
         )
-        client.pairing.finish()
+        pairing.finish()
 
     # Delete channel from the device by sending badly encrypted message
     # This is done to prevent channel replacement and trigerring of autoconnect false -> true
-    break_channel(client)
+    break_channel(pairing.client)
 
     # Connect using credential with confirmation and ask for autoconnect credential.
-    prepare_channel_for_pairing(client, credential=credential)
-    with client:
-        client.set_expected_responses(
+    pairing = prepare_channel_for_pairing(test_ctx, credential=credential)
+    assert pairing.is_paired()
+    with test_ctx:
+        test_ctx.set_expected_responses(
             [
                 ButtonRequest(name="thp_connection_request"),
                 ButtonRequest(name="thp_autoconnect_credential_request"),
@@ -306,46 +320,50 @@ def test_credential_phase(client: Client) -> None:
                 ThpEndResponse,
             ]
         )
-        credential_auto = client.pairing.request_credential(autoconnect=True)
-        client.pairing.finish()
+        credential_auto = pairing.request_credential(autoconnect=True)
+        pairing.finish()
 
     # Connect using credential with confirmation
-    prepare_channel_for_pairing(client, credential=credential)
-    with client:
+    pairing = prepare_channel_for_pairing(test_ctx, credential=credential)
+    assert pairing.is_paired()
+    with test_ctx:
         # Confirmation dialog is not shown as channel in ENCRYPTED TRANSPORT state with the same
         # host static public key is still available in Trezor's cache. (Channel replacement is triggered.)
-        client.set_expected_responses([ThpEndResponse])
-        client.pairing.finish()
+        test_ctx.set_expected_responses([ThpEndResponse])
+        pairing.finish()
 
     # Connect using autoconnect credential
-    prepare_channel_for_pairing(client, credential=credential_auto)
-    with client:
-        client.set_expected_responses([ThpEndResponse])
-        client.pairing.finish()
+    pairing = prepare_channel_for_pairing(test_ctx, credential=credential_auto)
+    assert pairing.is_paired()
+    with test_ctx:
+        test_ctx.set_expected_responses([ThpEndResponse])
+        pairing.finish()
 
     # Delete channel from the device by sending badly encrypted message
     # This is done to prevent channel replacement and trigerring of autoconnect false -> true
-    break_channel(client)
+    break_channel(pairing.client)
 
     # Connect using autoconnect credential - should work the same as above
-    prepare_channel_for_pairing(client, credential=credential_auto)
-    with client:
-        client.set_expected_responses([ThpEndResponse])
-        client.pairing.finish()
+    pairing = prepare_channel_for_pairing(test_ctx, credential=credential_auto)
+    assert pairing.is_paired()
+    with test_ctx:
+        test_ctx.set_expected_responses([ThpEndResponse])
+        pairing.finish()
 
 
-def test_credential_request_in_encrypted_transport_phase(client: Client) -> None:
-    prepare_channel_for_pairing(client)
-    nfc_pairing(client)
+def test_credential_request_in_encrypted_transport_phase(
+    test_ctx: TrezorTestContext,
+) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx, nfc_pairing=True)
 
     # Request credential with confirmation after pairing
-    credential = client.pairing.request_credential()
-    client.pairing.finish()
+    credential = pairing.request_credential()
+    pairing.finish()
 
-    session = client.get_seedless_session()
-    session.call(
+    seedless_session = test_ctx.client.get_session(None)
+    seedless_session.call(
         ThpCredentialRequest(
-            host_static_public_key=client.channel.get_host_static_pubkey(),
+            host_static_public_key=pairing.channel.get_host_static_pubkey(),
             autoconnect=True,
             credential=credential.credential,
         ),
@@ -354,70 +372,66 @@ def test_credential_request_in_encrypted_transport_phase(client: Client) -> None
 
 
 @pytest.mark.setup_client(passphrase=True)
-def test_channel_replacement(client: Client) -> None:
-    assert client.features.passphrase_protection is True
+def test_channel_replacement(test_ctx: TrezorTestContext) -> None:
+    assert test_ctx.features.passphrase_protection is True
 
-    session = client.get_session(passphrase="TREZOR")
-    address = get_test_address(session)
+    session_1 = test_ctx.get_session(passphrase="TREZOR")
+    address_1 = get_test_address(session_1)
 
-    session_2 = client.get_session(passphrase="ROZERT")
+    session_2 = test_ctx.get_session(passphrase="ROZERT")
     address_2 = get_test_address(session_2)
-    assert address != address_2
+    assert address_1 != address_2
 
     # create new channel using the same host_static_private_key
-    prepare_channel_for_pairing(
-        client, host_static_privkey=client.channel.host_static_privkey
+    pairing = prepare_channel_for_pairing(
+        test_ctx,
+        host_static_privkey=test_ctx.channel.host_static_privkey,
     )
-    client.pairing.skip()
+    pairing.skip()
 
-    session_3 = client.get_session(passphrase="OKIDOKI")
+    session_3 = test_ctx.get_session(passphrase="OKIDOKI")
     address_3 = get_test_address(session_3)
     assert address_3 != address_2
 
     # test address on regenerated channel
-    new_address = get_test_address(session)
-    assert address == new_address
-    new_address_3 = get_test_address(session_3)
-    assert address_3 == new_address_3
+    assert address_1 == get_test_address(session_1)
+    assert address_3 == get_test_address(session_3)
 
-    host_static_privkey_orig = client.channel.host_static_privkey
+    host_static_privkey_orig = pairing.channel.host_static_privkey
     # create new channel using different host_static_private_key
-    prepare_channel_for_pairing(client)
-    assert client.channel.host_static_privkey != host_static_privkey_orig
-    client.pairing.skip()
+    pairing = prepare_channel_for_pairing(test_ctx)
+    assert pairing.channel.host_static_privkey != host_static_privkey_orig
+    pairing.skip()
 
     with pytest.raises(exceptions.InvalidSessionError):
-        _ = get_test_address(session)
+        _ = get_test_address(session_1)
 
     with pytest.raises(exceptions.InvalidSessionError):
         _ = get_test_address(session_3)
 
-    session_4 = client.get_session(passphrase="TREZOR")
-    super_new_address = get_test_address(session_4)
-    assert address == super_new_address
+    assert address_1 == get_test_address(test_ctx.get_session(passphrase="TREZOR"))
 
 
-def test_credential_for_different_key(client: Client) -> None:
-    prepare_channel_for_pairing(client)
-    nfc_pairing(client)
+def test_credential_for_different_key(test_ctx: TrezorTestContext) -> None:
+    pairing = prepare_channel_for_pairing(test_ctx, nfc_pairing=True)
 
-    assert client.pairing.state is pairing.ControllerLifecycle.PAIRING_COMPLETED
-    assert client.channel.state is channel.ChannelState.CREDENTIAL_PHASE
+    assert pairing.state is ControllerLifecycle.PAIRING_COMPLETED
+    assert pairing.channel.state is channel.ChannelState.CREDENTIAL_PHASE
 
     host_secret = secrets.token_bytes(32)
     host_privkey = curve25519.get_private_key(host_secret)
     host_pubkey = curve25519.get_public_key(host_privkey)
 
-    assert host_privkey != client.channel.host_static_privkey
+    assert host_privkey != pairing.channel.host_static_privkey
 
-    credential_response = client.pairing._call(
+    credential_response = pairing._call(
         ThpCredentialRequest(
             host_static_public_key=host_pubkey,
             autoconnect=False,
         ),
         expect=ThpCredentialResponse,
     )
-    client.pairing.finish()
+    pairing.finish()
 
     credential = StaticCredential(
         trezor_pubkey=credential_response.trezor_static_public_key,
@@ -426,6 +440,6 @@ def test_credential_for_different_key(client: Client) -> None:
     )
 
     # try to connect using the new credential
-    prepare_channel_for_pairing(client, credential=credential)
-    assert client.channel.state is channel.ChannelState.CREDENTIAL_PHASE
-    client.pairing.finish()
+    pairing = prepare_channel_for_pairing(test_ctx, credential=credential)
+    assert pairing.channel.state is channel.ChannelState.CREDENTIAL_PHASE
+    pairing.finish()

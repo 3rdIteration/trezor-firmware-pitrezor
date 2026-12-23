@@ -1,13 +1,15 @@
 # flake8: noqa: F403,F405
 from common import *  # isort:skip
 
-from apps.common import coininfo
-from apps.zcash import unified_addresses
+if not utils.BITCOIN_ONLY:
+    from apps.common import coininfo
+    from apps.zcash import unified_addresses
 
-P2PKH = unified_addresses.Typecode.P2PKH
-P2SH = unified_addresses.Typecode.P2SH
-SAPLING = unified_addresses.Typecode.SAPLING
-ORCHARD = unified_addresses.Typecode.ORCHARD
+    P2PKH = unified_addresses.Typecode.P2PKH
+    P2SH = unified_addresses.Typecode.P2SH
+    SAPLING = unified_addresses.Typecode.SAPLING
+    ORCHARD = unified_addresses.Typecode.ORCHARD
+    COIN = coininfo.by_name("Zcash")
 
 TESTVECTORS = [
     [
@@ -271,20 +273,17 @@ class ZcashTestVector:
 def get_receivers(tv: ZcashTestVector):
     receivers = dict()
     if tv.p2pkh_bytes is not None:
-        receivers[P2PKH] = unhexlify(tv.p2pkh_bytes)
+        receivers[P2PKH] = bytes.fromhex(tv.p2pkh_bytes)
     if tv.p2sh_bytes is not None:
-        receivers[P2SH] = unhexlify(tv.p2sh_bytes)
+        receivers[P2SH] = bytes.fromhex(tv.p2sh_bytes)
     if tv.sapling_raw_addr is not None:
-        receivers[SAPLING] = unhexlify(tv.sapling_raw_addr)
+        receivers[SAPLING] = bytes.fromhex(tv.sapling_raw_addr)
     if tv.orchard_raw_addr is not None:
-        receivers[ORCHARD] = unhexlify(tv.orchard_raw_addr)
+        receivers[ORCHARD] = bytes.fromhex(tv.orchard_raw_addr)
     if tv.unknown_bytes is not None:
-        receivers[tv.unknown_typecode] = unhexlify(tv.unknown_bytes)
+        receivers[tv.unknown_typecode] = bytes.fromhex(tv.unknown_bytes)
 
     return receivers
-
-
-COIN = coininfo.by_name("Zcash")
 
 
 @unittest.skipUnless(not utils.BITCOIN_ONLY, "altcoin")
@@ -293,13 +292,32 @@ class TestZcashAddress(unittest.TestCase):
         for tv in map(ZcashTestVector, TESTVECTORS[2:]):
             receivers = get_receivers(tv)
             ua = unified_addresses.encode(receivers, COIN)
-            self.assertEqual(ua, unhexlify(tv.unified_addr).decode())
+            self.assertEqual(ua, bytes.fromhex(tv.unified_addr).decode())
 
     def test_decode_unified(self):
         for tv in map(ZcashTestVector, TESTVECTORS[2:]):
-            address = unhexlify(tv.unified_addr).decode()
+            address = bytes.fromhex(tv.unified_addr).decode()
             receivers = unified_addresses.decode(address, COIN)
             self.assertEqual(receivers, get_receivers(tv))
+
+    def test_decode_short_payload(self):
+        from trezor.wire import DataError
+
+        # A valid bech32m checksum over a 10-byte payload.
+        address = "u1qqqsyqcyq5rqwzqf6qaezy"
+        with self.assertRaises(DataError) as e:
+            unified_addresses.decode(address, COIN)
+        self.assertEqual(e.value.message, "Invalid address length")
+
+    def test_decode_nonzero_padding_bits(self):
+        from trezor.wire import DataError
+
+        # A valid bech32m checksum over 60 5-bit groups whose last 4 bits,
+        # left over after the conversion to bytes, are not zero.
+        address = "u1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpxz4x42"
+        with self.assertRaises(DataError) as e:
+            unified_addresses.decode(address, COIN)
+        self.assertEqual(e.value.message, "Bech32m decoding failed.")
 
 
 if __name__ == "__main__":

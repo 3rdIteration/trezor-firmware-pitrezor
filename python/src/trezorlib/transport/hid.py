@@ -36,7 +36,7 @@ except Exception as e:
     HID_IMPORTED = False
 
 
-HidDevice = t.Dict[str, t.Any]
+HidDevice = dict[str, t.Any]
 HidDeviceHandle = t.Any
 
 
@@ -47,6 +47,7 @@ class HidTransport(Transport):
 
     PATH_PREFIX = "hid"
     ENABLED = HID_IMPORTED
+    CHUNK_SIZE = 64
 
     def __init__(self, device: HidDevice, probe_hid_version: bool = False) -> None:
         self.device = device
@@ -60,13 +61,13 @@ class HidTransport(Transport):
 
     @classmethod
     def enumerate(
-        cls, models: t.Iterable["TrezorModel"] | None = None, debug: bool = False
-    ) -> t.Iterable["HidTransport"]:
+        cls, models: t.Iterable[TrezorModel] | None = None, debug: bool = False
+    ) -> t.Iterable[HidTransport]:
         if models is None:
             models = {TREZOR_ONE}
         usb_ids = [id for model in models for id in model.usb_ids]
 
-        devices: t.List["HidTransport"] = []
+        devices: list[HidTransport] = []
         for dev in hid.enumerate(0, 0):
             usb_id = (dev["vendor_id"], dev["product_id"])
             if usb_id not in usb_ids:
@@ -80,7 +81,7 @@ class HidTransport(Transport):
             devices.append(HidTransport(dev))
         return devices
 
-    def find_debug(self) -> "HidTransport":
+    def find_debug(self) -> HidTransport:
         # For v1 protocol, find debug USB interface for the same serial number
         for debug in HidTransport.enumerate(debug=True):
             if debug.device["serial_number"] == self.device["serial_number"]:

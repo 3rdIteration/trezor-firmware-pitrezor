@@ -19,14 +19,11 @@
  */
 #pragma once
 
-#ifdef TREZOR_EMULATOR
-#define SYSLOG_DEFAULT_LOG_LEVEL LOG_LEVEL_INF
-#endif
-
 // Maximum default log level for all modules if not overriden in
 // by defining SYSLOG_<module_name>_MAX_LOG_LEVEL during compilation
+// Normally the macro is already defined by sys/dbg/build.rs
 #ifndef SYSLOG_DEFAULT_LOG_LEVEL
-#define SYSLOG_DEFAULT_LOG_LEVEL LOG_LEVEL_WARN
+#define SYSLOG_DEFAULT_LOG_LEVEL LOG_LEVEL_OFF
 #endif
 
 // Maximum default log level for specific modules
@@ -44,8 +41,16 @@
 #define SYSLOG_bootutils_MAX_LOG_LEVEL SYSLOG_DEFAULT_LOG_LEVEL
 #endif
 
+#ifndef SYSLOG_button_debug_MAX_LOG_LEVEL
+#define SYSLOG_button_debug_MAX_LOG_LEVEL SYSLOG_DEFAULT_LOG_LEVEL
+#endif
+
 #ifndef SYSLOG_touch_driver_MAX_LOG_LEVEL
 #define SYSLOG_touch_driver_MAX_LOG_LEVEL SYSLOG_DEFAULT_LOG_LEVEL
+#endif
+
+#ifndef SYSLOG_touch_debug_MAX_LOG_LEVEL
+#define SYSLOG_touch_debug_MAX_LOG_LEVEL SYSLOG_DEFAULT_LOG_LEVEL
 #endif
 
 #ifndef SYSLOG_display_driver_MAX_LOG_LEVEL
@@ -60,8 +65,8 @@
 #define SYSLOG_ble_driver_MAX_LOG_LEVEL SYSLOG_DEFAULT_LOG_LEVEL
 #endif
 
-#ifndef SYSLOG_elf_loader_MAX_LOG_LEVEL
-#define SYSLOG_elf_loader_MAX_LOG_LEVEL SYSLOG_DEFAULT_LOG_LEVEL
+#ifndef SYSLOG_app_loader_MAX_LOG_LEVEL
+#define SYSLOG_app_loader_MAX_LOG_LEVEL SYSLOG_DEFAULT_LOG_LEVEL
 #endif
 
 // Optiga command log is relatively quiet
@@ -72,6 +77,11 @@
 // Optiga transport log can be spammy
 #ifndef SYSLOG_optiga_transport_MAX_LOG_LEVEL
 #define SYSLOG_optiga_transport_MAX_LOG_LEVEL SYSLOG_DEFAULT_LOG_LEVEL
+#endif
+
+// RNG module
+#ifndef SYSLOG_rng_MAX_LOG_LEVEL
+#define SYSLOG_rng_MAX_LOG_LEVEL SYSLOG_DEFAULT_LOG_LEVEL
 #endif
 
 // Add more module-specific max log level definitions here...

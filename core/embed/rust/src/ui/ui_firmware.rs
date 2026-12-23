@@ -1,23 +1,135 @@
-use crate::{
-    error::Error,
-    io::BinaryData,
-    micropython::{buffer::StrBuffer, gc::Gc, list::List, obj::Obj},
-    strutil::TString,
-    ui::notification::Notification,
-};
 use heapless::Vec;
 
-use super::layout::{
-    obj::{LayoutMaybeTrace, LayoutObj},
-    util::RecoveryType,
-};
+use super::layout::menu_item_intent::MenuItemIntent;
+use super::layout::obj::{LayoutMaybeTrace, LayoutObj};
+use super::layout::util::RecoveryType;
+use crate::io::BinaryData;
+use crate::micropython::buffer::StrBuffer;
+use crate::micropython::dict::Dict;
+use crate::micropython::gc::Gc;
+use crate::micropython::iter::IterBuf;
+use crate::micropython::list::List;
+use crate::micropython::qstr::Qstr;
+use crate::micropython::{util, Error, Obj};
+use crate::strutil::TString;
+use crate::ui::notification::Notification;
 
 pub const MAX_CHECKLIST_ITEMS: usize = 3;
 pub const MAX_WORD_QUIZ_ITEMS: usize = 3;
 pub const MAX_GROUP_SHARE_LINES: usize = 4;
-pub const MAX_MENU_ITEMS: usize = 5;
+pub const MAX_MENU_ITEMS: usize = 6;
 
 pub const MAX_PAIRED_DEVICES: usize = 8; // Maximum number of paired devices in the device menu
+
+/// One entry of `select_menu()`: its label plus what the entry means.
+///
+/// TODO: named after `select_menu` only to avoid colliding with the existing
+/// `MenuItem` types in `layout_eckhart` (device menu) and `layout_caesar`
+/// (passphrase keyboard), both of which are private and file-local. Once those
+/// are renamed to something model-specific, this should take the generic
+/// `MenuItem` name, since nothing about it is specific to `select_menu`.
+pub struct SelectMenuItem {
+    pub text: TString<'static>,
+    pub intent: MenuItemIntent,
+}
+
+impl SelectMenuItem {
+    pub fn new(text: TString<'static>, intent: MenuItemIntent) -> Self {
+        Self { text, intent }
+    }
+}
+
+/// Everything `show_device_menu` needs to build (or rebuild) the device menu.
+///
+/// Bundled into a struct rather than passed as positional arguments so
+/// that the same set can be handed to a live layout again, via
+/// `LayoutObj.update_params`, without repeating the parsing.
+///
+/// A refresh is always complete: the caller sends every field and the menu is
+/// rebuilt from it. Partial updates are not supported, so no field can mean
+/// "leave this one alone".
+pub struct DeviceMenuParams {
+    pub init_submenu_idx: Option<u8>,
+    pub init_submenu_offset: i16,
+    pub backup_failed: bool,
+    pub backup_needed: bool,
+    pub ble_enabled: bool,
+    pub paired_devices: Vec<(TString<'static>, Option<[TString<'static>; 2]>), MAX_PAIRED_DEVICES>,
+    pub connected_idx: Option<u8>,
+    pub pin_enabled: Option<bool>,
+    pub auto_lock: Option<[TString<'static>; 2]>,
+    pub wipe_code_enabled: Option<bool>,
+    pub backup_check_allowed: bool,
+    pub device_name: Option<TString<'static>>,
+    pub brightness: Option<TString<'static>>,
+    pub tap_to_wake_enabled: Option<bool>,
+    pub haptics_enabled: Option<bool>,
+    pub led_enabled: Option<bool>,
+    pub about_items: Obj,
+    pub production_year: Option<TString<'static>>,
+}
+
+impl TryFrom<Obj> for DeviceMenuParams {
+    type Error = Error;
+
+    /// Parse the parameters out of the MicroPython `dict` the application layer
+    /// passes to `show_device_menu` and to `LayoutObj.update_params`.
+    fn try_from(params: Obj) -> Result<Self, Error> {
+        let dict: Gc<Dict> = params.try_into()?;
+        let kwargs = dict.map();
+
+        let paired_obj: Obj = kwargs.get(Qstr::MP_QSTR_paired_devices)?;
+        let mut paired_devices: Vec<(TString<'static>, Option<[TString; 2]>), MAX_PAIRED_DEVICES> =
+            Vec::new();
+        for device in IterBuf::new().try_iterate(paired_obj)? {
+            let [mac, host_info]: [Obj; 2] = util::iter_into_array(device)?;
+            let mac: TString<'static> = mac.try_into()?;
+            let host_info: Option<[TString<'static>; 2]> = host_info
+                .try_into_option()?
+                .map(util::iter_into_array)
+                .transpose()?;
+
+            if paired_devices.push((mac, host_info)).is_err() {
+                return Err(Error::OutOfRange);
+            }
+        }
+
+        Ok(Self {
+            init_submenu_idx: kwargs
+                .get(Qstr::MP_QSTR_init_submenu_idx)?
+                .try_into_option()?,
+            init_submenu_offset: kwargs.get(Qstr::MP_QSTR_init_submenu_offset)?.try_into()?,
+            backup_failed: kwargs.get(Qstr::MP_QSTR_backup_failed)?.try_into()?,
+            backup_needed: kwargs.get(Qstr::MP_QSTR_backup_needed)?.try_into()?,
+            ble_enabled: kwargs.get(Qstr::MP_QSTR_ble_enabled)?.try_into()?,
+            paired_devices,
+            connected_idx: kwargs.get(Qstr::MP_QSTR_connected_idx)?.try_into_option()?,
+            pin_enabled: kwargs.get(Qstr::MP_QSTR_pin_enabled)?.try_into_option()?,
+            auto_lock: kwargs
+                .get(Qstr::MP_QSTR_auto_lock)?
+                .try_into_option()?
+                .map(util::iter_into_array)
+                .transpose()?,
+            wipe_code_enabled: kwargs
+                .get(Qstr::MP_QSTR_wipe_code_enabled)?
+                .try_into_option()?,
+            backup_check_allowed: kwargs.get(Qstr::MP_QSTR_backup_check_allowed)?.try_into()?,
+            device_name: kwargs.get(Qstr::MP_QSTR_device_name)?.try_into_option()?,
+            brightness: kwargs.get(Qstr::MP_QSTR_brightness)?.try_into_option()?,
+            tap_to_wake_enabled: kwargs
+                .get(Qstr::MP_QSTR_tap_to_wake_enabled)?
+                .try_into_option()?,
+            haptics_enabled: kwargs
+                .get(Qstr::MP_QSTR_haptics_enabled)?
+                .try_into_option()?,
+            led_enabled: kwargs.get(Qstr::MP_QSTR_led_enabled)?.try_into_option()?,
+            about_items: kwargs.get(Qstr::MP_QSTR_about_items)?,
+            production_year: kwargs
+                .get(Qstr::MP_QSTR_production_year)?
+                .try_into_option()?,
+        })
+    }
+}
 
 pub trait FirmwareUI {
     #[allow(clippy::too_many_arguments)]
@@ -30,7 +142,7 @@ pub trait FirmwareUI {
         cancel: bool,
         verb_cancel: Option<TString<'static>>,
         hold: bool,
-        hold_danger: bool,
+        danger: bool,
         reverse: bool,
         prompt_screen: bool,
         prompt_title: Option<TString<'static>>,
@@ -71,18 +183,21 @@ pub trait FirmwareUI {
         prompt_screen: bool,
         cancel: bool,
         back_button: bool,
-        warning_footer: Option<TString<'static>>,
+        footer: Option<(TString<'static>, bool)>,
         external_menu: bool,
     ) -> Result<impl LayoutMaybeTrace, Error>;
 
+    #[allow(clippy::too_many_arguments)]
     fn confirm_value_intro(
         title: TString<'static>,
         value: Obj, // TODO: replace Obj
         subtitle: Option<TString<'static>>,
         verb: Option<TString<'static>>,
         verb_cancel: Option<TString<'static>>,
+        verb_view_all: Option<TString<'static>>,
         hold: bool,
         chunkify: bool,
+        external_menu: bool, // TODO: will eventually replace the internal menu
     ) -> Result<Gc<LayoutObj>, Error>; // TODO: return LayoutMaybeTrace
 
     fn confirm_homescreen(
@@ -93,6 +208,7 @@ pub trait FirmwareUI {
     fn confirm_coinjoin(
         max_rounds: TString<'static>,
         max_feerate: TString<'static>,
+        max_coordinator_fee_pct: TString<'static>,
     ) -> Result<impl LayoutMaybeTrace, Error>;
 
     fn confirm_emphasized(
@@ -101,16 +217,12 @@ pub trait FirmwareUI {
         verb: Option<TString<'static>>,
     ) -> Result<impl LayoutMaybeTrace, Error>;
 
+    #[cfg(feature = "universal_fw")]
     fn confirm_fido(
         title: TString<'static>,
         app_name: TString<'static>,
         icon: Option<TString<'static>>,
         accounts: Gc<List>, // TODO: replace Gc<List>
-    ) -> Result<impl LayoutMaybeTrace, Error>;
-
-    fn confirm_firmware_update(
-        description: TString<'static>,
-        fingerprint: TString<'static>,
     ) -> Result<impl LayoutMaybeTrace, Error>;
 
     fn confirm_modify_fee(
@@ -167,7 +279,7 @@ pub trait FirmwareUI {
         subtitle: Option<TString<'static>>,
         items: Obj, // TODO: replace Obj
         verb: TString<'static>,
-        verb_info: TString<'static>,
+        verb_info: Option<TString<'static>>,
         verb_cancel: Option<TString<'static>>,
         external_menu: bool,
     ) -> Result<Gc<LayoutObj>, Error>;
@@ -182,24 +294,6 @@ pub trait FirmwareUI {
     ) -> Result<Gc<LayoutObj>, Error>; // TODO: return LayoutMaybeTrace
 
     fn check_homescreen_format(image: BinaryData, accept_toif: bool) -> bool;
-
-    #[allow(clippy::too_many_arguments)]
-    fn flow_confirm_output(
-        title: Option<TString<'static>>,
-        subtitle: Option<TString<'static>>,
-        description: Option<TString<'static>>,
-        extra: Option<TString<'static>>,
-        message: TString<'static>,
-        chunkify: bool,
-        text_mono: bool,
-        account_title: TString<'static>,
-        account: Option<TString<'static>>,
-        account_path: Option<TString<'static>>,
-        br_code: u16,
-        br_name: TString<'static>,
-        address_item: Option<Obj>,
-        cancel_text: Option<TString<'static>>,
-    ) -> Result<impl LayoutMaybeTrace, Error>;
 
     fn flow_confirm_set_new_code(is_wipe_code: bool) -> Result<impl LayoutMaybeTrace, Error>;
 
@@ -293,9 +387,8 @@ pub trait FirmwareUI {
     ) -> Result<impl LayoutMaybeTrace, Error>;
 
     fn select_menu(
-        items: heapless::Vec<TString<'static>, MAX_MENU_ITEMS>,
+        items: heapless::Vec<SelectMenuItem, MAX_MENU_ITEMS>,
         current: usize,
-        cancel: Option<TString<'static>>,
     ) -> Result<impl LayoutMaybeTrace, Error>;
 
     fn select_word(
@@ -313,8 +406,8 @@ pub trait FirmwareUI {
         address: TString<'static>,
         case_sensitive: bool,
         details_title: TString<'static>,
-        account: Option<TString<'static>>,
-        path: Option<TString<'static>>,
+        account: Option<(TString<'static>, TString<'static>)>,
+        path: Option<(TString<'static>, TString<'static>)>,
         xpubs: Obj, // TODO: replace Obj
     ) -> Result<impl LayoutMaybeTrace, Error>;
 
@@ -323,6 +416,7 @@ pub trait FirmwareUI {
         button: TString<'static>,
         active: usize,
         items: [TString<'static>; MAX_CHECKLIST_ITEMS],
+        back_button: bool,
     ) -> Result<impl LayoutMaybeTrace, Error>;
 
     fn show_danger(
@@ -351,28 +445,7 @@ pub trait FirmwareUI {
         lockable: bool,
     ) -> Result<impl LayoutMaybeTrace, Error>;
 
-    #[allow(clippy::too_many_arguments)]
-    fn show_device_menu(
-        init_submenu_idx: Option<u8>,
-        backup_failed: bool,
-        backup_needed: bool,
-        ble_enabled: bool,
-        paired_devices: heapless::Vec<
-            (TString<'static>, Option<[TString<'static>; 2]>),
-            MAX_PAIRED_DEVICES,
-        >,
-        connected_idx: Option<u8>,
-        pin_enabled: Option<bool>,
-        auto_lock: Option<[TString<'static>; 2]>,
-        wipe_code_enabled: Option<bool>,
-        backup_check_allowed: bool,
-        device_name: Option<TString<'static>>,
-        brightness: Option<TString<'static>>,
-        haptics_enabled: Option<bool>,
-        led_enabled: Option<bool>,
-        about_items: Obj,
-        production_year: Option<TString<'static>>,
-    ) -> Result<impl LayoutMaybeTrace, Error>;
+    fn show_device_menu(params: DeviceMenuParams) -> Result<impl LayoutMaybeTrace, Error>;
 
     fn show_pairing_device_name(
         description: StrBuffer,
@@ -403,8 +476,9 @@ pub trait FirmwareUI {
     fn show_info(
         title: TString<'static>,
         description: TString<'static>,
-        button: TString<'static>,
+        button: Option<(TString<'static>, bool)>,
         time_ms: u32,
+        external_menu: bool, // TODO: will eventually replace the internal menu
     ) -> Result<Gc<LayoutObj>, Error>; // TODO: return LayoutMaybeTrace
 
     fn show_info_with_cancel(
@@ -477,10 +551,8 @@ pub trait FirmwareUI {
         time_ms: u32,
     ) -> Result<Gc<LayoutObj>, Error>; // TODO: return LayoutMaybeTrace
 
-    fn show_wait_text(text: TString<'static>) -> Result<impl LayoutMaybeTrace, Error>;
-
     fn show_warning(
-        title: TString<'static>,
+        title: Option<TString<'static>>,
         button: TString<'static>,
         value: TString<'static>,
         description: TString<'static>,

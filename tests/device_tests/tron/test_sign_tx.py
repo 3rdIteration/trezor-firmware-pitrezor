@@ -1,3 +1,19 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 import binascii
 import json
 
@@ -31,11 +47,15 @@ def test_sign_tx(session: Session, parameters: dict, result: dict):
         if not session.debug.legacy_debug:
             client.set_input_flow(InputFlowConfirmAllWarnings(client).get())
         if "signature" in result:
-            response = tron.sign_tx(session, tx, contract, address_n)
+            response = tron.sign_tx(
+                session, tx, contract, address_n, parameters.get("chunkify", True)
+            )
             assert response.signature == binascii.unhexlify(result["signature"])
         elif "error_message" in result:
             with pytest.raises(TrezorFailure, match=result["error_message"]):
-                tron.sign_tx(session, tx, contract, address_n)
+                tron.sign_tx(
+                    session, tx, contract, address_n, parameters.get("chunkify", True)
+                )
         else:
             assert False, "Invalid expected result"
 
@@ -47,6 +67,8 @@ def test_sign_tx(session: Session, parameters: dict, result: dict):
         "Note_hello_world",
         "TriggerSmartContract_USDT_transfer",
         "Stake_for_Energy",
+        "Claim_Voting_Rewards_different_owner",
+        "Claim_Unfrozen_Balance_different_owner",
     ],
 )
 def test_cancel_sign_tx(session: Session, fixture: str):
@@ -79,6 +101,7 @@ def test_ui_cancel_flow(session: Session, fixture: str):
             session.debug.press_right()
         else:
             session.debug.press_yes()
+        yield
         session.debug.press_no()  # Wrong staking reason / wrong amount / wrong token
 
     with pytest.raises(Cancelled), session.test_ctx as client:
@@ -98,7 +121,9 @@ def test_ui_cancel_unknown_contract(session: Session, fixture: str):
     def ui_cancel_flow():
         yield
         session.debug.press_yes()  # Accept warning
+        yield
         session.debug.press_yes()  # Accept contract address
+        yield
         session.debug.press_no()  # Data feels wrong
 
     with pytest.raises(Cancelled), session.test_ctx as client:

@@ -101,12 +101,6 @@ const uint32_t V0_PIN_EMPTY = 1;
 // Maximum number of PIN digits allowed prior to storage version 3.
 #define V0_MAX_PIN_LEN 9
 
-// Maximum length of the wipe code.
-// Some limit should be imposed on the length, because the wipe code takes up
-// storage space proportional to the length, as opposed to the PIN, which takes
-// up constant storage space.
-#define MAX_WIPE_CODE_LEN 50
-
 #if (STORAGE_INSECURE_TESTING_MODE && !PRODUCTION) || STRETCHED_PIN_COUNT > 1
 #define PIN_ITER_COUNT 1
 #else
@@ -121,7 +115,7 @@ const uint32_t V0_PIN_EMPTY = 1;
 #define HARDWARE_SALT_SIZE SHA256_DIGEST_LENGTH
 
 // The length of the data encryption key in bytes.
-#define DEK_SIZE 32
+#define DEK_SIZE CHACHA20POLY1305_KEY_SIZE
 
 // The length of the storage authentication key in bytes.
 #define SAK_SIZE 16
@@ -135,15 +129,6 @@ const uint32_t V0_PIN_EMPTY = 1;
 
 // The length of the storage authentication tag in bytes.
 #define STORAGE_TAG_SIZE 16
-
-// The length of the Poly1305 authentication tag in bytes.
-#define POLY1305_TAG_SIZE 16
-
-// The length of the ChaCha20 IV (aka nonce) in bytes as per RFC 7539.
-#define CHACHA20_IV_SIZE 12
-
-// The length of the ChaCha20 block in bytes.
-#define CHACHA20_BLOCK_SIZE 64
 
 // The byte length of the salt used in checking the wipe code.
 #define WIPE_CODE_SALT_SIZE 8
@@ -179,7 +164,7 @@ static const uint32_t TRUE_WORD = 0xC35A69A5;
 static const uint32_t FALSE_WORD = 0x3CA5965A;
 
 static void __handle_fault(const char *msg, const char *file, int line);
-#define handle_fault(msg) (__handle_fault(msg, __FILE__, __LINE__))
+#define handle_fault(msg) (__handle_fault(msg, __FILE_NAME__, __LINE__))
 
 #if NORCOW_MIN_VERSION <= 2
 static uint32_t pin_to_int(const uint8_t *pin, size_t pin_len);
@@ -388,7 +373,7 @@ static secbool auth_get(uint16_t key, const void **val, uint16_t *len) {
 }
 
 static secbool set_wipe_code(const uint8_t *wipe_code, size_t wipe_code_len) {
-  if (wipe_code_len > MAX_WIPE_CODE_LEN ||
+  if (wipe_code_len > STORAGE_MAX_PIN_LEN ||
       wipe_code_len > UINT16_MAX - WIPE_CODE_SALT_SIZE - WIPE_CODE_TAG_SIZE) {
     return secfalse;
   }
@@ -403,15 +388,13 @@ static secbool set_wipe_code(const uint8_t *wipe_code, size_t wipe_code_len) {
   // The format of the WIPE_CODE_DATA_KEY entry is:
   // wipe code (variable), random salt (8 bytes), authentication tag (8 bytes)
   // NOTE: We allocate extra space for the HMAC result.
-  uint8_t data[(MAX_WIPE_CODE_LEN + WIPE_CODE_SALT_SIZE +
+  uint8_t data[(STORAGE_MAX_PIN_LEN + WIPE_CODE_SALT_SIZE +
                 SHA256_DIGEST_LENGTH)] = {0};
   uint8_t *salt = data + wipe_code_len;
   uint8_t *tag = salt + WIPE_CODE_SALT_SIZE;
   memcpy(data, wipe_code, wipe_code_len);
 
-  if (!rng_fill_buffer_strong(salt, WIPE_CODE_SALT_SIZE)) {
-    return secfalse;
-  }
+  rng_fill_buffer_strong(salt, WIPE_CODE_SALT_SIZE);
   hmac_sha256(salt, WIPE_CODE_SALT_SIZE, wipe_code, wipe_code_len, tag);
 
   secbool ret =
@@ -751,9 +734,7 @@ static secbool __wur derive_kek_set(const uint8_t *pin, size_t pin_len,
 #endif
 #endif
 #if USE_TROPIC
-  if (!rng_fill_buffer_strong(kek, SHA256_DIGEST_LENGTH)) {
-    goto cleanup;
-  }
+  rng_fill_buffer_strong(kek, SHA256_DIGEST_LENGTH);
   if (tropic_pin_set_kek_masks(ui_progress, kek, stretched_pins) != true) {
     goto cleanup;
   }
@@ -861,7 +842,8 @@ static secbool __wur derive_kek_unlock(
 static secbool set_pin(const uint8_t *pin, size_t pin_len,
                        const uint8_t *ext_salt) {
   // Encrypt the cached keys using the new PIN and set the new PVC.
-  uint8_t buffer[STORAGE_SALT_SIZE + KEYS_SIZE + POLY1305_TAG_SIZE] = {0};
+  uint8_t buffer[STORAGE_SALT_SIZE + KEYS_SIZE + CHACHA20POLY1305_TAG_SIZE] = {
+      0};
   uint8_t *rand_salt = buffer;
   uint8_t *ekeys = buffer + STORAGE_SALT_SIZE;
   uint8_t *pvc = buffer + STORAGE_SALT_SIZE + KEYS_SIZE;
@@ -869,9 +851,7 @@ static secbool set_pin(const uint8_t *pin, size_t pin_len,
   uint8_t kek[SHA256_DIGEST_LENGTH] = {0};
   uint8_t keiv[12] = {0};
   chacha20poly1305_ctx ctx = {0};
-  ensure(
-      rng_fill_buffer_strong(rand_salt, STORAGE_SALT_SIZE) ? sectrue : secfalse,
-      "rng_fill_buffer_strong failed");
+  rng_fill_buffer_strong(rand_salt, STORAGE_SALT_SIZE);
   ensure(derive_kek_set(pin, pin_len, rand_salt, ext_salt, kek),
          "derive_kek_set failed");
   rfc7539_init(&ctx, kek, keiv);
@@ -938,9 +918,7 @@ static void init_wiped_storage(void) {
     return;
   }
 
-  ensure(rng_fill_buffer_strong(cached_keys, sizeof(cached_keys)) ? sectrue
-                                                                  : secfalse,
-         "rng_fill_buffer_strong failed");
+  rng_fill_buffer_strong(cached_keys, sizeof(cached_keys));
   unlocked = sectrue;
   uint32_t version = NORCOW_VERSION;
   ensure(auth_init(), "set_storage_auth_tag failed");
@@ -1133,7 +1111,8 @@ static secbool __wur decrypt_dek(const uint8_t *pin, size_t pin_len,
   }
 
   uint8_t keys[KEYS_SIZE] = {0};
-  uint8_t tag[POLY1305_TAG_SIZE] __attribute__((aligned(sizeof(uint32_t))));
+  uint8_t tag[CHACHA20POLY1305_TAG_SIZE]
+      __attribute__((aligned(sizeof(uint32_t))));
   chacha20poly1305_ctx ctx = {0};
 
   // Decrypt the data encryption key and the storage authentication key and
@@ -1371,6 +1350,12 @@ storage_unlock_result_t storage_unlock(const uint8_t *pin, size_t pin_len,
     return UNLOCK_NO_PIN;
   }
 
+  // A PIN longer than the limit cannot have been set, so reject it without
+  // using up a PIN attempt.
+  if (pin_len > STORAGE_MAX_PIN_LEN) {
+    return UNLOCK_INCORRECT_PIN;
+  }
+
   mpu_mode_t mpu_mode = mpu_reconfig(MPU_MODE_STORAGE);
 
   ui_progress_init(STORAGE_PIN_OP_VERIFY);
@@ -1404,11 +1389,11 @@ static secbool storage_get_encrypted(const uint16_t key, void *val_dest,
     return secfalse;
   }
 
-  if (*len < CHACHA20_IV_SIZE + POLY1305_TAG_SIZE) {
+  if (*len < RFC7539_NONCE_SIZE + CHACHA20POLY1305_TAG_SIZE) {
     handle_fault("ciphertext length check");
     return secfalse;
   }
-  *len -= CHACHA20_IV_SIZE + POLY1305_TAG_SIZE;
+  *len -= RFC7539_NONCE_SIZE + CHACHA20POLY1305_TAG_SIZE;
 
   if (val_dest == NULL) {
     return sectrue;
@@ -1420,9 +1405,9 @@ static secbool storage_get_encrypted(const uint16_t key, void *val_dest,
 
   const uint8_t *iv = (const uint8_t *)val_stored;
   const uint8_t *tag_stored =
-      (const uint8_t *)val_stored + CHACHA20_IV_SIZE + *len;
-  const uint8_t *ciphertext = (const uint8_t *)val_stored + CHACHA20_IV_SIZE;
-  uint8_t tag_computed[POLY1305_TAG_SIZE] = {0};
+      (const uint8_t *)val_stored + RFC7539_NONCE_SIZE + *len;
+  const uint8_t *ciphertext = (const uint8_t *)val_stored + RFC7539_NONCE_SIZE;
+  uint8_t tag_computed[CHACHA20POLY1305_TAG_SIZE] = {0};
   chacha20poly1305_ctx ctx = {0};
   rfc7539_init(&ctx, cached_dek, iv);
   rfc7539_auth(&ctx, (const uint8_t *)&key, sizeof(key));
@@ -1431,7 +1416,8 @@ static secbool storage_get_encrypted(const uint16_t key, void *val_dest,
   memzero(&ctx, sizeof(ctx));
 
   // Verify authentication tag.
-  if (secequal(tag_computed, tag_stored, POLY1305_TAG_SIZE) != sectrue) {
+  if (secequal(tag_computed, tag_stored, CHACHA20POLY1305_TAG_SIZE) !=
+      sectrue) {
     memzero(val_dest, max_len);
     memzero(tag_computed, sizeof(tag_computed));
     handle_fault("authentication tag check");
@@ -1497,21 +1483,22 @@ end:
  */
 static secbool storage_set_encrypted(const uint16_t key, const void *val,
                                      const uint16_t len) {
-  if (len > UINT16_MAX - CHACHA20_IV_SIZE - POLY1305_TAG_SIZE) {
+  if (len > UINT16_MAX - RFC7539_NONCE_SIZE - CHACHA20POLY1305_TAG_SIZE) {
     return secfalse;
   }
 
   // Preallocate space on the flash storage.
   if (sectrue !=
-      auth_set(key, NULL, CHACHA20_IV_SIZE + POLY1305_TAG_SIZE + len)) {
+      auth_set(key, NULL,
+               RFC7539_NONCE_SIZE + CHACHA20POLY1305_TAG_SIZE + len)) {
     return secfalse;
   }
 
   // Write the IV to the flash.
-  uint8_t buffer[CHACHA20_BLOCK_SIZE] = {0};
-  rng_fill_buffer(buffer, CHACHA20_IV_SIZE);
+  uint8_t buffer[CHACHA20POLY1305_BLOCK_SIZE] = {0};
+  rng_fill_buffer(buffer, RFC7539_NONCE_SIZE);
 
-  if (sectrue != norcow_update_bytes(key, buffer, CHACHA20_IV_SIZE)) {
+  if (sectrue != norcow_update_bytes(key, buffer, RFC7539_NONCE_SIZE)) {
     return secfalse;
   }
   // Encrypt all blocks except for the last one.
@@ -1519,10 +1506,12 @@ static secbool storage_set_encrypted(const uint16_t key, const void *val,
   rfc7539_init(&ctx, cached_dek, buffer);
   rfc7539_auth(&ctx, (const uint8_t *)&key, sizeof(key));
   size_t i = 0;
-  for (i = 0; i + CHACHA20_BLOCK_SIZE < len; i += CHACHA20_BLOCK_SIZE) {
+  for (i = 0; i + CHACHA20POLY1305_BLOCK_SIZE < len;
+       i += CHACHA20POLY1305_BLOCK_SIZE) {
     chacha20poly1305_encrypt(&ctx, ((const uint8_t *)val) + i, buffer,
-                             CHACHA20_BLOCK_SIZE);
-    if (sectrue != norcow_update_bytes(key, buffer, CHACHA20_BLOCK_SIZE)) {
+                             CHACHA20POLY1305_BLOCK_SIZE);
+    if (sectrue !=
+        norcow_update_bytes(key, buffer, CHACHA20POLY1305_BLOCK_SIZE)) {
       memzero(&ctx, sizeof(ctx));
       memzero(buffer, sizeof(buffer));
       return secfalse;
@@ -1534,7 +1523,7 @@ static secbool storage_set_encrypted(const uint16_t key, const void *val,
   secbool ret = norcow_update_bytes(key, buffer, len - i);
   if (sectrue == ret) {
     rfc7539_finish(&ctx, sizeof(key), len, buffer);
-    ret = norcow_update_bytes(key, buffer, POLY1305_TAG_SIZE);
+    ret = norcow_update_bytes(key, buffer, CHACHA20POLY1305_TAG_SIZE);
   }
   memzero(&ctx, sizeof(ctx));
   memzero(buffer, sizeof(buffer));
@@ -1712,7 +1701,7 @@ storage_pin_change_result_t storage_change_pin(const uint8_t *newpin,
     return PIN_CHANGE_NOT_INITIALIZED;
   }
 
-  if (newpin == NULL) {
+  if (newpin == NULL || newpin_len > STORAGE_MAX_PIN_LEN) {
     return PIN_CHANGE_WRONG_ARGUMENT;
   }
 
@@ -1783,6 +1772,7 @@ secbool storage_change_wipe_code(const uint8_t *pin, size_t pin_len,
                                  const uint8_t *wipe_code,
                                  size_t wipe_code_len) {
   if (sectrue != initialized || pin == NULL || wipe_code == NULL ||
+      pin_len > STORAGE_MAX_PIN_LEN || wipe_code_len > STORAGE_MAX_PIN_LEN ||
       (pin_len != 0 && pin_len == wipe_code_len &&
        memcmp(pin, wipe_code, pin_len) == 0)) {
     return secfalse;
@@ -1970,9 +1960,7 @@ static secbool storage_upgrade(void) {
   const uint16_t V0_PIN_FAIL_KEY = 0x0001;
   secbool ret = secfalse;
   if (norcow_active_version == 0) {
-    if (!rng_fill_buffer_strong(cached_keys, sizeof(cached_keys))) {
-      return secfalse;
-    }
+    rng_fill_buffer_strong(cached_keys, sizeof(cached_keys));
 
     // Initialize the storage authentication tag.
     auth_init();
@@ -2035,15 +2023,16 @@ static secbool storage_upgrade(void) {
       if (((app & FLAG_PUBLIC) == 0) &&
           (app != APP_STORAGE || key == VERSION_KEY)) {
         const uint8_t *iv = (const uint8_t *)val;
-        const uint8_t *tag = (const uint8_t *)val + CHACHA20_IV_SIZE;
-        const uint8_t *ciphertext =
-            (const uint8_t *)val + CHACHA20_IV_SIZE + POLY1305_TAG_SIZE;
+        const uint8_t *tag = (const uint8_t *)val + RFC7539_NONCE_SIZE;
+        const uint8_t *ciphertext = (const uint8_t *)val + RFC7539_NONCE_SIZE +
+                                    CHACHA20POLY1305_TAG_SIZE;
         const size_t ciphertext_len =
-            len - CHACHA20_IV_SIZE - POLY1305_TAG_SIZE;
+            len - RFC7539_NONCE_SIZE - CHACHA20POLY1305_TAG_SIZE;
         if (sectrue != norcow_set(key, NULL, len) ||
-            sectrue != norcow_update_bytes(key, iv, CHACHA20_IV_SIZE) ||
+            sectrue != norcow_update_bytes(key, iv, RFC7539_NONCE_SIZE) ||
             sectrue != norcow_update_bytes(key, ciphertext, ciphertext_len) ||
-            sectrue != norcow_update_bytes(key, tag, POLY1305_TAG_SIZE)) {
+            sectrue !=
+                norcow_update_bytes(key, tag, CHACHA20POLY1305_TAG_SIZE)) {
           return secfalse;
         }
       } else {

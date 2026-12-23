@@ -38,7 +38,7 @@ https://github.com/trezor/trezor-common/blob/master/udev/51-trezor.rules
 """.strip()
 
 
-MessagePayload = t.Tuple[int, bytes]
+MessagePayload = tuple[int, bytes]
 
 
 class TransportException(TrezorException):
@@ -69,7 +69,6 @@ class Transport(metaclass=ABCMeta):
     @classmethod
     def find_by_path(cls, path: str, prefix_search: bool = False) -> tx.Self:
         for device in cls.enumerate():
-
             if device.get_path() == path:
                 return device
 
@@ -156,6 +155,15 @@ class Transport(metaclass=ABCMeta):
     def read_chunk(self, *, timeout: float | None = None) -> bytes:
         raise NotImplementedError
 
+    def _discard_stale_packets(self) -> None:
+        max_stale_packets = 500
+        for _ in range(max_stale_packets):
+            try:
+                chunk = self.read_chunk(timeout=0.1)
+            except Timeout:
+                return
+            LOG.debug(f"stale packet: {chunk.hex()}")
+
     def is_ready(self) -> bool:
         return self.is_open()
 
@@ -168,13 +176,13 @@ def all_transports() -> t.Iterable[type[Transport]]:
     from .webusb import WebUsbTransport
 
     transports: tuple[type[Transport], ...] = (
-        BridgeTransport,
         HidTransport,
         UdpTransport,
         WebUsbTransport,
         BleTransport,
+        BridgeTransport,
     )
-    return set(t for t in transports if t.ENABLED)
+    return [t for t in transports if t.ENABLED]
 
 
 def enumerate_devices(
@@ -218,3 +226,21 @@ def get_transport(path: str | None = None, prefix_search: bool = False) -> Trans
         return transports[0].find_by_path(path, prefix_search=prefix_search)
 
     raise TransportException(f"Could not find device by path: {path}")
+
+
+# to be used for handling TREZOR_PATH
+# warning: may enumerate transports twice
+def _get_transport_prefer_full(path: str | None = None) -> Transport:
+    try:
+        # look for transport without prefix search
+        return get_transport(path, prefix_search=False)
+    except Exception:
+        # most likely not found. try again below.
+        pass
+
+    # do not enumerate again if there is no path
+    if path is None:
+        raise TransportException("No Trezor device found")
+
+    # look for transport with prefix search
+    return get_transport(path, prefix_search=True)

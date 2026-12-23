@@ -1,11 +1,18 @@
-import ustruct
+import struct
 from micropython import const
 from typing import TYPE_CHECKING
-from ubinascii import hexlify
 
 import storage.device as storage_device
 from trezor import utils
-from trezor.crypto import chacha20poly1305, der, hashlib, hmac, random
+from trezor.crypto import (
+    AuthenticationError,
+    chacha20poly1305_decrypt,
+    chacha20poly1305_encrypt,
+    der,
+    hashlib,
+    hmac,
+    random,
+)
 from trezor.crypto.curve import ed25519, nist256p1
 
 from apps.common import cbor, seed
@@ -15,7 +22,7 @@ from .common import COSE_ALG_EDDSA, COSE_ALG_ES256, COSE_CURVE_ED25519, COSE_CUR
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
-    from typing import Iterable
+    from collections.abc import Iterable
 
     from trezor.crypto import bip32
 
@@ -168,8 +175,8 @@ class Fido2Credential(Credential):
         key = seed.derive_slip21_node_without_passphrase(
             [b"SLIP-0022", _CRED_ID_VERSION, b"Encryption key"]
         ).key()
-        iv = random.bytes(12)
-        ctx = chacha20poly1305(key, iv)
+        iv = random.bytes(chacha20poly1305_encrypt.nonce_size)
+        ctx = chacha20poly1305_encrypt(key, iv)
         ctx.auth(self.rp_id_hash)
         ciphertext = ctx.encrypt(cbor.encode(data))
         tag = ctx.finish()
@@ -188,12 +195,13 @@ class Fido2Credential(Credential):
         key = seed.derive_slip21_node_without_passphrase(
             [b"SLIP-0022", cred_id[0:4], b"Encryption key"]
         ).key()
-        iv = cred_id[4:16]
-        ciphertext = cred_id[16:-16]
-        tag = cred_id[-16:]
+        iv_end = len(_CRED_ID_VERSION) + chacha20poly1305_decrypt.nonce_size
+        iv = cred_id[len(_CRED_ID_VERSION) : iv_end]
+        ciphertext = cred_id[iv_end : -chacha20poly1305_decrypt.tag_size]
+        tag = cred_id[-chacha20poly1305_decrypt.tag_size :]
 
         if rp_id_hash is None:
-            ctx = chacha20poly1305(key, iv)
+            ctx = chacha20poly1305_decrypt(key, iv)
             data = ctx.decrypt(ciphertext)
             try:
                 rp_id = cbor.decode(data)[_CRED_ID_RP_ID]
@@ -201,10 +209,12 @@ class Fido2Credential(Credential):
                 raise ValueError from e  # CBOR decoding failed
             rp_id_hash = hashlib.sha256(rp_id).digest()
 
-        ctx = chacha20poly1305(key, iv)
+        ctx = chacha20poly1305_decrypt(key, iv)
         ctx.auth(rp_id_hash)
         data = ctx.decrypt(ciphertext)
-        if not utils.consteq(ctx.finish(), tag):
+        try:
+            ctx.finish(tag)
+        except AuthenticationError:
             raise ValueError  # inauthentic ciphertext
 
         try:
@@ -291,13 +301,13 @@ class Fido2Credential(Credential):
         elif self.user_display_name:
             return self.user_display_name
         elif self.user_id:
-            return hexlify(self.user_id).decode()
+            return self.user_id.hex()
         else:
             return None
 
     def _private_key(self) -> bytes:
         path = [HARDENED | 10022, HARDENED | int.from_bytes(self.id[:4], "big")] + [
-            HARDENED | i for i in ustruct.unpack(">4L", self.id[-16:])
+            HARDENED | i for i in struct.unpack(">4L", self.id[-16:])
         ]
         node = seed.derive_node_without_passphrase(path, _CURVE_NAME[self.curve])
         return node.private_key()
@@ -414,7 +424,7 @@ class U2fCredential(Credential):
         self.node = seed.derive_node_without_passphrase(nodepath, "nist256p1")
 
         # first half of keyhandle is keypath
-        keypath = ustruct.pack("<8L", *path)
+        keypath = struct.pack("<8L", *path)
 
         # second half of keyhandle is a hmac of rp_id_hash and keypath
         mac = hmac(hmac.SHA256, self.node.private_key(), self.rp_id_hash)
@@ -429,8 +439,8 @@ class U2fCredential(Credential):
         if app is not None:
             return app.label
 
-        start = hexlify(self.rp_id_hash[:4]).decode()
-        end = hexlify(self.rp_id_hash[-4:]).decode()
+        start = self.rp_id_hash[:4].hex()
+        end = self.rp_id_hash[-4:].hex()
         return f"{start}...{end}"
 
     @staticmethod
@@ -463,7 +473,7 @@ class U2fCredential(Credential):
 
         # unpack the keypath from the first half of keyhandle
         keypath = keyhandle[:32]
-        path = ustruct.unpack(pathformat, keypath)
+        path = struct.unpack(pathformat, keypath)
 
         # check high bit for hardened keys
         for i in path:

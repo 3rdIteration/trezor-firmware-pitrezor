@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -19,13 +19,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from trezorlib import device, messages
+from trezorlib.testing import translations as TR
 
-from .. import translations as TR
 from ..common import EXTERNAL_ENTROPY, MOCK_GET_ENTROPY, generate_entropy
 from . import reset
 
 if TYPE_CHECKING:
-    from ..device_handler import BackgroundDeviceHandler
+    from trezorlib.testing.device_handler import BackgroundDeviceHandler
 
 
 pytestmark = pytest.mark.models("core")
@@ -36,6 +36,7 @@ pytestmark = pytest.mark.models("core")
     "group_count, group_threshold, share_count, share_threshold",
     [
         pytest.param(2, 2, 2, 2, id="2of2"),
+        pytest.param(2, 2, 16, 16, id="small-16of16"),
         pytest.param(16, 16, 16, 16, id="16of16", marks=pytest.mark.slow),
     ],
 )

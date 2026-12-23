@@ -1,15 +1,23 @@
 from typing import TYPE_CHECKING
 
-from trezor.enums import StellarAssetType
 from trezor.wire import DataError, ProcessError
 
 from ..writers import (
+    write_asset,
+    write_asset_code,
     write_bool,
     write_bytes_fixed,
+    write_create_contract_args_v2,
+    write_int64,
+    write_invoke_contract_args,
     write_pubkey,
+    write_sc_address,
+    write_sc_val,
+    write_soroban_authorized_invocation,
     write_string,
     write_uint32,
     write_uint64,
+    write_vec,
 )
 
 if TYPE_CHECKING:
@@ -18,12 +26,13 @@ if TYPE_CHECKING:
     from trezor.messages import (
         StellarAccountMergeOp,
         StellarAllowTrustOp,
-        StellarAsset,
         StellarBumpSequenceOp,
         StellarChangeTrustOp,
         StellarClaimClaimableBalanceOp,
         StellarCreateAccountOp,
         StellarCreatePassiveSellOfferOp,
+        StellarHostFunction,
+        StellarInvokeHostFunctionOp,
         StellarManageBuyOfferOp,
         StellarManageDataOp,
         StellarManageSellOfferOp,
@@ -31,6 +40,11 @@ if TYPE_CHECKING:
         StellarPathPaymentStrictSendOp,
         StellarPaymentOp,
         StellarSetOptionsOp,
+        StellarSorobanAddressCredentials,
+        StellarSorobanAddressCredentialsWithDelegates,
+        StellarSorobanAuthorizationEntry,
+        StellarSorobanCredentials,
+        StellarSorobanDelegateSignature,
     )
     from trezor.utils import Writer
 
@@ -43,7 +57,7 @@ def write_allow_trust_op(w: Writer, msg: StellarAllowTrustOp) -> None:
     # trustor account (the account being allowed to access the asset)
     write_pubkey(w, msg.trusted_account)
     write_uint32(w, msg.asset_type)
-    _write_asset_code(w, msg.asset_type, msg.asset_code)
+    write_asset_code(w, msg.asset_type, msg.asset_code)
 
     write_bool(w, msg.is_authorized)
 
@@ -53,7 +67,7 @@ def write_bump_sequence_op(w: Writer, msg: StellarBumpSequenceOp) -> None:
 
 
 def write_change_trust_op(w: Writer, msg: StellarChangeTrustOp) -> None:
-    _write_asset(w, msg.asset)
+    write_asset(w, msg.asset)
     write_uint64(w, msg.limit)
 
 
@@ -65,17 +79,17 @@ def write_create_account_op(w: Writer, msg: StellarCreateAccountOp) -> None:
 def write_create_passive_sell_offer_op(
     w: Writer, msg: StellarCreatePassiveSellOfferOp
 ) -> None:
-    _write_asset(w, msg.selling_asset)
-    _write_asset(w, msg.buying_asset)
+    write_asset(w, msg.selling_asset)
+    write_asset(w, msg.buying_asset)
     write_uint64(w, msg.amount)
     write_uint32(w, msg.price_n)
     write_uint32(w, msg.price_d)
 
 
 def write_manage_data_op(w: Writer, msg: StellarManageDataOp) -> None:
-    if len(msg.key) > 64:
+    written = write_string(w, msg.key)
+    if written > 64:
         raise ProcessError("Stellar: max length of a key is 64 bytes")
-    write_string(w, msg.key)
     write_bool(w, bool(msg.value))
     if msg.value:
         write_string(w, msg.value)
@@ -92,8 +106,8 @@ def write_manage_sell_offer_op(w: Writer, msg: StellarManageSellOfferOp) -> None
 def _write_manage_offer_op_common(
     w: Writer, msg: StellarManageSellOfferOp | StellarManageBuyOfferOp
 ) -> None:
-    _write_asset(w, msg.selling_asset)
-    _write_asset(w, msg.buying_asset)
+    write_asset(w, msg.selling_asset)
+    write_asset(w, msg.buying_asset)
     write_uint64(w, msg.amount)  # amount to sell / buy
     write_uint32(w, msg.price_n)  # numerator
     write_uint32(w, msg.price_d)  # denominator
@@ -103,34 +117,30 @@ def _write_manage_offer_op_common(
 def write_path_payment_strict_receive_op(
     w: Writer, msg: StellarPathPaymentStrictReceiveOp
 ) -> None:
-    _write_asset(w, msg.send_asset)
+    write_asset(w, msg.send_asset)
     write_uint64(w, msg.send_max)
     write_pubkey(w, msg.destination_account)
 
-    _write_asset(w, msg.destination_asset)
+    write_asset(w, msg.destination_asset)
     write_uint64(w, msg.destination_amount)
-    write_uint32(w, len(msg.paths))
-    for p in msg.paths:
-        _write_asset(w, p)
+    write_vec(w, msg.paths, write_asset)
 
 
 def write_path_payment_strict_send_op(
     w: Writer, msg: StellarPathPaymentStrictSendOp
 ) -> None:
-    _write_asset(w, msg.send_asset)
+    write_asset(w, msg.send_asset)
     write_uint64(w, msg.send_amount)
     write_pubkey(w, msg.destination_account)
 
-    _write_asset(w, msg.destination_asset)
+    write_asset(w, msg.destination_asset)
     write_uint64(w, msg.destination_min)
-    write_uint32(w, len(msg.paths))
-    for p in msg.paths:
-        _write_asset(w, p)
+    write_vec(w, msg.paths, write_asset)
 
 
 def write_payment_op(w: Writer, msg: StellarPaymentOp) -> None:
     write_pubkey(w, msg.destination_account)
-    _write_asset(w, msg.asset)
+    write_asset(w, msg.asset)
     write_uint64(w, msg.amount)
 
 
@@ -165,9 +175,9 @@ def write_set_options_op(w: Writer, msg: StellarSetOptionsOp) -> None:
         write_bool(w, False)
     else:
         write_bool(w, True)
-        if len(msg.home_domain) > 32:
+        written = write_string(w, msg.home_domain)
+        if written > 32:
             raise ProcessError("Stellar: max length of a home domain is 32 bytes")
-        write_string(w, msg.home_domain)
 
     # signer
     if msg.signer_type is None:
@@ -197,44 +207,82 @@ def write_account(w: Writer, source_account: str | None) -> None:
         write_pubkey(w, source_account)
 
 
-def _write_asset_code(
-    w: Writer, asset_type: StellarAssetType, asset_code: str | None
-) -> None:
-    if asset_type == StellarAssetType.NATIVE:
-        return  # nothing is needed
-
-    if asset_code is None:
-        raise DataError("Stellar: invalid asset")
-
-    code = asset_code.encode()
-    if asset_type == StellarAssetType.ALPHANUM4:
-        if len(code) > 4:
-            raise DataError("Stellar: asset code too long for ALPHANUM4")
-        # pad with zeros to 4 chars
-        write_bytes_fixed(w, code + bytes([0] * (4 - len(code))), 4)
-    elif asset_type == StellarAssetType.ALPHANUM12:
-        if len(code) > 12:
-            raise DataError("Stellar: asset code too long for ALPHANUM12")
-        # pad with zeros to 12 chars
-        write_bytes_fixed(w, code + bytes([0] * (12 - len(code))), 12)
-    else:
-        raise ProcessError("Stellar: invalid asset type")
-
-
-def _write_asset(w: Writer, asset: StellarAsset) -> None:
-    if asset.type == StellarAssetType.NATIVE:
-        write_uint32(w, 0)
-        return
-    if asset.code is None or asset.issuer is None:
-        raise DataError("Stellar: invalid asset")
-    write_uint32(w, asset.type)
-    _write_asset_code(w, asset.type, asset.code)
-    write_pubkey(w, asset.issuer)
-
-
 def _write_claimable_balance_id(w: Writer, claimable_balance_id: AnyBytes) -> None:
     if len(claimable_balance_id) != 36:  # 4 bytes type + 32 bytes data
         raise DataError("Stellar: invalid claimable balance id length")
     if claimable_balance_id[:4] != b"\x00\x00\x00\x00":  # CLAIMABLE_BALANCE_ID_TYPE_V0
         raise DataError("Stellar: invalid claimable balance id, unknown type")
     write_bytes_fixed(w, claimable_balance_id, 36)
+
+
+def write_invoke_host_function_op(w: Writer, msg: StellarInvokeHostFunctionOp) -> None:
+    _write_host_function(w, msg.function)
+    write_vec(w, msg.auth, _write_soroban_authorization_entry)
+
+
+def _write_host_function(w: Writer, msg: StellarHostFunction) -> None:
+    from trezor.enums import StellarHostFunctionType
+
+    write_uint32(w, msg.type)
+    if msg.type == StellarHostFunctionType.HOST_FUNCTION_TYPE_INVOKE_CONTRACT:
+        if msg.invoke_contract is None:
+            raise DataError("Stellar: missing invoke_contract")
+        write_invoke_contract_args(w, msg.invoke_contract)
+    elif msg.type == StellarHostFunctionType.HOST_FUNCTION_TYPE_CREATE_CONTRACT_V2:
+        if msg.create_contract_v2 is None:
+            raise DataError("Stellar: missing create_contract_v2")
+        write_create_contract_args_v2(w, msg.create_contract_v2)
+    else:
+        raise ProcessError("Stellar: unsupported host function type")
+
+
+def _write_soroban_authorization_entry(
+    w: Writer, msg: StellarSorobanAuthorizationEntry
+) -> None:
+    _write_soroban_credentials(w, msg.credentials)
+    write_soroban_authorized_invocation(w, msg.root_invocation)
+
+
+def _write_soroban_credentials(w: Writer, msg: StellarSorobanCredentials) -> None:
+    from trezor.enums import StellarSorobanCredentialsType
+
+    write_uint32(w, msg.type)
+    if msg.type == StellarSorobanCredentialsType.SOROBAN_CREDENTIALS_SOURCE_ACCOUNT:
+        pass  # void
+    elif msg.type == StellarSorobanCredentialsType.SOROBAN_CREDENTIALS_ADDRESS_V2:
+        if msg.address_v2 is None:
+            raise DataError("Stellar: missing address credentials")
+        _write_soroban_address_credentials(w, msg.address_v2)
+    elif (
+        msg.type
+        == StellarSorobanCredentialsType.SOROBAN_CREDENTIALS_ADDRESS_WITH_DELEGATES
+    ):
+        if msg.address_with_delegates is None:
+            raise DataError("Stellar: missing address credentials with delegates")
+        _write_soroban_address_credentials_with_delegates(w, msg.address_with_delegates)
+    else:
+        raise ProcessError("Stellar: unsupported credentials type")
+
+
+def _write_soroban_address_credentials(
+    w: Writer, msg: StellarSorobanAddressCredentials
+) -> None:
+    write_sc_address(w, msg.address)
+    write_int64(w, msg.nonce)
+    write_uint32(w, msg.signature_expiration_ledger)
+    write_sc_val(w, msg.signature)
+
+
+def _write_soroban_address_credentials_with_delegates(
+    w: Writer, msg: StellarSorobanAddressCredentialsWithDelegates
+) -> None:
+    _write_soroban_address_credentials(w, msg.address_credentials)
+    write_vec(w, msg.delegates, _write_soroban_delegate_signature)
+
+
+def _write_soroban_delegate_signature(
+    w: Writer, msg: StellarSorobanDelegateSignature
+) -> None:
+    write_sc_address(w, msg.address)
+    write_sc_val(w, msg.signature)
+    write_vec(w, msg.nested_delegates, _write_soroban_delegate_signature)

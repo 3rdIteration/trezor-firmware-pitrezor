@@ -1,26 +1,15 @@
-use crate::{
-    error,
-    strutil::TString,
-    translations::TR,
-    ui::{
-        button_request::ButtonRequestCode,
-        component::{
-            swipe_detect::SwipeSettings,
-            text::paragraphs::{Paragraph, ParagraphSource, ParagraphVecShort},
-            ButtonRequestExt,
-        },
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow,
-        },
-        geometry::Direction,
-    },
-};
-
-use super::super::{
-    component::{Frame, PromptScreen, SwipeContent, VerticalMenu},
-    theme,
-};
+use super::super::component::{Frame, Header, PromptScreen, SwipeContent, VerticalMenu};
+use super::super::theme;
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::button_request::ButtonRequestCode;
+use crate::ui::component::swipe_detect::SwipeSettings;
+use crate::ui::component::text::paragraphs::{Paragraph, ParagraphSource, ParagraphVecShort};
+use crate::ui::component::ButtonRequestExt;
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow};
+use crate::ui::geometry::Direction;
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub enum ConfirmResetCreate {
@@ -84,7 +73,7 @@ impl FlowController for ConfirmResetRecover {
     }
 }
 
-pub fn new_confirm_reset(recovery: bool) -> Result<SwipeFlow, error::Error> {
+pub fn new_confirm_reset(recovery: bool) -> Result<SwipeFlow, Error> {
     let (title, br, cancel_btn_text) = if recovery {
         (
             TR::recovery__title_recover.into(),
@@ -106,36 +95,36 @@ pub fn new_confirm_reset(recovery: bool) -> Result<SwipeFlow, error::Error> {
         Paragraph::new(&theme::TEXT_SUB_GREY_LIGHT, TR::reset__tos_link),
     ])
     .into_paragraphs();
-    let content_intro = Frame::left_aligned(title, SwipeContent::new(paragraphs))
-        .with_menu_button()
-        .with_swipeup_footer(None)
-        .map_to_button_msg()
-        .one_button_request(br);
+    let content_intro = Frame::with_header(
+        Header::left_aligned(title).with_menu_button(),
+        SwipeContent::new(paragraphs),
+    )
+    .with_swipeup_footer(None)
+    .map_to_button_msg()
+    .one_button_request(br);
 
-    let content_menu = Frame::left_aligned(
-        TString::empty(),
+    let content_menu = Frame::with_header(
+        Header::left_aligned(TString::empty()).with_cancel_button(),
         VerticalMenu::empty().cancel_item(cancel_btn_text),
     )
-    .with_cancel_button()
     .map(super::util::map_to_choice);
 
     let res = if recovery {
-        let mut res = SwipeFlow::new(&ConfirmResetRecover::Intro)?;
+        let mut res = SwipeFlow::new(&ConfirmResetRecover::Intro);
         res.add_page(&ConfirmResetRecover::Intro, content_intro)?
             .add_page(&ConfirmResetRecover::Menu, content_menu)?;
         res
     } else {
-        let content_confirm = Frame::left_aligned(
-            TR::reset__title_create_wallet.into(),
+        let content_confirm = Frame::with_header(
+            Header::left_aligned(TR::reset__title_create_wallet.into()).with_menu_button(),
             SwipeContent::new(PromptScreen::new_hold_to_confirm()),
         )
-        .with_menu_button()
         .with_footer(TR::instructions__hold_to_confirm.into(), None)
         .with_swipe(Direction::Down, SwipeSettings::Default)
         .map(super::util::map_to_confirm)
         .one_button_request(ButtonRequestCode::ResetDevice.with_name("confirm_setup_device"));
 
-        let mut res = SwipeFlow::new(&ConfirmResetCreate::Intro)?;
+        let mut res = SwipeFlow::new(&ConfirmResetCreate::Intro);
         res.add_page(&ConfirmResetCreate::Intro, content_intro)?
             .add_page(&ConfirmResetCreate::Menu, content_menu)?
             .add_page(&ConfirmResetCreate::Confirm, content_confirm)?;

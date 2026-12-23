@@ -15,10 +15,10 @@ if __debug__:
     from trezor import io, log, loop, ui, utils, wire, workflow
     from trezor.enums import DebugTouchEventType, DebugWaitType, MessageType
     from trezor.messages import Success
-    from trezor.ui import display
 
     if TYPE_CHECKING:
-        from typing import Any, Awaitable, Callable, NoReturn
+        from collections.abc import Awaitable, Callable
+        from typing import Any, NoReturn
 
         from trezor.enums import DebugButton, DebugPhysicalButton, DebugSwipeDirection
         from trezor.messages import (
@@ -28,10 +28,12 @@ if __debug__:
             DebugLinkGetGcInfo,
             DebugLinkGetPairingInfo,
             DebugLinkGetState,
+            DebugLinkK1N1Connected,
             DebugLinkOptigaSetSecMax,
             DebugLinkPairingInfo,
             DebugLinkRecordScreen,
             DebugLinkReseedRandom,
+            DebugLinkSetBatteryState,
             DebugLinkSetLogFilter,
             DebugLinkState,
             DebugLinkStop,
@@ -60,7 +62,9 @@ if __debug__:
         layout = ui.CURRENT_LAYOUT
         return isinstance(layout, ui.Layout) and layout.is_layout_attached()
 
-    def wait_until_layout_is_running(timeout: int | None = _DEADLOCK_SLEEP_MS) -> Awaitable[None]:  # type: ignore [awaitable-return-type]
+    def wait_until_layout_is_running(
+        timeout: int | None = _DEADLOCK_SLEEP_MS,
+    ) -> Awaitable[None]:  # type: ignore [awaitable-return-type]
         start = utime.ticks_ms()
         layout_change_box.clear()
         while not layout_is_ready():
@@ -126,9 +130,7 @@ if __debug__:
             ui.CURRENT_LAYOUT.layout.touch_event, io.TOUCH_END, x, y
         )
 
-    async def _layout_press_button(
-        debug_btn: DebugPhysicalButton, hold_ms: int = 0
-    ) -> None:
+    def _physical_buttons(debug_btn: DebugPhysicalButton) -> list[int]:
         from trezor.enums import DebugPhysicalButton
 
         buttons = []
@@ -140,6 +142,17 @@ if __debug__:
         elif debug_btn == DebugPhysicalButton.MIDDLE_BTN:
             buttons.append(io.BUTTON_LEFT)
             buttons.append(io.BUTTON_RIGHT)
+        return buttons
+
+    def _layout_button_event(debug_btn: DebugPhysicalButton, event: int) -> None:
+        assert isinstance(ui.CURRENT_LAYOUT, ui.Layout)
+        for btn in _physical_buttons(debug_btn):
+            ui.CURRENT_LAYOUT._event(ui.CURRENT_LAYOUT.layout.button_event, event, btn)
+
+    async def _layout_press_button(
+        debug_btn: DebugPhysicalButton, hold_ms: int = 0
+    ) -> None:
+        buttons = _physical_buttons(debug_btn)
 
         assert isinstance(ui.CURRENT_LAYOUT, ui.Layout)
         for btn in buttons:
@@ -160,7 +173,7 @@ if __debug__:
 
     if utils.USE_TOUCH:
 
-        async def _layout_swipe(direction: DebugSwipeDirection) -> None:  # type: ignore [obscured by a declaration of the same name]
+        async def _layout_swipe(direction: DebugSwipeDirection) -> None:  # type: ignore [obscured-by-same-name]
             from trezor.enums import DebugSwipeDirection
 
             orig_x = orig_y = 120
@@ -241,7 +254,13 @@ if __debug__:
                     await _layout_click(x, y, msg.hold_ms or 0)
             # press specific button
             elif msg.physical_button is not None:
-                await _layout_press_button(msg.physical_button, msg.hold_ms or 0)
+                # `touch_event_type` allows holding a button while pressing another
+                if msg.touch_event_type == DebugTouchEventType.TOUCH_START:
+                    _layout_button_event(msg.physical_button, io.BUTTON_PRESSED)
+                elif msg.touch_event_type == DebugTouchEventType.TOUCH_END:
+                    _layout_button_event(msg.physical_button, io.BUTTON_RELEASED)
+                else:
+                    await _layout_press_button(msg.physical_button, msg.hold_ms or 0)
             elif msg.swipe is not None:
                 await _layout_swipe(msg.swipe)
             elif msg.button is not None:
@@ -310,7 +329,7 @@ if __debug__:
         from trezor.messages import DebugLinkPairingInfo
 
         return DebugLinkPairingInfo(
-            channel_id=ctx.channel_id,
+            channel_id=ctx.channel_ctx.channel_id_bytes(),
             handshake_hash=ctx.channel_ctx.get_handshake_hash(),
             code_entry_code=ctx.code_code_entry,
             code_qr_code=ctx.code_qr_code,
@@ -343,6 +362,8 @@ if __debug__:
             return _state(msg.return_empty_state)
 
     async def dispatch_DebugLinkRecordScreen(msg: DebugLinkRecordScreen) -> Success:
+        from trezor.ui import display
+
         if msg.target_directory:
             # Ensure we consistently start at a layout, instead of randomly sometimes
             # hitting the pause between layouts and rendering the "upcoming" one.
@@ -397,6 +418,36 @@ if __debug__:
             sdcard.power_off()
         return Success()
 
+    if utils.USE_POWER_MANAGER and utils.EMULATOR:
+
+        async def dispatch_DebugLinkSetBatteryState(
+            msg: DebugLinkSetBatteryState,
+        ) -> Success:
+            from trezor import io
+
+            log.debug(
+                __name__,
+                "setting battery state: soc=%s, usb=%s, wireless=%s, ntc=%s, "
+                "limited=%s, temp_ctrl=%s, bat_conn=%s",
+                msg.soc,
+                msg.usb_connected,
+                msg.wireless_connected,
+                msg.ntc_connected,
+                msg.charging_limited,
+                msg.temp_control_active,
+                msg.battery_connected,
+            )
+            io.pm.set_emu_battery_state(
+                soc=msg.soc,
+                usb_connected=msg.usb_connected,
+                wireless_connected=msg.wireless_connected,
+                ntc_connected=msg.ntc_connected,
+                charging_limited=msg.charging_limited,
+                temp_control_active=msg.temp_control_active,
+                battery_connected=msg.battery_connected,
+            )
+            return Success()
+
     async def dispatch_DebugLinkOptigaSetSecMax(
         msg: DebugLinkOptigaSetSecMax,
     ) -> Success:
@@ -445,6 +496,16 @@ if __debug__:
             await DEBUG_CONTEXT.write(Success())
         finally:
             raise RestartEventLoop
+
+    if utils.USE_K1N1:
+
+        async def dispatch_DebugLinkConnected(msg: DebugLinkK1N1Connected) -> Success:
+            """Exchange a sequence of K1N1 messages."""
+            from .k1n1_mock import ctx
+
+            assert DEBUG_CONTEXT is not None
+            await ctx.handle(DEBUG_CONTEXT)
+            return Success()
 
     async def _no_op(_msg: Any) -> Success:
         return Success()
@@ -564,6 +625,16 @@ if __debug__:
         MessageType.DebugLinkStop: dispatch_DebugLinkStop,
         MessageType.WipeDevice: dispatch_WipeDevice,
     }
+
+    if utils.USE_K1N1:
+        WORKFLOW_HANDLERS[MessageType.DebugLinkK1N1Connected] = (
+            dispatch_DebugLinkConnected
+        )
+
+    if utils.USE_POWER_MANAGER and utils.EMULATOR:
+        WORKFLOW_HANDLERS[MessageType.DebugLinkSetBatteryState] = (
+            dispatch_DebugLinkSetBatteryState
+        )
 
     def boot() -> None:
         import usb

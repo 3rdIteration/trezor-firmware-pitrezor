@@ -16,9 +16,9 @@ class TestCryptoRandom(unittest.TestCase):
             self.assertAlmostEqual(c[r], 1000, delta=200)
 
     def test_bytes_length(self):
-        for l in range(1024 + 1):
-            lst = random.bytes(l)
-            self.assertEqual(len(lst), l)
+        for length in range(1024 + 1):
+            lst = random.bytes(length)
+            self.assertEqual(len(lst), length)
 
     def test_bytes_big_length(self):
         with self.assertRaises(ValueError):
@@ -31,17 +31,17 @@ class TestCryptoRandom(unittest.TestCase):
                 c[h] = 0
             for _ in range(8):
                 b = random.bytes(1000)
-                for h in hexlify(b):
-                    c[chr(h)] += 1
+                for h in b.hex():
+                    c[h] += 1
             for h in "0123456789abcdef":
                 self.assertAlmostEqual(c[h], 1000, delta=200)
 
     def test_shuffle(self):
-        for l in range(256 + 1):
-            lst = list(range(l))
+        for length in range(256 + 1):
+            lst = list(range(length))
             random.shuffle(lst)
-            self.assertEqual(len(lst), l)
-            self.assertEqual(sorted(lst), list(range(l)))
+            self.assertEqual(len(lst), length)
+            self.assertEqual(sorted(lst), list(range(length)))
 
 
 if __name__ == "__main__":

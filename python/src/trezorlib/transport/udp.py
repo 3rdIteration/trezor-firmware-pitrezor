@@ -19,7 +19,9 @@ from __future__ import annotations
 import logging
 import socket
 import time
-from typing import TYPE_CHECKING, Iterable, Tuple
+from collections import deque
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from ..log import DUMP_PACKETS
 from . import Timeout, Transport, TransportException
@@ -32,13 +34,34 @@ SOCKET_TIMEOUT = 0.1
 LOG = logging.getLogger(__name__)
 
 
-class UdpTransport(Transport):
+class _SendRateLimiter:
+    def __init__(self, max_events: int, window: float) -> None:
+        self.max_events = max_events
+        self.window = window
+        self._events: deque[float] = deque()
 
+    def wait(self) -> None:
+        now = time.monotonic()
+        self._discard_expired(now)
+        while len(self._events) >= self.max_events:
+            time.sleep(self.window - (now - self._events[0]))
+            now = time.monotonic()
+            self._discard_expired(now)
+        self._events.append(now)
+
+    def _discard_expired(self, now: float) -> None:
+        while self._events and now - self._events[0] >= self.window:
+            self._events.popleft()
+
+
+class UdpTransport(Transport):
     DEFAULT_HOST = "127.0.0.1"
     DEFAULT_PORT = 21324
     PATH_PREFIX = "udp"
     ENABLED = True
     CHUNK_SIZE = 64
+    SEND_WINDOW_MAX_CHUNKS = 100
+    SEND_WINDOW_SEC = 0.05
 
     def __init__(self, device: str | None = None) -> None:
         if not device:
@@ -48,13 +71,16 @@ class UdpTransport(Transport):
             devparts = device.split(":")
             host = devparts[0]
             port = int(devparts[1]) if len(devparts) > 1 else UdpTransport.DEFAULT_PORT
-        self.device: Tuple[str, int] = (host, port)
+        self.device: tuple[str, int] = (host, port)
 
         self.socket: socket.socket | None = None
+        self._send_limiter = _SendRateLimiter(
+            self.SEND_WINDOW_MAX_CHUNKS, self.SEND_WINDOW_SEC
+        )
         super().__init__()
 
     @classmethod
-    def _try_path(cls, path: str) -> "UdpTransport":
+    def _try_path(cls, path: str) -> UdpTransport:
         d = cls(path)
         try:
             d.open()
@@ -72,8 +98,8 @@ class UdpTransport(Transport):
 
     @classmethod
     def enumerate(
-        cls, models: Iterable["TrezorModel"] | None = None
-    ) -> Iterable["UdpTransport"]:
+        cls, models: Iterable[TrezorModel] | None = None
+    ) -> Iterable[UdpTransport]:
         default_path = f"{cls.DEFAULT_HOST}:{cls.DEFAULT_PORT}"
         try:
             return [cls._try_path(default_path)]
@@ -81,7 +107,7 @@ class UdpTransport(Transport):
             return []
 
     @classmethod
-    def find_by_path(cls, path: str, prefix_search: bool = False) -> "UdpTransport":
+    def find_by_path(cls, path: str, prefix_search: bool = False) -> UdpTransport:
         try:
             address = path.replace(f"{cls.PATH_PREFIX}:", "")
             return cls._try_path(address)
@@ -109,6 +135,8 @@ class UdpTransport(Transport):
         assert self.socket is not None
         if len(chunk) != 64:
             raise TransportException("Unexpected data length")
+
+        self._send_limiter.wait()
         LOG.log(DUMP_PACKETS, f"sending packet: {chunk.hex()}")
         self.socket.sendall(chunk)
 
@@ -127,7 +155,7 @@ class UdpTransport(Transport):
             raise TransportException(f"Unexpected chunk size: {len(chunk)}")
         return chunk
 
-    def find_debug(self) -> "UdpTransport":
+    def find_debug(self) -> UdpTransport:
         host, port = self.device
         return UdpTransport(f"{host}:{port + 1}")
 

@@ -13,6 +13,8 @@ DUMMY_PAYMENT_ID = b"\x00\x00\x00\x00\x00\x00\x00\x00"
 
 
 if TYPE_CHECKING:
+    from buffer_types import AnyBytes
+
     from trezor.enums import MoneroNetworkType
     from trezor.messages import MoneroTransactionData, MoneroTransactionDestinationEntry
 
@@ -33,7 +35,7 @@ class MoneroTransactionProgress:
         elif step == state.STEP_INP:
             info = f"{TR.monero__processing_inputs}\n{sub_step + 1}/{state.input_count}"
         elif step == state.STEP_VINI:
-            info = f"{TR.monero__hashing_inputs}n{sub_step + 1}/{state.input_count}"
+            info = f"{TR.monero__hashing_inputs}\n{sub_step + 1}/{state.input_count}"
         elif step == state.STEP_ALL_IN:
             info = TR.monero__processing
         elif step == state.STEP_OUT:
@@ -102,6 +104,20 @@ async def require_confirm_tx_key(export_key: bool = False) -> None:
     )
 
 
+def _is_hidden_output(
+    outputs: list[MoneroTransactionDestinationEntry],
+    change_idx: int | None,
+    idx: int,
+) -> bool:
+    """
+    Outputs that are not confirmed by the user: the change output, and the
+    zero-amount dummy added to sweep transactions.
+    """
+    if change_idx is not None and idx == change_idx:
+        return True
+    return change_idx is None and outputs[idx].amount == 0 and len(outputs) == 2
+
+
 async def require_confirm_transaction(
     state: State,
     tsx_data: MoneroTransactionData,
@@ -117,31 +133,28 @@ async def require_confirm_transaction(
     change_idx = get_change_addr_idx(outputs, tsx_data.change_dts)
     payment_id = tsx_data.payment_id  # local_cache_attribute
 
-    if tsx_data.unlock_time != 0:
+    if tsx_data.unlock_time is not None and tsx_data.unlock_time != 0:
         await _require_confirm_unlock_time(tsx_data.unlock_time)
 
+    # `or ()` because a locally built message can carry None here
+    integrated_indices = tsx_data.integrated_indices or ()
+
+    payment_id_shown = False
+
     for idx, dst in enumerate(outputs):
-        is_change = change_idx is not None and idx == change_idx
-        if is_change:
-            continue  # Change output does not need confirmation
-        is_dummy = change_idx is None and dst.amount == 0 and len(outputs) == 2
-        if is_dummy:
-            continue  # Dummy output does not need confirmation
-        if tsx_data.integrated_indices and idx in tsx_data.integrated_indices:
-            cur_payment = payment_id
-        else:
-            cur_payment = None
+        if _is_hidden_output(outputs, change_idx, idx):
+            continue
+        cur_payment = payment_id if payment_id and idx in integrated_indices else None
+        if cur_payment:
+            payment_id_shown = True
         await _require_confirm_output(
             dst, network_type, cur_payment, chunkify=bool(tsx_data.chunkify)
         )
 
-    if (
-        payment_id
-        and not tsx_data.integrated_indices
-        and payment_id != DUMMY_PAYMENT_ID
-    ):
+    if payment_id and not payment_id_shown and payment_id != DUMMY_PAYMENT_ID:
         await _require_confirm_payment_id(payment_id)
 
+    assert tsx_data.fee is not None
     await _require_confirm_fee(tsx_data.fee)
     progress.step(state, 0)
 
@@ -149,7 +162,7 @@ async def require_confirm_transaction(
 async def _require_confirm_output(
     dst: MoneroTransactionDestinationEntry,
     network_type: MoneroNetworkType,
-    payment_id: bytes | None,
+    payment_id: AnyBytes | None,
     chunkify: bool,
 ) -> None:
     """
@@ -160,7 +173,14 @@ async def _require_confirm_output(
     from apps.monero.xmr.addresses import encode_addr
     from apps.monero.xmr.networks import net_version
 
-    version = net_version(network_type, dst.is_subaddress, payment_id is not None)
+    assert dst.addr is not None
+    assert dst.addr.spend_public_key is not None
+    assert dst.addr.view_public_key is not None
+    assert dst.amount is not None
+
+    version = net_version(
+        network_type, dst.is_subaddress or False, payment_id is not None
+    )
     addr = encode_addr(
         version, dst.addr.spend_public_key, dst.addr.view_public_key, payment_id
     )
@@ -173,7 +193,7 @@ async def _require_confirm_output(
     )
 
 
-async def _require_confirm_payment_id(payment_id: bytes) -> None:
+async def _require_confirm_payment_id(payment_id: AnyBytes) -> None:
     from trezor.ui.layouts import confirm_blob
 
     await confirm_blob(
@@ -188,7 +208,6 @@ async def _require_confirm_fee(fee: int) -> None:
     await confirm_metadata(
         "confirm_final",
         TR.words__confirm_fee,
-        "{}",
         _format_amount(fee),
         hold=True,
     )
@@ -198,7 +217,6 @@ async def _require_confirm_unlock_time(unlock_time: int) -> None:
     await confirm_metadata(
         "confirm_locktime",
         TR.monero__confirm_unlock_time,
-        TR.monero__unlock_time_set_template,
-        str(unlock_time),
+        TR.monero__unlock_time_set_template.format(unlock_time),
         BRT_SignTx,
     )

@@ -18,11 +18,10 @@ if TYPE_CHECKING:
 
 
 async def request_word_count(recovery_type: RecoveryType) -> int:
-    count = await interact(
-        trezorui_api.select_word_count(recovery_type=recovery_type),
-        "recovery_word_count",
-        ButtonRequestType.MnemonicWordCount,
-    )
+    with trezorui_api.select_word_count(recovery_type=recovery_type) as layout:
+        count = await interact(
+            layout, "recovery_word_count", ButtonRequestType.MnemonicWordCount
+        )
     assert isinstance(count, (int, str))
     return int(count)
 
@@ -38,23 +37,20 @@ async def request_word(
     can_go_back = word_index > 0
 
     if is_slip39:
-        keyboard = trezorui_api.request_slip39(
+        ctx = trezorui_api.request_slip39(
             prompt=prompt, prefill_word=prefill_word, can_go_back=can_go_back
         )
     else:
-        keyboard = trezorui_api.request_bip39(
+        ctx = trezorui_api.request_bip39(
             prompt=prompt, prefill_word=prefill_word, can_go_back=can_go_back
         )
 
-    try:
-        word: str = await interact(
-            keyboard,
+    with ctx as obj:
+        return await interact(
+            obj,
             "mnemonic" if send_button_request else None,
             ButtonRequestType.MnemonicInput,
         )
-    finally:
-        keyboard.__del__()
-    return word
 
 
 def format_remaining_shares_info(
@@ -91,18 +87,15 @@ def format_remaining_shares_info(
 
 
 async def show_group_share_success(share_index: int, group_index: int) -> None:
-    await raise_if_not_confirmed(
-        trezorui_api.show_group_share_success(
-            lines=[
-                TR.recovery__you_have_entered,
-                TR.recovery__share_num_template.format(share_index + 1),
-                TR.words__from,
-                TR.recovery__group_num_template.format(group_index + 1),
-            ],
-        ),
-        "share_success",
-        ButtonRequestType.Other,
-    )
+    with trezorui_api.show_group_share_success(
+        lines=[
+            TR.recovery__you_have_entered,
+            TR.recovery__share_num_template.format(share_index + 1),
+            TR.words__from,
+            TR.recovery__group_num_template.format(group_index + 1),
+        ],
+    ) as layout:
+        await raise_if_not_confirmed(layout, "share_success", ButtonRequestType.Other)
 
 
 async def continue_recovery(
@@ -113,24 +106,25 @@ async def continue_recovery(
     show_instructions: bool = False,
     remaining_shares_info: "RemainingSharesInfo | None" = None,
 ) -> bool:
-    result = await interact(
-        trezorui_api.continue_recovery_homepage(
-            text=text,
-            subtext=subtext,
-            button=None,
-            recovery_type=recovery_type,
-            show_instructions=show_instructions,
-            remaining_shares=(
-                format_remaining_shares_info(remaining_shares_info)
-                if remaining_shares_info
-                else None
-            ),
+    with trezorui_api.continue_recovery_homepage(
+        text=text,
+        subtext=subtext,
+        button=None,
+        recovery_type=recovery_type,
+        show_instructions=show_instructions,
+        remaining_shares=(
+            format_remaining_shares_info(remaining_shares_info)
+            if remaining_shares_info
+            else None
         ),
-        None,
-        ButtonRequestType.Other,
-        raise_on_cancel=None,
-    )
-    return result is CONFIRMED
+    ) as layout:
+        result = await interact(
+            layout,
+            None,
+            ButtonRequestType.Other,
+            raise_on_cancel=None,
+        )
+        return result is CONFIRMED
 
 
 async def show_invalid_mnemonic(word_count: int) -> None:
@@ -164,7 +158,7 @@ async def show_already_added() -> None:
     )
 
 
-async def show_group_thresholod() -> None:
+async def show_group_threshold() -> None:
     await show_recovery_warning(
         "warning_group_threshold",
         TR.recovery__group_threshold_reached,
@@ -180,17 +174,14 @@ async def show_recovery_warning(
     br_code: ButtonRequestType = ButtonRequestType.Warning,
 ) -> None:
     button = button or TR.buttons__try_again  # def_arg
-    await raise_if_not_confirmed(
-        trezorui_api.show_warning(
-            title=content or TR.words__warning,
-            value=subheader or "",
-            button=button,
-            description="",
-            danger=True,
-        ),
-        br_name,
-        br_code,
-    )
+    with trezorui_api.show_warning(
+        title=content or TR.words__warning,
+        value=subheader or "",
+        button=button,
+        description="",
+        danger=True,
+    ) as layout:
+        await raise_if_not_confirmed(layout, br_name, br_code)
 
 
 async def show_dry_run_result(result: bool, is_slip39: bool) -> None:

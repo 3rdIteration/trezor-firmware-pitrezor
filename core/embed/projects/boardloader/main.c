@@ -23,10 +23,12 @@
 #include <io/display.h>
 #include <io/rsod.h>
 #include <sec/board_capabilities.h>
+#include <sec/monoctr.h>
 #include <sec/option_bytes.h>
-#include <sec/secret.h>
+#include <sec/rsod_special.h>
 #include <sys/bootutils.h>
 #include <sys/flash.h>
+#include <sys/flash_utils.h>
 #include <sys/reset_flags.h>
 #include <sys/rng.h>
 #include <sys/system.h>
@@ -55,6 +57,10 @@
 #include <sec/tamper.h>
 #endif
 
+#ifdef USE_SECRET
+#include <sec/secret.h>
+#endif
+
 #include "bld_version.h"
 #include "version.h"
 
@@ -62,7 +68,13 @@
 #include "sd_update.h"
 #endif
 
+#ifdef USE_TRUSTZONE
+#include <sec/tz_init.h>
+#endif
+
 static void drivers_init(void) {
+  monoctr_init();
+
 #ifdef USE_PMIC
   pmic_init();
 #endif
@@ -72,7 +84,9 @@ static void drivers_init(void) {
 #ifdef USE_TAMPER
   tamper_init();
 #endif
+#ifdef USE_SECRET
   secret_init();
+#endif
 #ifdef USE_HASH_PROCESSOR
   hash_processor_init();
 #endif
@@ -167,7 +181,8 @@ static void try_bootloader_update(void) {
 
   // Check if the new bootloader is the same as the old one
   // (just prevents unnecessary flash erase/write)
-  if (sectrue != bootloader_area_needs_update(hdr, code_address)) {
+  if (sectrue !=
+      bootloader_area_needs_update(hdr, code_address, BOOTLOADER_START)) {
     return;
   }
 
@@ -298,18 +313,27 @@ static inline void ensure_signed_bootloader(
 #endif
 
 int main(void) {
+#ifdef USE_TRUSTZONE
+  tz_init();
+#endif
+
   // Initialize system's core services
   system_init(&rsod_panic_handler);
 
   reset_flags_reset();
 
-  if (sectrue != flash_configure_option_bytes()) {
+  if (sectrue != option_bytes_configure()) {
     // Option bytes were not configured correctly at startup.
     // This may indicate a first boot after manufacturing,
     // or a potential hardware fault or exploit attempt.
 
-    // Make storage data inaccessible.
+#ifdef USE_SECRET
+    // if secret is used, it is responsible for making storage data inaccessible
     secret_safety_erase();
+#else
+    // Otherwise, erase storage here directly
+    ensure(erase_storage(NULL), NULL);
+#endif
 
     // Display an error message on the screen and reset the device.
     return 0;
@@ -342,7 +366,7 @@ int main(void) {
   system_deinit();
 
   // Jump to bootloader code
-  jump_to_next_stage(next_stage_addr);
+  jump_to_next_stage(next_stage_addr, NULL);
 
   // We should never reach this point, but if we do,
   // we can return anything, as the system will reset anyway.

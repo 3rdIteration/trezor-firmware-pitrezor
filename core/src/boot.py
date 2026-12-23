@@ -17,17 +17,21 @@ from trezor.pin import (
     ignore_nonpin_loader_messages,
     show_pin_timeout,
 )
-from trezor.ui.layouts.homescreen import Lockscreen
+from trezor.ui.layouts.homescreen import run_lockscreen
+from trezor.ui.layouts.progress import progress
 
-from apps.common.request_pin import can_lock_device, verify_user_pin
+from apps.common.request_pin import verify_user_pin
+from apps.common import lock_manager
 
 if utils.USE_OPTIGA:
     from trezor.crypto import optiga
 
+if utils.USE_TROPIC:
+    from trezor.crypto import tropic
+
 if utils.USE_POWER_MANAGER:
     from micropython import const
     from trezor import workflow
-    from apps.common import lock_manager
 
 # have to use "==" over "in (list)" so that it can be statically replaced
 # with the correct value during the build process
@@ -55,9 +59,7 @@ def enforce_welcome_screen_duration() -> None:
 if not utils.USE_POWER_MANAGER:
 
     async def pin_unlock_sequence() -> None:
-        lockscreen = Lockscreen(label=storage.device.get_label(), bootscreen=True)
-        await lockscreen.get_result()
-        lockscreen.__del__()
+        await run_lockscreen(label=storage.device.get_label(), bootscreen=True)
         await verify_user_pin()
 
 else:
@@ -70,9 +72,7 @@ else:
 
     async def pin_unlock_sequence() -> None:
         while True:
-            lockscreen = Lockscreen(label=storage.device.get_label(), bootscreen=True)
-            await lockscreen.get_result()
-            lockscreen.__del__()
+            await run_lockscreen(label=storage.device.get_label(), bootscreen=True)
             res = await loop.race(verify_user_pin(), wait_for_suspend())
             if res is _SUSPEND_MARKER:
                 # make some delay for the suspend
@@ -92,21 +92,27 @@ async def bootscreen() -> None:
     """
     if utils.USE_POWER_MANAGER:
         lock_manager.configure_autodim()
+        lock_manager.configure_autolock()
 
     while True:
         try:
-
-            if can_lock_device():
+            if lock_manager.can_lock_device():
                 enforce_welcome_screen_duration()
                 if utils.INTERNAL_MODEL == "T2T1":
                     ui.backlight_fade(ui.BacklightLevels.NONE)
                 ui.display.orientation(storage.device.get_rotation())
+                if utils.USE_TOUCH_WAKEUP:
+                    io.touch.touch_wakeup_set_enabled(storage.device.get_tap_to_wake())
                 if utils.USE_HAPTIC:
                     io.haptic.haptic_set_enabled(storage.device.get_haptic_feedback())
                 if utils.USE_RGB_LED:
                     io.rgb_led.rgb_led_set_enabled(storage.device.get_rgb_led())
                 await pin_unlock_sequence()
                 storage.init_unlocked()
+                if utils.USE_TROPIC and utils.bootloader_locked():
+                    if tropic.get_update_state() != tropic.FW_UPDATE_UP_TO_DATE:
+                        progress().report(0)
+                        tropic.ensure_fw_updated()
                 allow_all_loader_messages()
                 break
             else:
@@ -114,8 +120,14 @@ async def bootscreen() -> None:
                 if not config.is_unlocked():
                     await verify_user_pin()
                 storage.init_unlocked()
+                if utils.USE_TROPIC and utils.bootloader_locked():
+                    if tropic.get_update_state() != tropic.FW_UPDATE_UP_TO_DATE:
+                        progress().report(0)
+                        tropic.ensure_fw_updated()
                 enforce_welcome_screen_duration()
                 rotation = storage.device.get_rotation()
+                if utils.USE_TOUCH_WAKEUP:
+                    io.touch.touch_wakeup_set_enabled(storage.device.get_tap_to_wake())
                 if utils.USE_HAPTIC:
                     io.haptic.haptic_set_enabled(storage.device.get_haptic_feedback())
                 if utils.USE_RGB_LED:

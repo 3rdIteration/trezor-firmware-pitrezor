@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -51,6 +51,7 @@ def test_2of3_dryrun(session: Session):
             pin_protection=False,
             label="label",
             type=messages.RecoveryType.DryRun,
+            backup_method=messages.BackupMethod.Display,
         )
 
 
@@ -73,4 +74,5 @@ def test_2of3_invalid_seed_dryrun(session: Session):
             pin_protection=False,
             label="label",
             type=messages.RecoveryType.DryRun,
+            backup_method=messages.BackupMethod.Display,
         )

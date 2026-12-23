@@ -35,9 +35,11 @@
 #include <io/touch.h>
 #endif
 
-#include <io/usb.h>
+#ifdef USE_NFC
+#include <io/nfc.h>
+#endif
 
-uint32_t last_touch_sample_time = 0;
+#include <io/usb.h>
 
 #define CHECK_PARAM_RANGE(value, minimum, maximum) \
   if (value < minimum || value > maximum) {        \
@@ -45,7 +47,7 @@ uint32_t last_touch_sample_time = 0;
     mp_raise_ValueError((mp_rom_error_text_t)msg); \
   }
 
-#include "embed/upymod/trezorobj.h"
+#include "../trezorobj.h"
 
 // clang-format off
 #include "modtrezorio-usb.h"
@@ -58,11 +60,17 @@ uint32_t last_touch_sample_time = 0;
 #ifdef USE_HAPTIC
 #include "modtrezorio-haptic.h"
 #endif
+#ifdef USE_TOUCH
+#include "modtrezorio-touch.h"
+#endif
 #ifdef USE_RGB_LED
 #include "modtrezorio-rgb_led.h"
 #endif
 #ifdef USE_POWER_MANAGER
 #include "modtrezorio-pm.h"
+#endif
+#ifdef USE_NFC
+#include "modtrezorio-nfc.h"
 #endif
 #ifdef USE_IPC
 #include "modtrezorio-ipc.h"
@@ -70,7 +78,18 @@ uint32_t last_touch_sample_time = 0;
 #include "modtrezorio-poll.h"
 
 /// package: trezorio.__init__
-/// from . import fatfs, haptic, sdcard, ble, pm, rgb_led, ipc, app_cache
+/// from . import (
+///     app_cache,
+///     ble,
+///     fatfs,
+///     haptic,
+///     ipc,
+///     nfc,
+///     pm,
+///     rgb_led,
+///     sdcard,
+///     touch,
+/// )
 
 /// POLL_READ: int  # wait until interface is readable and return read data
 /// POLL_WRITE: int  # wait until interface is writable
@@ -79,6 +98,8 @@ uint32_t last_touch_sample_time = 0;
 /// BLE_EVENT: int # interface id for BLE events
 ///
 /// PM_EVENT: int  # interface id for power manager events
+///
+/// NFC_EVENT: int  # interface id for NFC events
 ///
 /// IPC2_EVENT: int  # interface id for IPC2 events
 ///
@@ -100,7 +121,7 @@ uint32_t last_touch_sample_time = 0;
 /// USBIF_DEBUG: int  # interface id of the USB debug interface
 /// USBIF_WEBAUTHN: int  # interface id of the USB WebAuthn
 
-STATIC const mp_rom_map_elem_t mp_module_trezorio_globals_table[] = {
+static const mp_rom_map_elem_t mp_module_trezorio_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_trezorio)},
 
 #ifdef USE_SD_CARD
@@ -124,6 +145,7 @@ STATIC const mp_rom_map_elem_t mp_module_trezorio_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_TOUCH_START), MP_ROM_INT((TOUCH_START >> 24) & 0xFFU)},
     {MP_ROM_QSTR(MP_QSTR_TOUCH_MOVE), MP_ROM_INT((TOUCH_MOVE >> 24) & 0xFFU)},
     {MP_ROM_QSTR(MP_QSTR_TOUCH_END), MP_ROM_INT((TOUCH_END >> 24) & 0xFFU)},
+    {MP_ROM_QSTR(MP_QSTR_touch), MP_ROM_PTR(&mod_trezorio_touch_module)},
 #endif
 #ifdef USE_BUTTON
     {MP_ROM_QSTR(MP_QSTR_BUTTON), MP_ROM_INT(SYSHANDLE_BUTTON)},
@@ -136,9 +158,16 @@ STATIC const mp_rom_map_elem_t mp_module_trezorio_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_pm), MP_ROM_PTR(&mod_trezorio_pm_module)},
     {MP_ROM_QSTR(MP_QSTR_PM_EVENT), MP_ROM_INT(SYSHANDLE_POWER_MANAGER)},
 #endif
+#ifdef USE_NFC
+    {MP_ROM_QSTR(MP_QSTR_nfc), MP_ROM_PTR(&mod_trezorio_nfc_module)},
+    {MP_ROM_QSTR(MP_QSTR_NFC_EVENT), MP_ROM_INT(SYSHANDLE_NFC)},
+#endif
 #ifdef USE_IPC
     {MP_ROM_QSTR(MP_QSTR_IPC2_EVENT), MP_ROM_INT(SYSHANDLE_IPC2)},
     {MP_ROM_QSTR(MP_QSTR_ipc_send), MP_ROM_PTR(&mod_trezorio_ipc_send_obj)},
+#endif
+#ifdef USE_APP_LOADING
+    {MP_ROM_QSTR(MP_QSTR_APP_ARENA_EVENT), MP_ROM_INT(SYSHANDLE_APP_ARENA)},
 #endif
     {MP_ROM_QSTR(MP_QSTR_USB), MP_ROM_PTR(&mod_trezorio_USB_type)},
     {MP_ROM_QSTR(MP_QSTR_USBIF), MP_ROM_PTR(&mod_trezorio_USBIF_type)},
@@ -153,7 +182,7 @@ STATIC const mp_rom_map_elem_t mp_module_trezorio_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_USB_EVENT), MP_ROM_INT(SYSHANDLE_USB)},
 };
 
-STATIC MP_DEFINE_CONST_DICT(mp_module_trezorio_globals,
+static MP_DEFINE_CONST_DICT(mp_module_trezorio_globals,
                             mp_module_trezorio_globals_table);
 
 const mp_obj_module_t mp_module_trezorio = {

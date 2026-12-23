@@ -28,6 +28,10 @@
 #include <sys/sysevent_source.h>
 #include <sys/systick.h>
 
+#ifdef USE_POWER_MANAGER
+#include <io/power_manager.h>
+#endif
+
 #include "usb_internal.h"
 
 #define USB_MAX_CONFIG_DESC_SIZE 256
@@ -53,6 +57,12 @@ typedef struct {
 typedef struct {
   // USB class dispatch table
   const USBD_ClassTypeDef *class;
+  // System handle associated with this interface
+  syshandle_t handle;
+  // Virtual method table for the system handle
+  const syshandle_vmt_t *vmt;
+  // Indicates whether the handle has been registered with the system
+  bool handle_registered;
   // Internal state for USB class driver
   uint8_t state[USBD_CLASS_STATE_MAX_SIZE] __attribute__((aligned(8)));
 } usb_iface_t;
@@ -89,6 +99,8 @@ typedef struct {
   uint32_t ready_time;
   // Set to `sectrue` if the USB stack was ready sinced the last start
   secbool was_ready;
+  // Old state configured
+  bool was_configured;
 
   // Task local storage for USB driver
   usb_driver_tls_t tls[SYSTASK_MAX_TASKS];
@@ -232,6 +244,17 @@ secbool usb_start(const usb_start_params_t *params) {
     return secfalse;
   }
 
+  for (size_t i = 0; i < ARRAY_LENGTH(drv->ifaces); i++) {
+    if (drv->ifaces[i].vmt != NULL) {
+      if (!syshandle_register(drv->ifaces[i].handle, drv->ifaces[i].vmt,
+                              drv->ifaces[i].state)) {
+        usb_stop();
+        return secfalse;
+      }
+      drv->ifaces[i].handle_registered = true;
+    }
+  }
+
   if (USBD_OK != USBD_Start(&drv->dev_handle)) {
     usb_stop();
     return secfalse;
@@ -255,6 +278,13 @@ void usb_stop(void) {
 
   USBD_DeInit(&drv->dev_handle);
 
+  for (size_t i = 0; i < ARRAY_LENGTH(drv->ifaces); i++) {
+    if (drv->ifaces[i].handle_registered) {
+      syshandle_unregister(drv->ifaces[i].handle);
+      drv->ifaces[i].handle_registered = false;
+    }
+  }
+
   // Set drv->dev_handle.dev_state to USBD_STATE_INITIALIZED
   memset(&drv->dev_handle, 0, sizeof(drv->dev_handle));
 }
@@ -274,22 +304,36 @@ static secbool usb_configured(void) {
     return secfalse;
   }
 
-  secbool powered_from_usb = sectrue;  // TODO
+#ifdef USE_POWER_MANAGER
+  secbool powered_from_usb = secfalse;
+#else
+  secbool powered_from_usb = sectrue;
+#endif
 
   secbool ready = secfalse;
 
   if (pdev->dev_state == USBD_STATE_CONFIGURED) {
     // USB is configured, ready to transfer data
     ready = sectrue;
-  } else if (pdev->dev_state == USBD_STATE_SUSPENDED &&
-             pdev->dev_old_state == USBD_STATE_CONFIGURED) {
+    drv->was_configured = true;
+  } else if (pdev->dev_state == USBD_STATE_SUSPENDED && drv->was_configured) {
     // USB is suspended, but was configured before
     //
     // Linux has autosuspend device after 2 seconds by default.
     // So a suspended device that was seen as configured is reported as
     // configured.
-    //
+
+#ifdef USE_POWER_MANAGER
+    pm_state_t state = {0};
+    pm_status_t status = pm_get_state(&state);
+
+    if (status == PM_OK && state.usb_connected) {
+      ready = sectrue;
+    }
+#else
     ready = sectrue;
+#endif
+
   } else if ((drv->was_ready == secfalse) && (powered_from_usb == sectrue)) {
     // First run after the startup with USB power
     drv->was_ready = sectrue;
@@ -298,23 +342,27 @@ static secbool usb_configured(void) {
 
   uint32_t now = hal_ticks_ms();
 
-  if (ready == sectrue) {
-    irq_key_t irq_key = irq_lock();
-    drv->ready_time = now;
-    irq_unlock(irq_key);
-  } else {
-    // This is a workaround to handle the glitches in the USB connection,
-    // especially for USB-powered-only devices. This should be
-    // revisited and probably fixed elsewhere.
+  if (sectrue == powered_from_usb) {
+    if (ready == sectrue) {
+      irq_key_t irq_key = irq_lock();
+      drv->ready_time = now;
+      irq_unlock(irq_key);
+    } else {
+      // This is a workaround to handle the glitches in the USB connection,
+      // especially for USB-powered-only devices. This should be
+      // revisited and probably fixed elsewhere.
 
-    irq_key_t irq_key = irq_lock();
-    bool ready_recently = (int32_t)(now - drv->ready_time) < 2000;
-    irq_unlock(irq_key);
+      irq_key_t irq_key = irq_lock();
+      bool ready_recently = (int32_t)(now - drv->ready_time) < 2000;
+      irq_unlock(irq_key);
 
-    if ((drv->was_ready == sectrue) && ready_recently) {
-      ready = sectrue;
+      if ((drv->was_ready == sectrue) && ready_recently) {
+        ready = sectrue;
+      }
     }
   }
+
+  drv->was_configured = sectrue == ready;
 
   return ready;
 }
@@ -365,7 +413,8 @@ void *usb_get_iface_state(uint8_t iface_num, const USBD_ClassTypeDef *class) {
   return NULL;
 }
 
-void usb_set_iface_class(uint8_t iface_num, const USBD_ClassTypeDef *class) {
+void usb_set_iface_class(uint8_t iface_num, const USBD_ClassTypeDef *class,
+                         syshandle_t handle, const syshandle_vmt_t *vmt) {
   usb_driver_t *drv = &g_usb_driver;
 
   if (iface_num < USBD_MAX_NUM_INTERFACES) {
@@ -374,6 +423,8 @@ void usb_set_iface_class(uint8_t iface_num, const USBD_ClassTypeDef *class) {
     }
 
     drv->ifaces[iface_num].class = class;
+    drv->ifaces[iface_num].handle = handle;
+    drv->ifaces[iface_num].vmt = vmt;
   }
 }
 
@@ -461,7 +512,7 @@ static uint8_t *usb_get_interface_str_descriptor(USBD_SpeedTypeDef speed,
 static uint8_t *usb_get_bos_descriptor(USBD_SpeedTypeDef speed,
                                        uint16_t *length) {
   usb_driver_t *drv = &g_usb_driver;
-
+  // clang-format off
   if (sectrue == drv->usb21_enabled) {
     static uint8_t bos[] = {
         // usb_bos_descriptor {
@@ -482,6 +533,7 @@ static uint8_t *usb_get_bos_descriptor(USBD_SpeedTypeDef speed,
         USB_WEBUSB_LANDING_PAGE,  // uint8_t  iLandingPage
                                   // }
     };
+    // clang-format on
     bos[28] = (sectrue == drv->usb21_landing) ? USB_WEBUSB_LANDING_PAGE : 0;
     *length = sizeof(bos);
     return UNCONST(bos);
@@ -535,6 +587,8 @@ static uint8_t usb_class_init(USBD_HandleTypeDef *dev, uint8_t cfg_idx) {
 static uint8_t usb_class_deinit(USBD_HandleTypeDef *dev, uint8_t cfg_idx) {
   usb_driver_t *drv = &g_usb_driver;
 
+  irq_key_t irq_key = irq_lock();
+
   for (int i = 0; i < USBD_MAX_NUM_INTERFACES; i++) {
     usb_iface_t *iface = &drv->ifaces[i];
     if (iface->class != NULL && iface->class->DeInit != NULL) {
@@ -544,6 +598,8 @@ static uint8_t usb_class_deinit(USBD_HandleTypeDef *dev, uint8_t cfg_idx) {
   }
 
   dev->pUserData = NULL;
+
+  irq_unlock(irq_key);
 
   return USBD_OK;
 }
@@ -602,6 +658,7 @@ static uint8_t usb_class_setup(USBD_HandleTypeDef *dev,
                  req->bRequest == USB_WINUSB_VENDOR_CODE) {
         if (req->wIndex ==
             USB_WINUSB_REQ_GET_COMPATIBLE_ID_FEATURE_DESCRIPTOR) {
+          // clang-format off
           static const uint8_t winusb_wcid[] = {
               // header
               0x28, 0x00, 0x00, 0x00,                    // dwLength
@@ -618,6 +675,7 @@ static uint8_t usb_class_setup(USBD_HandleTypeDef *dev,
               0x00,                                // subCompatibleId
               0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // reserved
           };
+          // clang-format on
           wait_random();
           USBD_CtlSendData(dev, UNCONST(winusb_wcid),
                            MIN_8bits(req->wLength, sizeof(winusb_wcid)));
@@ -636,6 +694,7 @@ static uint8_t usb_class_setup(USBD_HandleTypeDef *dev,
         if (req->wIndex ==
                 USB_WINUSB_REQ_GET_EXTENDED_PROPERTIES_OS_FEATURE_DESCRIPTOR &&
             (req->wValue & 0xFF) == 0) {  // reply only if interface is 0
+                                          // clang-format off
           static const uint8_t winusb_guid[] = {
               // header
               0x92, 0x00, 0x00, 0x00,  // dwLength
@@ -659,6 +718,7 @@ static uint8_t usb_class_setup(USBD_HandleTypeDef *dev,
               'c', 0x00, 'e', 0x00, 'a', 0x00, '5', 0x00, '0', 0x00, '3', 0x00,
               'd', 0x00, '}', 0x00, 0x00, 0x00, 0x00, 0x00,  // propertyData
           };
+          // clang-format on
           wait_random();
           USBD_CtlSendData(dev, UNCONST(winusb_guid),
                            MIN_8bits(req->wLength, sizeof(winusb_guid)));

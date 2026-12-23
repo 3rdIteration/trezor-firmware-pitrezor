@@ -25,7 +25,7 @@ import warnings
 
 import typing_extensions as tx
 
-from . import client, exceptions, mapping, messages, models
+from . import client, exceptions, mapping, messages
 from .log import DUMP_BYTES
 from .thp import pairing
 from .tools import enter_context
@@ -59,30 +59,32 @@ def write(transport: Transport, message_type: int, message_data: bytes) -> None:
         transport.write_chunk(chunk)
 
 
-def read(transport: Transport, timeout: float | None = None) -> tuple[int, bytes]:
+def read(
+    transport: Transport, timeout: float | None = None, _ignore_bad_magic: bool = False
+) -> tuple[int, bytes]:
     """Read out and reassemble protocol-v1 chunked message from transport."""
     if timeout is None:
         timeout = client._DEFAULT_READ_TIMEOUT
 
     # Chunked transports prefix the first packet with "?##" and all following packets with "?".
     # Non-chunked (i.e., bridge) just load all the data in one go.
-    use_chunk_magic = transport.CHUNK_SIZE is not None
+    if transport.CHUNK_SIZE is not None:
+        FIRST_MAGIC = b"?##"
+        NEXT_MAGIC = b"?"
+    else:
+        FIRST_MAGIC = NEXT_MAGIC = b""
 
-    def read_next_chunk() -> bytes:
-        chunk = transport.read_chunk(timeout=timeout)
-        if use_chunk_magic and chunk[:1] != b"?":
-            raise exceptions.ProtocolError(f"Missing chunk magic: {chunk.hex()}")
-        return chunk[1:]
+    def read_next_chunk(magic: bytes) -> bytes:
+        while True:
+            chunk = transport.read_chunk(timeout=timeout)
+            if not chunk.startswith(magic):
+                if _ignore_bad_magic:
+                    continue
+                raise exceptions.ProtocolError(f"Missing chunk magic: {chunk.hex()}")
+            return chunk[len(magic) :]
 
     # process first chunk
-    chunk = read_next_chunk()
-    if use_chunk_magic:
-        # '?' was stripped in read_next_chunk(), we just detect the "##"
-        if chunk[:2] != b"##":
-            raise exceptions.ProtocolError(
-                f"Unexpected first chunk magic: {chunk.hex()}"
-            )
-        chunk = chunk[2:]
+    chunk = read_next_chunk(FIRST_MAGIC)
 
     # extract header
     header = chunk[:HEADER_LEN]
@@ -91,7 +93,7 @@ def read(transport: Transport, timeout: float | None = None) -> tuple[int, bytes
     # read rest of the message
     buffer = bytearray(chunk[HEADER_LEN:])
     while len(buffer) < datalen:
-        buffer.extend(read_next_chunk())
+        buffer.extend(read_next_chunk(NEXT_MAGIC))
     return msg_type, bytes(buffer[:datalen])
 
 
@@ -198,16 +200,12 @@ class SessionV1(client.Session["TrezorClientV1", t.Optional[bytes]]):
             # Looks like the session is already initialized. Bail out.
             raise exceptions.PassphraseError("Failed to activate passphrase session")
 
-        # after processing any PassphraseRequest, we should have an Address response
+        # after processing any PassphraseRequest, we should have an PublicKey response
         resp = messages.PublicKey.ensure_isinstance(resp)
 
-        # `root_fingerprint` is not available on older models.
-        min_version = (1, 9, 4) if self.model is models.T1B1 else (2, 3, 5)
-        if self.version >= min_version:
-            assert resp.root_fingerprint is not None
-            self._root_fingerprint = resp.root_fingerprint.to_bytes(4, "big")
-        else:
-            warnings.warn("Your Trezor firmware does not support root fingerprint.")
+        # resp.root_fingerprint is not available on <1.9.4 & <2.3.5
+        assert resp.node.fingerprint is not None
+        self._root_fingerprint = resp.node.fingerprint.to_bytes(4, "big")
 
         self.client.refresh_features()
 
@@ -352,10 +350,13 @@ def probe(
     transport: Transport, *, mapping: ProtobufMapping = mapping.DEFAULT_MAPPING
 ) -> bool:
     """Probe the transport to see if it supports protocol v1."""
+    # skip stale responses (to prevent the device from blocking during sending)
+    transport._discard_stale_packets()
     cancel_msg = messages.Cancel()
     cancel_msg_type, cancel_msg_bytes = mapping.encode(cancel_msg)
     write(transport, cancel_msg_type, cancel_msg_bytes)
-    resp_type, resp_bytes = read(transport)
+    # Ignore previously sent unexpected packets, while waiting for the response.
+    resp_type, resp_bytes = read(transport, _ignore_bad_magic=True)
     resp = mapping.decode(resp_type, resp_bytes)
     if isinstance(resp, messages.Failure):
         if resp.code == messages.FailureType.InvalidProtocol:
@@ -371,19 +372,22 @@ def sync_responses(
     retries: int = 10,
 ) -> None:
     """Sync responses from the transport."""
+
+    def _call(msg: MessageType, is_expected: t.Callable[[MessageType], bool]) -> None:
+        write(transport, *mapping.encode(msg))
+        for _ in range(retries):
+            resp_type, resp_bytes = read(transport, _ignore_bad_magic=True)
+            resp = mapping.decode(resp_type, resp_bytes)
+            if is_expected(resp):
+                return
+        raise exceptions.ProtocolError("Failed to sync responses")
+
     # cancel anything on screen -- on T1B1 this is the only way to exit e.g. a PIN prompt.
-    cancel_msg = mapping.encode(messages.Cancel())
-    write(transport, *cancel_msg)
+    _call(messages.Cancel(), lambda msg: isinstance(msg, messages.Failure))
 
     # prepare an unique message to wait for
     sync_string = "SYNC" + secrets.token_hex(8)
-    ping_msg = mapping.encode(messages.Ping(message=sync_string))
-    # prepare
-    write(transport, *ping_msg)
-
-    for _ in range(retries):
-        resp_type, resp_bytes = read(transport)
-        resp = mapping.decode(resp_type, resp_bytes)
-        if isinstance(resp, messages.Success) and resp.message == sync_string:
-            return
-    raise exceptions.ProtocolError("Failed to sync responses")
+    _call(
+        messages.Ping(message=sync_string),
+        lambda msg: isinstance(msg, messages.Success) and msg.message == sync_string,
+    )

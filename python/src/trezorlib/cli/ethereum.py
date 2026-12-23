@@ -14,18 +14,20 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from __future__ import annotations
+
 import json
 import re
 import sys
 import tarfile
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, NoReturn, Optional, TextIO, cast
+from typing import TYPE_CHECKING, Any, AnyStr, NoReturn, TextIO, cast
 
 import click
 
 from .. import _rlp, definitions, ethereum, tools
-from ..messages import EthereumDefinitions
+from ..messages import EthereumAccessList, EthereumDefinitions
 from . import with_session
 
 if TYPE_CHECKING:
@@ -62,7 +64,7 @@ ETHER_UNITS = {
 # fmt: on
 
 # So that we can import the web3 library only when really used and reuse the instance
-_WEB3_INSTANCE: Optional["web3.Web3"] = None
+_WEB3_INSTANCE: web3.Web3 | None = None
 
 
 def _print_eth_dependencies_and_die() -> NoReturn:
@@ -73,7 +75,7 @@ def _print_eth_dependencies_and_die() -> NoReturn:
     sys.exit(1)
 
 
-def _get_web3() -> "web3.Web3":
+def _get_web3() -> web3.Web3:
     global _WEB3_INSTANCE
     if _WEB3_INSTANCE is None:
         try:
@@ -86,9 +88,7 @@ def _get_web3() -> "web3.Web3":
     return _WEB3_INSTANCE
 
 
-def _amount_to_int(
-    ctx: click.Context, param: Any, value: Optional[str]
-) -> Optional[int]:
+def _amount_to_int(ctx: click.Context, param: Any, value: str | None) -> int | None:
     if value is None:
         return None
     if value.isdigit():
@@ -105,7 +105,7 @@ def _amount_to_int(
 
 def _parse_access_list(
     ctx: click.Context, param: Any, value: str
-) -> List[ethereum.messages.EthereumAccessList]:
+) -> list[EthereumAccessList]:
     try:
         return [_parse_access_list_item(val) for val in value]
 
@@ -113,14 +113,12 @@ def _parse_access_list(
         raise click.BadParameter("Access List format invalid")
 
 
-def _parse_access_list_item(value: str) -> ethereum.messages.EthereumAccessList:
+def _parse_access_list_item(value: str) -> EthereumAccessList:
     try:
         arr = value.split(":")
         address, storage_keys = arr[0], arr[1:]
         storage_keys_bytes = [ethereum.decode_hex(key) for key in storage_keys]
-        return ethereum.messages.EthereumAccessList(
-            address=address, storage_keys=storage_keys_bytes
-        )
+        return EthereumAccessList(address=address, storage_keys=storage_keys_bytes)
 
     except Exception:
         raise click.BadParameter("Access List format invalid")
@@ -136,7 +134,7 @@ def _list_units(ctx: click.Context, param: Any, value: bool) -> None:
 
 
 def _erc20_contract(
-    token_address: "ChecksumAddress", to_address: str, amount: int
+    token_address: ChecksumAddress, to_address: str, amount: int
 ) -> str:
     min_abi = [
         {
@@ -155,8 +153,8 @@ def _erc20_contract(
 
 
 def _format_access_list(
-    access_list: List[ethereum.messages.EthereumAccessList],
-) -> "_rlp.RLPItem":
+    access_list: list[EthereumAccessList],
+) -> _rlp.RLPItem:
     return [
         (ethereum.decode_hex(item.address), item.storage_keys) for item in access_list
     ]
@@ -176,30 +174,38 @@ def _hex_or_file(data: str) -> bytes:
 
 
 class CliSource(definitions.Source):
-    network: Optional[bytes] = None
-    token: Optional[bytes] = None
+    network: bytes | None = None
+    token: bytes | None = None
+    display_format: bytes | None = None
     delegate: definitions.Source = definitions.NullSource()
 
-    def get_eth_network(self, chain_id: int) -> Optional[bytes]:
+    def get_eth_network(self, chain_id: int) -> bytes | None:
         if self.network is not None:
             return self.network
         return self.delegate.get_eth_network(chain_id)
 
-    def get_eth_network_by_slip44(self, slip44: int) -> Optional[bytes]:
+    def get_eth_network_by_slip44(self, slip44: int) -> bytes | None:
         if self.network is not None:
             return self.network
         return self.delegate.get_eth_network_by_slip44(slip44)
 
-    def get_eth_token(self, chain_id: int, address: Any) -> Optional[bytes]:
+    def get_eth_token(self, chain_id: int, address: Any) -> bytes | None:
         if self.token is not None:
             return self.token
         return self.delegate.get_eth_token(chain_id, address)
+
+    def get_eth_display_format(
+        self, chain_id: int, address: AnyStr, func_sig: bytes
+    ) -> bytes | None:
+        if self.display_format is not None:
+            return self.display_format
+        return self.delegate.get_eth_display_format(chain_id, address, func_sig)
 
 
 DEFINITIONS_SOURCE = CliSource()
 
 
-def _network_def_from_address_n(address_n: tools.Address) -> Optional[bytes]:
+def _network_def_from_address_n(address_n: tools.Address) -> bytes | None:
     """Get network definition bytes based on address_n.
 
     Tries to extract the slip44 identifier and lookup the network definition.
@@ -230,11 +236,15 @@ def _network_def_from_address_n(address_n: tools.Address) -> Optional[bytes]:
 )
 @click.option("--network", help="Network definition blob.")
 @click.option("--token", help="Token definition blob.")
+@click.option(
+    "--display-format", help="ERC-7730 clear-signing contract descriptor blob."
+)
 def cli(
-    defs: Optional[str],
-    auto_definitions: Optional[bool],
-    network: Optional[str],
-    token: Optional[str],
+    defs: str | None,
+    auto_definitions: bool | None,
+    network: str | None,
+    token: str | None,
+    display_format: str | None,
 ) -> None:
     """Ethereum commands.
 
@@ -249,11 +259,11 @@ def cli(
     - HTTP or HTTPS URL
     - path to local directory
     - path to local tar archive
-    \b
 
-    For debugging purposes, it is possible to force use a specific network and token
-    definition by using the `--network` and `--token` options. These options accept
-    either a path to a file with a binary blob, or a hex-encoded string.
+    For debugging purposes, it is possible to force use a specific network, token
+    or contract descriptor definition by using the `--network`, `--token` and
+    `--display-format` options. These options accept either a path to a file with a
+    binary blob, or a hex-encoded string.
     """
     if auto_definitions:
         if defs is not None:
@@ -270,12 +280,14 @@ def cli(
         elif defs.startswith("http"):
             DEFINITIONS_SOURCE.delegate = definitions.UrlSource(defs)
         else:
-            raise click.ClickException("Unrecognized --definitions value.")
+            raise click.ClickException("Unrecognized definition source.")
 
     if network is not None:
         DEFINITIONS_SOURCE.network = _hex_or_file(network)
     if token is not None:
         DEFINITIONS_SOURCE.token = _hex_or_file(token)
+    if display_format is not None:
+        DEFINITIONS_SOURCE.display_format = _hex_or_file(display_format)
 
 
 @cli.command()
@@ -284,7 +296,7 @@ def cli(
 @click.option("-C", "--chunkify", is_flag=True)
 @with_session
 def get_address(
-    session: "Session", address: str, show_display: bool, chunkify: bool
+    session: Session, address: str, show_display: bool, chunkify: bool
 ) -> str:
     """Get Ethereum address in hex encoding."""
     address_n = tools.parse_path(address)
@@ -296,7 +308,7 @@ def get_address(
 @click.option("-n", "--address", required=True, help=PATH_HELP)
 @click.option("-d", "--show-display", is_flag=True)
 @with_session
-def get_public_node(session: "Session", address: str, show_display: bool) -> dict:
+def get_public_node(session: Session, address: str, show_display: bool) -> dict:
     """Get Ethereum public node of given path."""
     address_n = tools.parse_path(address)
     result = ethereum.get_public_node(session, address_n, show_display=show_display)
@@ -360,22 +372,22 @@ def get_public_node(session: "Session", address: str, show_display: bool) -> dic
 @click.argument("amount", callback=_amount_to_int)
 @with_session
 def sign_tx(
-    session: "Session",
+    session: Session,
     chain_id: int,
     address: str,
     amount: int,
-    gas_limit: Optional[int],
-    gas_price: Optional[int],
-    nonce: Optional[int],
-    data: Optional[str],
+    gas_limit: int | None,
+    gas_price: int | None,
+    nonce: int | None,
+    data: str | None,
     publish: bool,
     to_address: str,
-    tx_type: Optional[int],
-    token: Optional[str],
-    max_gas_fee: Optional[int],
-    max_priority_fee: Optional[int],
-    access_list: List[ethereum.messages.EthereumAccessList],
-    eip2718_type: Optional[int],
+    tx_type: int | None,
+    token: str | None,
+    max_gas_fee: int | None,
+    max_priority_fee: int | None,
+    access_list: list[EthereumAccessList],
+    eip2718_type: int | None,
     chunkify: bool,
 ) -> str:
     """Sign (and optionally publish) Ethereum transaction.
@@ -473,6 +485,8 @@ def sign_tx(
             access_list=access_list,
             definitions=defs,
             chunkify=chunkify,
+            supports_definition_request=True,
+            definition_source=DEFINITIONS_SOURCE,
         )
     else:
         if gas_price is None:
@@ -491,7 +505,11 @@ def sign_tx(
             chain_id=chain_id,
             definitions=defs,
             chunkify=chunkify,
+            supports_definition_request=True,
+            definition_source=DEFINITIONS_SOURCE,
         )
+
+    sig = (sig.v, sig.r, sig.s)
 
     to = ethereum.decode_hex(to_address)
 
@@ -542,8 +560,8 @@ def sign_tx(
 @click.argument("message")
 @with_session
 def sign_message(
-    session: "Session", address: str, message: str, chunkify: bool
-) -> Dict[str, str]:
+    session: Session, address: str, message: str, chunkify: bool
+) -> dict[str, str]:
     """Sign message with Ethereum address."""
     address_n = tools.parse_path(address)
     network = _network_def_from_address_n(address_n)
@@ -566,8 +584,8 @@ def sign_message(
 @click.argument("file", type=click.File("r"))
 @with_session
 def sign_typed_data(
-    session: "Session", address: str, metamask_v4_compat: bool, file: TextIO
-) -> Dict[str, str]:
+    session: Session, address: str, metamask_v4_compat: bool, file: TextIO
+) -> dict[str, str]:
     """Sign typed data (EIP-712) with Ethereum address.
 
     Currently NOT supported:
@@ -599,7 +617,7 @@ def sign_typed_data(
 @click.argument("message")
 @with_session
 def verify_message(
-    session: "Session",
+    session: Session,
     address: str,
     signature: str,
     message: str,
@@ -618,8 +636,8 @@ def verify_message(
 @click.argument("message_hash_hex")
 @with_session
 def sign_typed_data_hash(
-    session: "Session", address: str, domain_hash_hex: str, message_hash_hex: str
-) -> Dict[str, str]:
+    session: Session, address: str, domain_hash_hex: str, message_hash_hex: str
+) -> dict[str, str]:
     """
     Sign hash of typed data (EIP-712) with Ethereum address.
 

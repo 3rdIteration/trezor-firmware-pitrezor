@@ -1,24 +1,21 @@
-use crate::{
-    strutil::TString,
-    ui::{
-        component::{
-            swipe_detect::{SwipeConfig, SwipeSettings},
-            text::{layout::LayoutFit, TextStyle},
-            Component, Event, EventCtx, Label, LineBreaking, SwipeDetect, TextLayout,
-        },
-        display::Icon,
-        event::SwipeEvent,
-        flow::Swipable,
-        geometry::{Alignment2D, Direction, Insets, Offset, Rect},
-        shape::{Renderer, ToifImage},
-        util::{animation_disabled, Pager},
-    },
-};
+use sys::time::Instant;
 
-use super::{
-    constant::SCREEN, theme, Header, HeaderMsg, MenuItems, ShortMenuVec, VerticalMenu,
-    VerticalMenuMsg,
+use super::super::component::HapticMode;
+use super::constant::SCREEN;
+use super::{theme, Header, HeaderMsg, MenuItems, ShortMenuVec, VerticalMenu, VerticalMenuMsg};
+use crate::strutil::TString;
+use crate::ui::component::swipe_detect::{SwipeConfig, SwipeSettings};
+use crate::ui::component::text::layout::LayoutFit;
+use crate::ui::component::text::TextStyle;
+use crate::ui::component::{
+    Component, Event, EventCtx, Label, LineBreaking, SwipeDetect, TextLayout,
 };
+use crate::ui::display::Icon;
+use crate::ui::event::SwipeEvent;
+use crate::ui::flow::Swipable;
+use crate::ui::geometry::{Alignment2D, Direction, Insets, Offset, Rect};
+use crate::ui::shape::{Renderer, ToifImage};
+use crate::ui::util::{animation_disabled, Pager};
 
 pub struct VerticalMenuScreen<T> {
     header: Header,
@@ -32,6 +29,10 @@ pub struct VerticalMenuScreen<T> {
     swipe: Option<SwipeDetect>,
     /// Swipe configuration
     swipe_config: SwipeConfig,
+    /// Inertia scrolling state
+    inertia: InertiaState,
+    /// Initial vertical offset
+    initial_offset: i16,
 }
 
 pub enum VerticalMenuScreenMsg {
@@ -45,7 +46,7 @@ pub enum VerticalMenuScreenMsg {
 }
 
 impl<T: MenuItems> VerticalMenuScreen<T> {
-    const TOUCH_SENSITIVITY_DIVIDER: i16 = 12;
+    const TOUCH_SENSITIVITY_DIVIDER: i16 = 8;
     const SUBTITLE_STYLE: TextStyle =
         theme::TEXT_MEDIUM_GREY.with_line_breaking(LineBreaking::BreakAtWhitespace);
     const SUBTITLE_HEIGHT: i16 = 68;
@@ -64,6 +65,8 @@ impl<T: MenuItems> VerticalMenuScreen<T> {
             swipe_config: SwipeConfig::new()
                 .with_swipe(Direction::Up, SwipeSettings::Default)
                 .with_swipe(Direction::Down, SwipeSettings::Default),
+            inertia: InertiaState::new(),
+            initial_offset: 0,
         }
     }
 
@@ -82,29 +85,46 @@ impl<T: MenuItems> VerticalMenuScreen<T> {
         self
     }
 
+    pub fn with_initial_offset(mut self, offset: i16) -> Self {
+        self.initial_offset = offset;
+        self
+    }
+
+    pub fn get_offset(&self) -> i16 {
+        self.menu.get_offset()
+    }
+
     /// Update swipe detection and buttons state based on menu size
     pub fn initialize_screen(&mut self, ctx: &mut EventCtx) {
+        // The position this screen sits at whenever it is initialized. Not
+        // consumed: a screen may be initialized more than once - refreshed in
+        // place and then attached again - and has to land in the same place
+        // every time.
+        let initial_offset = self.initial_offset;
+
         if animation_disabled() {
             self.swipe = Some(SwipeDetect::new());
             ctx.enable_swipe();
             // Set default position for the sliding window
-            self.menu.set_offset(0);
+            self.menu.set_offset(initial_offset);
             // Update the menu buttons state
             self.menu.update_button_states(ctx);
             return;
         }
 
         // Switch swiping on/off based on the menu fit
-        self.swipe = if !self.menu.fits_area() {
+        if !self.menu.fits_area() {
             ctx.enable_swipe();
-            Some(SwipeDetect::new())
+            self.swipe = Some(SwipeDetect::new());
+            // Delay haptic feedback to click for scrollable menus
+            self.menu.set_haptic_mode(HapticMode::OnClick);
         } else {
             ctx.disable_swipe();
-            None
-        };
+            self.swipe = None;
+        }
 
         // Set default position for the sliding window
-        self.menu.set_offset(0);
+        self.menu.set_offset(initial_offset);
         // Update button states
         self.menu.update_button_states(ctx);
     }
@@ -139,6 +159,28 @@ impl<T: MenuItems> VerticalMenuScreen<T> {
             return;
         }
 
+        // Handle inertia animation frames
+        if EventCtx::is_anim_frame(event) && self.inertia.is_active() {
+            if let Some(displacement) = self.inertia.advance(ctx) {
+                let current = self.menu.get_offset();
+                // Perform addition in a wider type and clamp to the valid offset range
+                let new_offset_i32 = i32::from(current) + i32::from(displacement);
+                let new_offset =
+                    new_offset_i32.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                self.menu.set_offset(new_offset);
+
+                // If we hit a boundary, stop coasting
+                let clamped_offset = self.menu.get_offset();
+                if clamped_offset != new_offset {
+                    self.inertia.stop();
+                }
+
+                self.menu.update_button_states(ctx);
+                ctx.request_paint();
+            }
+            return;
+        }
+
         if let Some(swipe) = &mut self.swipe {
             // Handle swipe events from the standalone swipe detector or ones coming from
             // the flow. These two are mutually exclusive and should not be triggered at the
@@ -149,9 +191,17 @@ impl<T: MenuItems> VerticalMenuScreen<T> {
             });
 
             match swipe_event {
-                Some(SwipeEvent::Start(_) | SwipeEvent::End(_)) => {
+                Some(SwipeEvent::Start(_)) => {
+                    // Cancel any ongoing inertia on new touch
+                    self.inertia.stop();
                     // Lock the base position to scroll around
                     self.offset_base = self.menu.get_offset();
+                }
+                Some(SwipeEvent::End(Direction::Up | Direction::Down)) => {
+                    // Lock the base position
+                    self.offset_base = self.menu.get_offset();
+                    // Start coasting if velocity is sufficient
+                    self.inertia.start_coast(ctx);
                 }
                 Some(SwipeEvent::Move(dir @ (Direction::Up | Direction::Down), delta)) => {
                     // Reduce swipe sensitivity
@@ -164,6 +214,10 @@ impl<T: MenuItems> VerticalMenuScreen<T> {
                     };
 
                     self.menu.set_offset(offset);
+
+                    // Record clamped offset for velocity tracking
+                    self.inertia.record_move(self.menu.get_offset());
+
                     self.menu.update_button_states(ctx);
                     ctx.request_paint();
                 }
@@ -274,6 +328,129 @@ impl<T: MenuItems> Component for VerticalMenuScreen<T> {
     }
 }
 
+/// State for velocity-based inertia scrolling
+struct InertiaState {
+    /// Current scroll velocity in pixels per millisecond
+    velocity: f32,
+    /// Accumulated fractional offset not yet applied
+    remainder: f32,
+    /// Previous offset for velocity calculation
+    last_offset: i16,
+    /// Timestamp of last move event
+    last_move_time: Option<Instant>,
+    /// Timestamp of last animation frame
+    last_frame_time: Option<Instant>,
+}
+
+impl InertiaState {
+    /// Precomputed ln(FRICTION_PER_MS). ln(0.993) ≈ -0.00702
+    const LN_FRICTION_PER_MS: f32 = -0.00702;
+
+    /// Stop coasting below this (px/ms). 0.06 px/ms ~ 1.0 px/frame
+    const MIN_VELOCITY: f32 = 0.06;
+
+    /// Cap velocity at ~2.5 px/ms (~42 px/frame at 60fps).
+    /// Prevents violent flings from overshooting the entire menu.
+    const MAX_VELOCITY: f32 = 2.5;
+
+    /// EMA smoothing. 0.4 gives a good balance: responsive to quick flicks
+    /// while filtering jitter from noisy touch panels.
+    const VELOCITY_SMOOTHING: f32 = 0.4;
+
+    const fn new() -> Self {
+        Self {
+            velocity: 0.0,
+            remainder: 0.0,
+            last_offset: 0,
+            last_move_time: None,
+            last_frame_time: None,
+        }
+    }
+
+    /// Reset all inertia state (e.g. on new touch)
+    fn stop(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Record a move sample and update smoothed velocity
+    fn record_move(&mut self, offset: i16) {
+        let now = Instant::now();
+        if let Some(prev_time) = self.last_move_time {
+            let dt_ms = now.saturating_duration_since(prev_time).to_millis() as f32;
+            if dt_ms > 0.0 {
+                let delta = f32::from(offset - self.last_offset);
+                let instant_velocity = delta / dt_ms;
+                // Exponential moving average
+                self.velocity = self.velocity * (1.0 - Self::VELOCITY_SMOOTHING)
+                    + instant_velocity * Self::VELOCITY_SMOOTHING;
+            }
+        }
+        self.last_offset = offset;
+        self.last_move_time = Some(now);
+    }
+
+    /// Check if coasting should start and request the first frame if so
+    fn start_coast(&mut self, ctx: &mut EventCtx) {
+        let now = Instant::now();
+        if let Some(last_move) = self.last_move_time {
+            let idle_ms = now.saturating_duration_since(last_move).to_millis() as f32;
+            // If movement stopped before finger-up, don't launch inertia from stale speed.
+            if idle_ms > 50.0 {
+                self.stop();
+                return;
+            }
+        }
+
+        // Clamp velocity
+        self.velocity = self.velocity.clamp(-Self::MAX_VELOCITY, Self::MAX_VELOCITY);
+
+        if self.velocity.abs() >= Self::MIN_VELOCITY {
+            self.last_frame_time = Some(now);
+            self.remainder = 0.0;
+            ctx.request_anim_frame();
+        } else {
+            self.stop();
+        }
+    }
+
+    /// Returns true if currently coasting
+    fn is_active(&self) -> bool {
+        self.last_frame_time.is_some()
+    }
+
+    /// Advance the coasting by one frame. Returns the integer offset delta
+    /// to apply, or None if coasting has stopped.
+    fn advance(&mut self, ctx: &mut EventCtx) -> Option<i16> {
+        let last_frame_time = self.last_frame_time?;
+        let now = Instant::now();
+        let dt_ms = now.saturating_duration_since(last_frame_time).to_millis() as f32;
+        let dt_ms = dt_ms.min(100.0); // clamp to avoid excessive jumps on long delays
+
+        // Apply velocity to get fractional displacement
+        let displacement = self.velocity * dt_ms + self.remainder;
+        // Clamp to i16 range before truncation to avoid saturating cast surprises
+        let displacement = displacement.clamp(f32::from(i16::MIN), f32::from(i16::MAX));
+        // Split into integer part (to apply) and fractional remainder (to accumulate)
+        let int_displacement = displacement as i16;
+        self.remainder = displacement - f32::from(int_displacement);
+
+        // Apply friction: v *= friction^dt
+        // First-order Taylor: a^dt ≈ 1 + dt*ln(a)
+        let friction = 1.0 + Self::LN_FRICTION_PER_MS * dt_ms;
+        self.velocity *= friction.max(0.0);
+
+        self.last_frame_time = Some(now);
+
+        if self.velocity.abs() < Self::MIN_VELOCITY {
+            self.stop();
+        } else {
+            ctx.request_anim_frame();
+        }
+
+        Some(int_displacement)
+    }
+}
+
 #[cfg(feature = "micropython")]
 impl<T: MenuItems> Swipable for VerticalMenuScreen<T> {
     fn get_swipe_config(&self) -> SwipeConfig {
@@ -296,7 +473,8 @@ impl<T: MenuItems> crate::trace::Trace for VerticalMenuScreen<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::VerticalMenu, *};
+    use super::super::VerticalMenu;
+    use super::*;
 
     #[test]
     fn test_min_offset() {

@@ -1,26 +1,22 @@
 use num_traits::ToPrimitive;
 
+use super::firmware::{
+    AllowedTextContent, ConfirmHomescreen, ConfirmHomescreenMsg, DeviceMenuScreen, Homescreen,
+    HomescreenMsg, MnemonicInput, MnemonicKeyboard, MnemonicKeyboardMsg, NumberInput, PinKeyboard,
+    PinKeyboardMsg, ProgressScreen, SelectWordCountMsg, SelectWordCountScreen, SelectWordMsg,
+    SelectWordScreen, SetBrightnessScreen, StringInput, StringKeyboard, StringKeyboardMsg,
+    TextScreen, TextScreenMsg, ValueInput, ValueInputScreen, ValueInputScreenMsg,
+};
+use crate::micropython::{Error, Obj};
+use crate::ui::component::text::paragraphs::{Checklist, ParagraphVecShort};
 #[cfg(not(feature = "clippy"))]
 use crate::ui::component::{
     text::paragraphs::{ParagraphSource, Paragraphs},
     Component, Timeout,
 };
-use crate::{
-    error::Error,
-    micropython::{obj::Obj, util::new_tuple},
-    ui::layout::{
-        obj::ComponentMsgObj,
-        result::{CANCELLED, CONFIRMED, INFO},
-    },
-};
-
-use super::firmware::{
-    AllowedTextContent, ConfirmHomescreen, ConfirmHomescreenMsg, DeviceMenuMsg, DeviceMenuScreen,
-    Homescreen, HomescreenMsg, MnemonicInput, MnemonicKeyboard, MnemonicKeyboardMsg, PinKeyboard,
-    PinKeyboardMsg, ProgressScreen, SelectWordCountMsg, SelectWordCountScreen, SelectWordMsg,
-    SelectWordScreen, SetBrightnessScreen, StringInput, StringKeyboard, StringKeyboardMsg,
-    TextScreen, TextScreenMsg, ValueInput, ValueInputScreen, ValueInputScreenMsg,
-};
+use crate::ui::component::{FlowMsg, MsgMap};
+use crate::ui::layout::obj::ComponentMsgObj;
+use crate::ui::layout::result::{BACK, CANCELLED, CONFIRMED, INFO};
 
 impl ComponentMsgObj for PinKeyboard<'_> {
     fn msg_try_into_obj(&self, msg: Self::Msg) -> Result<Obj, Error> {
@@ -140,6 +136,38 @@ impl<T: ValueInput> ComponentMsgObj for ValueInputScreen<T> {
     }
 }
 
+/// Layout returned by `show_checklist`: the checklist of backup steps with an
+/// optional back button (chevron-up) in place of the cancel button.
+pub type ChecklistScreen =
+    MsgMap<TextScreen<Checklist<ParagraphVecShort<'static>>>, fn(TextScreenMsg) -> Option<FlowMsg>>;
+
+impl ComponentMsgObj for ChecklistScreen {
+    fn msg_try_into_obj(&self, msg: Self::Msg) -> Result<Obj, Error> {
+        // `TryFrom<FlowMsg> for Obj` covers all the emitted variants,
+        // including `FlowMsg::Back`.
+        msg.try_into()
+    }
+}
+
+/// Layout returned by `request_number`: the number input screen with the
+/// "more info" menu button in the header.
+pub type RequestNumberScreen =
+    MsgMap<ValueInputScreen<NumberInput>, fn(ValueInputScreenMsg) -> Option<FlowMsg>>;
+
+impl ComponentMsgObj for RequestNumberScreen {
+    fn msg_try_into_obj(&self, msg: Self::Msg) -> Result<Obj, Error> {
+        // Return not only the result, but also the currently displayed number,
+        // so that Python can e.g. show the corresponding "more info" text.
+        let value: u32 = self.inner().value();
+        match msg {
+            FlowMsg::Confirmed => Ok((CONFIRMED.as_obj(), value).try_into()?),
+            FlowMsg::Back => Ok((BACK.as_obj(), value).try_into()?),
+            FlowMsg::Info => Ok((INFO.as_obj(), value).try_into()?),
+            msg => msg.try_into(),
+        }
+    }
+}
+
 impl ComponentMsgObj for ConfirmHomescreen {
     fn msg_try_into_obj(&self, msg: Self::Msg) -> Result<Obj, Error> {
         match msg {
@@ -157,16 +185,21 @@ impl ComponentMsgObj for SetBrightnessScreen {
 
 impl ComponentMsgObj for DeviceMenuScreen {
     fn msg_try_into_obj(&self, msg: Self::Msg) -> Result<Obj, Error> {
-        if matches!(msg, DeviceMenuMsg::Close) {
-            return Ok(CANCELLED.as_obj());
-        }
-        let action_obj = msg.to_u8().into();
-        let result: Option<u8> = match msg {
-            DeviceMenuMsg::UnpairDevice | DeviceMenuMsg::RefreshMenu => self.result_arg,
-            _ => None,
+        let next_menu_id = self.next_menu_id(msg);
+        let vertical_offset: u16 = match self.current_state() {
+            // If the same menu will be displayed, reuse current menu offset.
+            Some((current_menu_id, vertical_offset)) if current_menu_id == next_menu_id => {
+                // Only non-negative offsets are used.
+                vertical_offset.try_into().unwrap_or(0)
+            }
+            _ => 0, // Otherwise, don't reapply current menu offset.
         };
-        let result_obj = result.into();
-        let parent_idx_obj = DeviceMenuScreen::parent(msg).to_u8().into();
-        new_tuple(&[action_obj, result_obj, parent_idx_obj])
+        (
+            msg.id_to_obj(),
+            msg.args_to_obj(),
+            next_menu_id.to_u8(),
+            vertical_offset,
+        )
+            .try_into()
     }
 }

@@ -35,19 +35,26 @@ class aes:
 
 
 # upymod/modtrezorcrypto/modtrezorcrypto-aesgcm.h
-class aesgcm:
+class aesgcm_encrypt:
     """
-    AES-GCM context.
+    AES-GCM context for encryption.
     """
 
     def __init__(self, key: AnyBytes, iv: AnyBytes) -> None:
         """
-        Initialize the AES-GCM context for encryption or decryption.
+        Initialize the AES-GCM context for encryption.
+        """
+
+    def auth(self, data: AnyBytes) -> None:
+        """
+        Include authenticated data chunk in the GCM authentication tag. This can
+        be called repeatedly to add authenticated data at any point before
+        finish().
         """
 
     def reset(self, iv: AnyBytes) -> None:
         """
-        Reset the IV for encryption or decryption.
+        Reset the IV for encryption.
         """
 
     def encrypt(self, data: AnyBytes) -> bytes:
@@ -60,6 +67,35 @@ class aesgcm:
         Encrypt data chunk in place. Returns the length of the encrypted data.
         """
 
+    def finish(self) -> bytes:
+        """
+        Compute the GCM authentication tag.
+        """
+
+
+# upymod/modtrezorcrypto/modtrezorcrypto-aesgcm.h
+class aesgcm_decrypt:
+    """
+    AES-GCM context for decryption.
+    """
+
+    def __init__(self, key: AnyBytes, iv: AnyBytes) -> None:
+        """
+        Initialize the AES-GCM context for decryption.
+        """
+
+    def auth(self, data: AnyBytes) -> None:
+        """
+        Include authenticated data chunk in the GCM authentication tag. This can
+        be called repeatedly to add authenticated data at any point before
+        finish().
+        """
+
+    def reset(self, iv: AnyBytes) -> None:
+        """
+        Reset the IV for decryption.
+        """
+
     def decrypt(self, data: AnyBytes) -> bytes:
         """
         Decrypt data chunk.
@@ -70,16 +106,9 @@ class aesgcm:
         Decrypt data chunk in place. Returns the length of the decrypted data.
         """
 
-    def auth(self, data: AnyBytes) -> None:
+    def finish(self, expected_tag: AnyBytes) -> None:
         """
-        Include authenticated data chunk in the GCM authentication tag. This can
-        be called repeatedly to add authenticated data at any point before
-        finish().
-        """
-
-    def finish(self) -> bytes:
-        """
-        Compute GCM authentication tag.
+        Verify the GCM authentication tag.
         """
 
 
@@ -168,15 +197,26 @@ class blake2s:
 
 
 # upymod/modtrezorcrypto/modtrezorcrypto-chacha20poly1305.h
-class chacha20poly1305:
+class chacha20poly1305_encrypt:
     """
-    ChaCha20Poly1305 context.
+    ChaCha20Poly1305 context for encryption.
     """
+    key_size: int
+    nonce_size: int
+    block_size: int
+    tag_size: int
 
     def __init__(self, key: AnyBytes, nonce: AnyBytes) -> None:
         """
-        Initialize the ChaCha20 + Poly1305 context for encryption or decryption
+        Initialize the ChaCha20 + Poly1305 context for encryption
         using a 32 byte key and 12 byte nonce as in the RFC 7539 style.
+        """
+
+    def auth(self, data: AnyBytes) -> None:
+        """
+        Include authenticated data in the Poly1305 MAC using the RFC 7539
+        style with 16 byte padding. This must only be called once and prior
+        to encryption.
         """
 
     def encrypt(self, data: AnyBytes) -> bytes:
@@ -185,47 +225,52 @@ class chacha20poly1305:
         final value).
         """
 
-    def decrypt(self, data: AnyBytes) -> bytes:
-        """
-        Decrypt data (length of data must be divisible by 64 except for the
-        final value).
-        """
-
-    def auth(self, data: AnyBytes) -> None:
-        """
-        Include authenticated data in the Poly1305 MAC using the RFC 7539
-        style with 16 byte padding. This must only be called once and prior
-        to encryption or decryption.
-        """
-
     def finish(self) -> bytes:
         """
         Compute RFC 7539-style Poly1305 MAC.
         """
 
 
-# upymod/modtrezorcrypto/modtrezorcrypto-groestl.h
-class groestl512:
+# upymod/modtrezorcrypto/modtrezorcrypto-chacha20poly1305.h
+class chacha20poly1305_decrypt:
     """
-    GROESTL512 context.
+    ChaCha20Poly1305 context for decryption.
     """
+    key_size: int
+    nonce_size: int
     block_size: int
-    digest_size: int
+    tag_size: int
 
-    def __init__(self, __data: StrOrBytes | None = None) -> None:
+    def __init__(self, key: AnyBytes, nonce: AnyBytes) -> None:
         """
-        Creates a hash context object.
-        """
-
-    def update(self, __data: StrOrBytes) -> None:
-        """
-        Update the hash context with hashed data.
+        Initialize the ChaCha20 + Poly1305 context for decryption
+        using a 32 byte key and 12 byte nonce as in the RFC 7539 style.
         """
 
-    def digest(self) -> bytes:
+    def auth(self, data: AnyBytes) -> None:
         """
-        Returns the digest of hashed data.
+        Include authenticated data in the Poly1305 MAC using the RFC 7539
+        style with 16 byte padding. This must only be called once and prior
+        to decryption.
         """
+
+    def decrypt(self, data: AnyBytes) -> bytes:
+        """
+        Decrypt data (length of data must be divisible by 64 except for the
+        final value).
+        """
+
+    def finish(self, expected_mac: AnyBytes) -> None:
+        """
+        Verify RFC 7539-style Poly1305 MAC.
+        """
+
+
+# upymod/modtrezorcrypto/modtrezorcrypto-common.h
+class AuthenticationError(Exception):
+    """
+    Authentication failed.
+    """
 
 
 # upymod/modtrezorcrypto/modtrezorcrypto-hmac.h
@@ -292,30 +337,6 @@ class pbkdf2:
 class ripemd160:
     """
     RIPEMD160 context.
-    """
-    block_size: int
-    digest_size: int
-
-    def __init__(self, __data: StrOrBytes | None = None) -> None:
-        """
-        Creates a hash context object.
-        """
-
-    def update(self, __data: StrOrBytes) -> None:
-        """
-        Update the hash context with hashed data.
-        """
-
-    def digest(self) -> bytes:
-        """
-        Returns the digest of hashed data.
-        """
-
-
-# upymod/modtrezorcrypto/modtrezorcrypto-sha1.h
-class sha1:
-    """
-    SHA1 context.
     """
     block_size: int
     digest_size: int

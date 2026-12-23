@@ -35,16 +35,19 @@ typedef enum {
   SYSHANDLE_USB,
   SYSHANDLE_BLE,
   SYSHANDLE_SYSCALL,
-#ifdef USE_IPC
+  SYSHANDLE_NFC,
+  SYSHANDLE_APP_ARENA,
   SYSHANDLE_IPC0,
   SYSHANDLE_IPC1,
   SYSHANDLE_IPC2,
-#endif
   SYSHANDLE_COUNT,
 } syshandle_t;
 
 #define SYSHANDLE_USB_IFACE_MIN SYSHANDLE_USB_WIRE
 #define SYSHANDLE_USB_IFACE_MAX SYSHANDLE_USB_VCP
+
+#define SYSHANDLE_MASK_IPC \
+  ((1 << SYSHANDLE_IPC0) | (1 << SYSHANDLE_IPC1) | (1 << SYSHANDLE_IPC2))
 
 /**
  * @brief Reads data from the specified device
@@ -78,6 +81,8 @@ ssize_t syshandle_write(syshandle_t handle, const void* data, size_t data_size);
  *
  * If the timeout is 0, the function behaves like `syshandle_read`.
  *
+ * This function must not be called from an interrupt context
+ *
  * @param handle Handle of the device to read from
  * @param buffer Pointer to the buffer where the read data will be stored
  * @param buffer_size Size of the buffer in bytes
@@ -94,10 +99,15 @@ ssize_t syshandle_read_blocking(syshandle_t handle, void* buffer,
  *
  * If the timeout is 0, the function behaves like `syshandle_write`.
  *
+ * This function must not be called from an interrupt context
+ *
  * @param handle Handle of the device to write to
  * @param data Pointer to the data to write
  * @param data_size Size of the data in bytes
  * @param timeout Timeout in milliseconds, 0 means no timeout
+ *
+ * @return Number of bytes written.
+ *         Returns a negative error value only if no bytes were written.
  */
 ssize_t syshandle_write_blocking(syshandle_t handle, const void* data,
                                  size_t data_size, uint32_t timeout);

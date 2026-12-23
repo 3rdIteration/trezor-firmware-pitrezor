@@ -7,51 +7,40 @@ pub mod welcome;
 pub mod pairing_finalization;
 
 use heapless::String;
+use sys::time;
 use ufmt::uwrite;
 
-use super::{
-    bootloader::{connect::Connect, welcome::Welcome},
-    component::{
-        bl_confirm::{Confirm, ConfirmTitle},
-        Button, ResultScreen, WelcomeScreen,
-    },
-    cshape::{render_loader, LoaderRange},
-    fonts,
-    theme::{
-        self,
-        bootloader::{
-            button_bld, button_bld_menu, button_confirm, button_wipe_cancel, button_wipe_confirm,
-            BLD_BG, BLD_FG, BLD_TITLE_COLOR, BLD_WARN_COLOR, BLD_WIPE_COLOR, CHECK24, CHECK40,
-            DOWNLOAD32, FIRE32, FIRE40, RESULT_FW_INSTALL, RESULT_INITIAL, RESULT_WIPE, TEXT_BOLD,
-            TEXT_NORMAL, TEXT_WIPE_BOLD, TEXT_WIPE_NORMAL, WARNING40, WELCOME_COLOR, X24,
-        },
-        FG,
-    },
-    UIBolt,
+use self::intro::Intro;
+use self::menu::Menu;
+use super::bootloader::connect::Connect;
+use super::bootloader::welcome::Welcome;
+use super::component::bl_confirm::{Confirm, ConfirmTitle};
+use super::component::{Button, ResultScreen, WelcomeScreen};
+use super::cshape::{render_loader, LoaderRange};
+use super::theme::bootloader::{
+    button_bld, button_bld_menu, button_confirm, button_wipe_cancel, button_wipe_confirm, BLD_BG,
+    BLD_FG, BLD_TITLE_COLOR, BLD_WARN_COLOR, BLD_WIPE_COLOR, CHECK24, CHECK40, DOWNLOAD32, FIRE32,
+    FIRE40, RESULT_FW_INSTALL, RESULT_INITIAL, RESULT_WIPE, TEXT_BOLD, TEXT_NORMAL, TEXT_WIPE_BOLD,
+    TEXT_WIPE_NORMAL, WARNING40, WELCOME_COLOR, X24,
 };
-use crate::{
-    bootloader::run,
-    time::Duration,
-    trezorhal::time,
-    ui::{
-        component::Label,
-        display::{self, toif::Toif, Color, Icon, LOADER_MAX},
-        geometry::{Alignment, Alignment2D, Offset, Point, Rect},
-        layout::simplified::show,
-        shape::{self, render_on_display},
-        ui_bootloader::BootloaderUI,
-        CommonUI,
-    },
-};
-use intro::Intro;
-use menu::Menu;
-
+use super::theme::{self, FG};
 #[cfg(feature = "ble")]
 use super::{
     bootloader::pairing_finalization::PairingFinalization,
     component::{confirm_pairing::ConfirmPairing, pairing_mode::PairingMode},
     theme::bootloader::{button_confirm_initial, button_initial},
 };
+use super::{fonts, UIBolt};
+use crate::bootloader::run;
+use crate::ui::component::Label;
+use crate::ui::display::toif::Toif;
+use crate::ui::display::{self, Color, Icon, LOADER_MAX};
+use crate::ui::geometry::{Alignment, Alignment2D, Offset, Point, Rect};
+use crate::ui::layout::simplified::show;
+use crate::ui::shape::{self, render_on_display};
+use crate::ui::ui_bootloader::BootloaderUI;
+use crate::ui::util::animation_disabled;
+use crate::ui::CommonUI;
 
 pub type BootloaderString = String<128>;
 
@@ -73,6 +62,8 @@ impl UIBolt {
         }
         display::sync();
 
+        let progress = if animation_disabled() { 0 } else { progress };
+
         render_on_display(None, Some(bg_color), |target| {
             shape::Text::new(
                 Point::new(SCREEN.width() / 2, SCREEN.height() - 45),
@@ -85,7 +76,7 @@ impl UIBolt {
 
             let center = SCREEN.center() + Offset::y(-20);
             let inactive_color = bg_color.blend(fg_color, 85);
-            let end = 360.0 * progress as f32 / 1000.0;
+            let end = 360.0 * f32::from(progress) / 1000.0;
 
             render_loader(
                 center,
@@ -140,7 +131,7 @@ impl UIBolt {
 impl BootloaderUI for UIBolt {
     fn screen_welcome() -> (u32, u32) {
         // let the previous screen on for some time
-        time::sleep(Duration::from_millis(1000));
+        time::sleep(time::Duration::from_millis(1000));
         let mut frame = Welcome::new();
         run(&mut frame, true, true)
     }
@@ -370,7 +361,7 @@ impl BootloaderUI for UIBolt {
         warning: bool,
         vendor_str: Option<&str>,
         version: [u8; 4],
-        vendor_img: &'static [u8],
+        vendor_img: &[u8],
         wait: i32,
     ) {
         let bg_color = if warning {
@@ -451,7 +442,7 @@ impl BootloaderUI for UIBolt {
     }
 
     #[cfg(feature = "ble")]
-    fn screen_pairing_mode(initial_setup: bool, _name: &'static str) -> (u32, u32) {
+    fn screen_pairing_mode(initial_setup: bool, _name: &str) -> (u32, u32) {
         let bg = if initial_setup { WELCOME_COLOR } else { BLD_BG };
 
         let btn = if initial_setup {

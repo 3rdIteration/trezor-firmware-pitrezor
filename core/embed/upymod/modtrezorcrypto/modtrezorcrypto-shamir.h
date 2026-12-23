@@ -19,7 +19,7 @@
 
 #include "py/obj.h"
 
-#include "embed/upymod/trezorobj.h"
+#include "../trezorobj.h"
 
 #include "shamir.h"
 
@@ -49,7 +49,7 @@ mp_obj_t mod_trezorcrypto_shamir_interpolate(mp_obj_t shares, mp_obj_t x) {
   uint8_t share_indices[SHAMIR_MAX_SHARE_COUNT] = {0};
   const uint8_t *share_values[SHAMIR_MAX_SHARE_COUNT] = {0};
   size_t value_len = 0;
-  for (int i = 0; i < share_count; ++i) {
+  for (size_t i = 0; i < share_count; ++i) {
     mp_obj_t *share = NULL;
     mp_obj_get_array_fixed_n(share_items[i], 2, &share);
     share_indices[i] = trezor_obj_get_uint8(share[0]);
@@ -76,20 +76,20 @@ mp_obj_t mod_trezorcrypto_shamir_interpolate(mp_obj_t shares, mp_obj_t x) {
     mp_raise_ValueError(
         MP_ERROR_TEXT("Share indices must be pairwise distinct."));
   }
-  return mp_obj_new_str_from_vstr(&mp_type_bytes, &vstr);
+  return mp_obj_new_bytes_from_vstr(&vstr);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_shamir_interpolate_obj,
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_shamir_interpolate_obj,
                                  mod_trezorcrypto_shamir_interpolate);
 
-STATIC const mp_rom_map_elem_t mod_trezorcrypto_shamir_globals_table[] = {
+static const mp_rom_map_elem_t mod_trezorcrypto_shamir_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_shamir)},
     {MP_ROM_QSTR(MP_QSTR_interpolate),
      MP_ROM_PTR(&mod_trezorcrypto_shamir_interpolate_obj)},
 };
-STATIC MP_DEFINE_CONST_DICT(mod_trezorcrypto_shamir_globals,
+static MP_DEFINE_CONST_DICT(mod_trezorcrypto_shamir_globals,
                             mod_trezorcrypto_shamir_globals_table);
 
-STATIC const mp_obj_module_t mod_trezorcrypto_shamir_module = {
+static const mp_obj_module_t mod_trezorcrypto_shamir_module = {
     .base = {&mp_type_module},
     .globals = (mp_obj_dict_t *)&mod_trezorcrypto_shamir_globals,
 };

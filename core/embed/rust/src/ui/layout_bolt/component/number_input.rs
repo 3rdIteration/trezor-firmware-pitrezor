@@ -1,24 +1,18 @@
-use crate::{
-    error::Error,
-    strutil::{self, TString},
-    translations::TR,
-    ui::{
-        component::{
-            base::ComponentExt,
-            text::paragraphs::{Paragraph, Paragraphs},
-            Child, Component, Event, EventCtx, Pad,
-        },
-        geometry::{Alignment, Grid, Insets, Offset, Rect},
-        shape::{self, Renderer},
-    },
-};
-
-use super::{super::fonts, theme, Button, ButtonMsg};
+use super::super::fonts;
+use super::{theme, Button, ButtonMsg};
+use crate::micropython::Error;
+use crate::strutil::{self, TString};
+use crate::translations::TR;
+use crate::ui::component::base::ComponentExt;
+use crate::ui::component::text::paragraphs::{Paragraph, Paragraphs};
+use crate::ui::component::{Child, Component, Event, EventCtx, Pad};
+use crate::ui::geometry::{Alignment, Grid, GridCellSpan, Insets, Offset, Rect};
+use crate::ui::shape::{self, Renderer};
 
 #[cfg_attr(feature = "debug", derive(ufmt::derive::uDebug))]
 pub enum NumberInputDialogMsg {
     Selected,
-    InfoRequested,
+    Back,
 }
 
 pub struct NumberInputDialog<F>
@@ -30,7 +24,7 @@ where
     input: Child<NumberInput>,
     paragraphs: Child<Paragraphs<Paragraph<'static>>>,
     paragraphs_pad: Pad,
-    info_button: Child<Button>,
+    back_button: Child<Button>,
     confirm_button: Child<Button>,
 }
 
@@ -46,7 +40,7 @@ where
             input: NumberInput::new(min, max, init_value).into_child(),
             paragraphs: Paragraphs::new(Paragraph::new(&theme::TEXT_NORMAL, text)).into_child(),
             paragraphs_pad: Pad::with_background(theme::BG),
-            info_button: Button::with_text(TR::buttons__info.into()).into_child(),
+            back_button: Button::with_icon(theme::ICON_UP).into_child(),
             confirm_button: Button::with_text(TR::buttons__continue.into())
                 .styled(theme::button_confirm())
                 .into_child(),
@@ -87,12 +81,15 @@ where
             theme::CONTENT_BORDER,
         ));
 
-        let grid = Grid::new(button_area, 1, 2).with_spacing(theme::KEYBOARD_SPACING);
+        let grid = Grid::new(button_area, 1, 3).with_spacing(theme::KEYBOARD_SPACING);
         self.input.place(input_area);
         self.paragraphs.place(content_area);
         self.paragraphs_pad.place(content_area);
-        self.info_button.place(grid.row_col(0, 0));
-        self.confirm_button.place(grid.row_col(0, 1));
+        self.back_button.place(grid.row_col(0, 0));
+        self.confirm_button.place(grid.cells(GridCellSpan {
+            from: (0, 1),
+            to: (0, 2),
+        }));
         bounds
     }
 
@@ -101,8 +98,8 @@ where
             self.update_text(ctx, i);
         }
         self.paragraphs.event(ctx, event);
-        if let Some(ButtonMsg::Clicked) = self.info_button.event(ctx, event) {
-            return Some(Self::Msg::InfoRequested);
+        if let Some(ButtonMsg::Clicked) = self.back_button.event(ctx, event) {
+            return Some(Self::Msg::Back);
         }
         if let Some(ButtonMsg::Clicked) = self.confirm_button.event(ctx, event) {
             return Some(Self::Msg::Selected);
@@ -114,7 +111,7 @@ where
         self.input.render(target);
         self.paragraphs_pad.render(target);
         self.paragraphs.render(target);
-        self.info_button.render(target);
+        self.back_button.render(target);
         self.confirm_button.render(target);
     }
 }
@@ -128,7 +125,7 @@ where
         t.component("NumberInputDialog");
         t.child("input", &self.input);
         t.child("paragraphs", &self.paragraphs);
-        t.child("info_button", &self.info_button);
+        t.child("back_button", &self.back_button);
         t.child("confirm_button", &self.confirm_button);
     }
 }
@@ -201,7 +198,7 @@ impl Component for NumberInput {
     fn render<'s>(&'s self, target: &mut impl Renderer<'s>) {
         let mut buf = [0u8; 10];
 
-        if let Some(text) = strutil::format_i64(self.value as i64, &mut buf) {
+        if let Some(text) = strutil::format_i64(i64::from(self.value), &mut buf) {
             let digit_font = fonts::FONT_DEMIBOLD;
             let y_offset = digit_font.text_height() / 2 + Button::BASELINE_OFFSET;
 
@@ -221,6 +218,6 @@ impl Component for NumberInput {
 impl crate::trace::Trace for NumberInput {
     fn trace(&self, t: &mut dyn crate::trace::Tracer) {
         t.component("NumberInput");
-        t.int("value", self.value as i64);
+        t.int("value", i64::from(self.value));
     }
 }

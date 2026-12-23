@@ -32,6 +32,8 @@ static void wrapped_ui_wait_callback(uint32_t current, uint32_t total) {
   }
 }
 
+extern const mp_obj_type_t mp_type_AuthenticationError;
+
 #include "modtrezorcrypto-aes.h"
 #ifdef USE_AES_GCM
 #include "modtrezorcrypto-aesgcm.h"
@@ -52,14 +54,12 @@ static void wrapped_ui_wait_callback(uint32_t current, uint32_t total) {
 #if USE_THP
 #include "modtrezorcrypto-elligator2.h"
 #endif
-#include "modtrezorcrypto-groestl.h"
 #include "modtrezorcrypto-hmac.h"
 #include "modtrezorcrypto-nist256p1.h"
 #include "modtrezorcrypto-pbkdf2.h"
 #include "modtrezorcrypto-random.h"
 #include "modtrezorcrypto-ripemd160.h"
 #include "modtrezorcrypto-secp256k1.h"
-#include "modtrezorcrypto-sha1.h"
 #include "modtrezorcrypto-sha256.h"
 #include "modtrezorcrypto-sha3-256.h"
 #include "modtrezorcrypto-sha3-512.h"
@@ -72,17 +72,26 @@ static void wrapped_ui_wait_callback(uint32_t current, uint32_t total) {
 #ifdef USE_TROPIC
 #include "modtrezorcrypto-tropic.h"
 #endif
+#ifdef USE_MCU_ATTESTATION
+#include "modtrezorcrypto-mcu.h"
+#endif
 #if !BITCOIN_ONLY
 #include "modtrezorcrypto-cardano.h"
 #include "modtrezorcrypto-monero.h"
-#include "modtrezorcrypto-nem.h"
 #endif
 
-STATIC const mp_rom_map_elem_t mp_module_trezorcrypto_globals_table[] = {
+MP_DEFINE_EXCEPTION(AuthenticationError, Exception)
+
+static const mp_rom_map_elem_t mp_module_trezorcrypto_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_trezorcrypto)},
+    {MP_ROM_QSTR(MP_QSTR_AuthenticationError),
+     MP_ROM_PTR(&mp_type_AuthenticationError)},
     {MP_ROM_QSTR(MP_QSTR_aes), MP_ROM_PTR(&mod_trezorcrypto_AES_type)},
 #if USE_AES_GCM
-    {MP_ROM_QSTR(MP_QSTR_aesgcm), MP_ROM_PTR(&mod_trezorcrypto_AesGcm_type)},
+    {MP_ROM_QSTR(MP_QSTR_aesgcm_decrypt),
+     MP_ROM_PTR(&mod_trezorcrypto_AesGcmDecrypt_type)},
+    {MP_ROM_QSTR(MP_QSTR_aesgcm_encrypt),
+     MP_ROM_PTR(&mod_trezorcrypto_AesGcmEncrypt_type)},
 #endif
     {MP_ROM_QSTR(MP_QSTR_bech32), MP_ROM_PTR(&mod_trezorcrypto_bech32_module)},
     {MP_ROM_QSTR(MP_QSTR_bip32), MP_ROM_PTR(&mod_trezorcrypto_bip32_module)},
@@ -95,8 +104,10 @@ STATIC const mp_rom_map_elem_t mp_module_trezorcrypto_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_cardano),
      MP_ROM_PTR(&mod_trezorcrypto_cardano_module)},
 #endif
-    {MP_ROM_QSTR(MP_QSTR_chacha20poly1305),
-     MP_ROM_PTR(&mod_trezorcrypto_ChaCha20Poly1305_type)},
+    {MP_ROM_QSTR(MP_QSTR_chacha20poly1305_decrypt),
+     MP_ROM_PTR(&mod_trezorcrypto_ChaCha20Poly1305Decrypt_type)},
+    {MP_ROM_QSTR(MP_QSTR_chacha20poly1305_encrypt),
+     MP_ROM_PTR(&mod_trezorcrypto_ChaCha20Poly1305Encrypt_type)},
     {MP_ROM_QSTR(MP_QSTR_crc), MP_ROM_PTR(&mod_trezorcrypto_crc_module)},
     {MP_ROM_QSTR(MP_QSTR_curve25519),
      MP_ROM_PTR(&mod_trezorcrypto_curve25519_module)},
@@ -111,12 +122,7 @@ STATIC const mp_rom_map_elem_t mp_module_trezorcrypto_globals_table[] = {
 #endif
     {MP_ROM_QSTR(MP_QSTR_nist256p1),
      MP_ROM_PTR(&mod_trezorcrypto_nist256p1_module)},
-    {MP_ROM_QSTR(MP_QSTR_groestl512),
-     MP_ROM_PTR(&mod_trezorcrypto_Groestl512_type)},
     {MP_ROM_QSTR(MP_QSTR_hmac), MP_ROM_PTR(&mod_trezorcrypto_Hmac_type)},
-#if !BITCOIN_ONLY
-    {MP_ROM_QSTR(MP_QSTR_nem), MP_ROM_PTR(&mod_trezorcrypto_nem_module)},
-#endif
     {MP_ROM_QSTR(MP_QSTR_pbkdf2), MP_ROM_PTR(&mod_trezorcrypto_Pbkdf2_type)},
     {MP_ROM_QSTR(MP_QSTR_random), MP_ROM_PTR(&mod_trezorcrypto_random_module)},
     {MP_ROM_QSTR(MP_QSTR_ripemd160),
@@ -126,7 +132,6 @@ STATIC const mp_rom_map_elem_t mp_module_trezorcrypto_globals_table[] = {
 #if USE_SECP256K1_ZKP
     {MP_ROM_QSTR(MP_QSTR_bip340), MP_ROM_PTR(&mod_trezorcrypto_bip340_module)},
 #endif
-    {MP_ROM_QSTR(MP_QSTR_sha1), MP_ROM_PTR(&mod_trezorcrypto_Sha1_type)},
     {MP_ROM_QSTR(MP_QSTR_sha256), MP_ROM_PTR(&mod_trezorcrypto_Sha256_type)},
     {MP_ROM_QSTR(MP_QSTR_sha512), MP_ROM_PTR(&mod_trezorcrypto_Sha512_type)},
     {MP_ROM_QSTR(MP_QSTR_sha3_256),
@@ -141,8 +146,11 @@ STATIC const mp_rom_map_elem_t mp_module_trezorcrypto_globals_table[] = {
 #if USE_TROPIC
     {MP_ROM_QSTR(MP_QSTR_tropic), MP_ROM_PTR(&mod_trezorcrypto_tropic_module)},
 #endif
+#ifdef USE_MCU_ATTESTATION
+    {MP_ROM_QSTR(MP_QSTR_mcu), MP_ROM_PTR(&mod_trezorcrypto_mcu_module)},
+#endif
 };
-STATIC MP_DEFINE_CONST_DICT(mp_module_trezorcrypto_globals,
+static MP_DEFINE_CONST_DICT(mp_module_trezorcrypto_globals,
                             mp_module_trezorcrypto_globals_table);
 
 const mp_obj_module_t mp_module_trezorcrypto = {
@@ -151,18 +159,5 @@ const mp_obj_module_t mp_module_trezorcrypto = {
 };
 
 MP_REGISTER_MODULE(MP_QSTR_trezorcrypto, mp_module_trezorcrypto);
-
-#ifdef USE_SECP256K1_ZKP
-void secp256k1_default_illegal_callback_fn(const char *str, void *data) {
-  (void)data;
-  mp_raise_ValueError((mp_rom_error_text_t)str);
-  return;
-}
-
-void secp256k1_default_error_callback_fn(const char *str, void *data) {
-  (void)data;
-  error_shutdown(str);
-}
-#endif
 
 #endif  // MICROPY_PY_TREZORCRYPTO

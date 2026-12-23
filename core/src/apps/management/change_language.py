@@ -4,18 +4,17 @@ from trezor import TR, translations
 from trezor.wire import DataError, high_speed
 
 if TYPE_CHECKING:
-    from typing import Callable
+    from collections.abc import Callable
 
     from trezor.messages import ChangeLanguage, Success
     from trezor.ui import ProgressLayout
 
 
 async def change_language(msg: ChangeLanguage) -> Success:
-    from trezor import utils, workflow
+    from trezor import utils
     from trezor.messages import Success
     from trezor.ui.layouts.progress import progress
 
-    workflow.close_others()
     loader: ProgressLayout | None = None
 
     def report(value: int) -> None:
@@ -42,11 +41,9 @@ async def do_unset_language(
     await _require_confirm_change_language(None, silent_install, show_display)
 
     if current_header is not None:
-        report(0)
         translations.deinit()
         translations.erase()
         # translations.init() would be a no-op here
-        report(1000)
 
     await _show_success(silent_install, show_display)
 
@@ -65,6 +62,14 @@ async def do_change_language(
     if data_length > translations.area_bytesize():
         raise DataError("Translations too long")
 
+    # Loading all the data at once, so we can verify its fingerprint
+    # If we saved it gradually to the storage and only checked the fingerprint at the end
+    # (with the idea of deleting the data if the fingerprint does not match),
+    # attackers could still write some data into storage and then unplug the device.
+    # Note: it may raise MemoryError in case the heap is fragmented
+    # (so it's better to allocate it as early as possible).
+    blob = utils.empty_bytearray(data_length)
+
     # Getting and parsing the header
     header_data = await chunked.get_data_chunk(data_length, 0)
     try:
@@ -80,7 +85,7 @@ async def do_change_language(
     # Compare only (VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH):
     if len(header.version) != 4 or len(expected_version) != 4:
         raise DataError("Invalid version format")
-    if header.version[:3] != expected_version[:3]:
+    if not translations.version_matches_firmware(header.version, expected_version):
         raise DataError("Translations version mismatch")
 
     current_header = translations.TranslationsHeader.load_from_flash()
@@ -92,7 +97,9 @@ async def do_change_language(
         # if a blob is present, it can only be silently upgraded to expected_version
         silent_install = (
             current_header.language == header.language
-            and current_header.version != expected_version
+            and not translations.version_matches_firmware(
+                current_header.version, expected_version
+            )
         )
 
     # Confirm with user
@@ -100,13 +107,6 @@ async def do_change_language(
 
     # Initiate loader
     report(0)
-
-    # Loading all the data at once, so we can verify its fingerprint
-    # If we saved it gradually to the storage and only checked the fingerprint at the end
-    # (with the idea of deleting the data if the fingerprint does not match),
-    # attackers could still write some data into storage and then unplug the device.
-    # Note: it may raise MemoryError in case the heap is fragmented.
-    blob = utils.empty_bytearray(translations.area_bytesize())
 
     # Write the header
     blob.extend(header_data)
@@ -133,6 +133,29 @@ async def do_change_language(
     await _show_success(silent_install, show_display)
 
 
+def _language_name(lang_code: str) -> str:
+    # Match on the primary subtag only ("cs-CZ" -> "cs"), so that a regional
+    # variant still gets a readable name.
+    # Intentionally an if-chain, not a dict, to minimize heap usage.
+    primary = lang_code.split("-", 1)[0].lower()
+    if primary == "cs":
+        return TR.language__czech
+    if primary == "de":
+        return TR.language__german
+    if primary == "en":
+        return TR.language__english
+    if primary == "es":
+        return TR.language__spanish
+    if primary == "fr":
+        return TR.language__french
+    if primary == "id":
+        return TR.language__indonesian
+    if primary == "pt":
+        return TR.language__portuguese
+    # Language unknown to this firmware: fall back to the raw code.
+    return lang_code
+
+
 async def _require_confirm_change_language(
     header: translations.TranslationsHeader | None,
     silent_install: bool,
@@ -141,7 +164,7 @@ async def _require_confirm_change_language(
     from trezor.enums import ButtonRequestType
     from trezor.ui.layouts import confirm_action
 
-    lang = "en-US" if header is None else header.language
+    lang_code = "en-US" if header is None else header.language
 
     if not silent_install and show_display is False:
         # host requested silent change but we cannot do it
@@ -156,7 +179,7 @@ async def _require_confirm_change_language(
     await confirm_action(
         "set_language",
         TR.language__title,
-        description=TR.language__change_to_template.format(lang),
+        description=TR.language__change_to_template.format(_language_name(lang_code)),
         verb="OK",  # going for an international word, so it does not need translations
         br_code=ButtonRequestType.ProtectCall,
         prompt_screen=True,

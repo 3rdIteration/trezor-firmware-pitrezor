@@ -1,22 +1,15 @@
 use heapless::Vec;
 
-use crate::{
-    strutil::TString,
-    ui::{
-        component::{Component, Event, EventCtx, Label},
-        geometry::{Alignment, Insets, Offset, Rect},
-        shape,
-        shape::Renderer,
-        ui_firmware::MAX_WORD_QUIZ_ITEMS,
-    },
-};
-
-use super::super::{
-    component::{Button, ButtonMsg},
-    constant::SCREEN,
-    firmware::{Header, HeaderMsg},
-    theme,
-};
+use super::super::component::{Button, ButtonMsg};
+use super::super::constant::SCREEN;
+use super::super::firmware::{Header, HeaderMsg};
+use super::super::theme;
+use crate::strutil::TString;
+use crate::ui::component::{Component, Event, EventCtx, Label};
+use crate::ui::geometry::{Alignment, Insets, Offset, Rect};
+use crate::ui::shape;
+use crate::ui::shape::Renderer;
+use crate::ui::ui_firmware::MAX_WORD_QUIZ_ITEMS;
 
 pub struct SelectWordScreen {
     header: Header,
@@ -102,6 +95,7 @@ impl SelectWordButtons {
         for word in share_words_vec {
             unwrap!(buttons.push(
                 Button::with_text(word)
+                    .initially_enabled(!word.is_empty())
                     .styled(theme::button_select_word())
                     .with_radius(12)
                     .with_text_align(Alignment::Center),
@@ -111,11 +105,13 @@ impl SelectWordButtons {
     }
 
     fn render_separators<'s>(&'s self, target: &mut impl Renderer<'s>) {
-        for i in 1..self.buttons.len() {
-            let button = &self.buttons[i];
-            let button_prev = &self.buttons[i - 1];
+        for pair in self.buttons.windows(2) {
+            let should_render = pair
+                .iter()
+                .all(|button| button.is_enabled() && !button.is_pressed());
 
-            if !button.is_pressed() && !button_prev.is_pressed() {
+            if should_render {
+                let button = &pair[1];
                 let separator = Rect::from_top_left_and_size(
                     button
                         .area()
@@ -180,7 +176,8 @@ impl crate::trace::Trace for SelectWordScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::super::constant::SCREEN, *};
+    use super::super::super::constant::SCREEN;
+    use super::*;
 
     #[test]
     fn test_component_heights_fit_screen() {

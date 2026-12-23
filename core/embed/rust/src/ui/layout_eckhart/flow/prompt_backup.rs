@@ -1,28 +1,18 @@
-use crate::{
-    error,
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{
-            text::paragraphs::{Paragraph, ParagraphSource, Paragraphs},
-            ComponentExt,
-        },
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow,
-        },
-        geometry::{Direction, LinearPlacement},
-    },
+use super::super::component::Button;
+use super::super::firmware::{
+    ActionBar, Header, Hint, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu,
+    VerticalMenuScreen, VerticalMenuScreenMsg,
 };
-
-use super::super::{
-    component::Button,
-    firmware::{
-        ActionBar, Header, Hint, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu,
-        VerticalMenuScreen, VerticalMenuScreenMsg,
-    },
-    theme::{self, gradient::Gradient},
-};
+use super::super::theme::gradient::Gradient;
+use super::super::theme::{self};
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::text::paragraphs::{Paragraph, ParagraphSource, Paragraphs};
+use crate::ui::component::ComponentExt;
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow};
+use crate::ui::geometry::{Direction, LinearPlacement};
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub enum PromptBackup {
@@ -54,7 +44,7 @@ impl FlowController for PromptBackup {
     }
 }
 
-pub fn new_prompt_backup() -> Result<SwipeFlow, error::Error> {
+pub fn new_prompt_backup() -> Result<SwipeFlow, Error> {
     let title: TString = TR::backup__title_create_wallet_backup.into();
     let content: TString = TR::backup__it_should_be_backed_up.into();
 
@@ -113,7 +103,7 @@ pub fn new_prompt_backup() -> Result<SwipeFlow, error::Error> {
             TextScreenMsg::Cancelled => Some(FlowMsg::Cancelled),
         });
 
-    let mut res = SwipeFlow::new(&PromptBackup::Intro)?;
+    let mut res = SwipeFlow::new(&PromptBackup::Intro);
     res.add_page(&PromptBackup::Intro, content_intro)?
         .add_page(&PromptBackup::Menu, content_menu)?
         .add_page(&PromptBackup::SkipBackup, content_skip_intro)?;

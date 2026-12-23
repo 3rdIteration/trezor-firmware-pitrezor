@@ -63,7 +63,7 @@ secbool secret_verify_header(void) {
   return bootloader_locked;
 }
 
-static void secret_erase(void) {
+void secret_erase(void) {
   mpu_mode_t mpu_mode = mpu_reconfig(MPU_MODE_SECRET);
   ensure(flash_area_erase(&SECRET_AREA, NULL), "secret erase");
   mpu_restore(mpu_mode);
@@ -92,7 +92,7 @@ void secret_write_header(void) {
 secbool secret_write(const uint8_t* data, uint32_t offset, uint32_t len) {
   mpu_mode_t mpu_mode = mpu_reconfig(MPU_MODE_SECRET);
   ensure(flash_unlock_write(), "secret write");
-  for (int i = 0; i < len; i++) {
+  for (uint32_t i = 0; i < len; i++) {
     if (sectrue != flash_area_write_byte(&SECRET_AREA, offset + i, data[i])) {
       ensure(flash_lock_write(), "secret write");
       mpu_restore(mpu_mode);
@@ -129,7 +129,7 @@ static secbool secret_wiped(void) {
 
   mpu_mode_t mpu_mode = mpu_reconfig(MPU_MODE_SECRET);
 
-  for (int i = 0; i < size; i += 4) {
+  for (uint32_t i = 0; i < size; i += 4) {
     uint32_t* addr = (uint32_t*)flash_area_get_address(&SECRET_AREA, i, 4);
     if (addr == NULL) {
       wiped = secfalse;
@@ -185,6 +185,8 @@ secbool secret_key_writable(uint8_t slot) {
 }
 
 #endif
+
+void secret_reset(void) {}
 
 void secret_prepare_fw(secbool allow_run_with_secret,
                        secbool allow_provisioning_access) {

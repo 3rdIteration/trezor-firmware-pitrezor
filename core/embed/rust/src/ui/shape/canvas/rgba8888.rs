@@ -1,19 +1,11 @@
-use crate::{
-    error::Error,
-    trezorhal::bitblt::{BitBltCopy, BitBltFill},
-    ui::{
-        display::Color,
-        geometry::{Offset, Point, Rect},
-    },
-};
-
-use super::{
-    super::{Bitmap, BitmapFormat, BitmapView},
-    BasicCanvas, Canvas, CanvasBuilder, Viewport,
-};
-
 #[cfg(feature = "ui_blurring")]
 use super::super::DrawingCache;
+use super::super::{Bitmap, BitmapFormat, BitmapView};
+use super::{BasicCanvas, Canvas, CanvasBuilder, Viewport};
+use crate::trezorhal::bitblt::{BitBltCopy, BitBltFill};
+use crate::ui::display::Color;
+use crate::ui::geometry::{Offset, Point, Rect};
+use crate::ui::UIError;
 
 /// A struct representing 32-bit (RGBA8888) color canvas
 pub struct Rgba8888Canvas<'a> {
@@ -33,7 +25,7 @@ impl<'a> Rgba8888Canvas<'a> {
         stride: Option<usize>,
         min_height: Option<i16>,
         buff: &'a mut [u8],
-    ) -> Result<Self, Error> {
+    ) -> Result<Self, UIError> {
         let bitmap = Bitmap::new_mut(BitmapFormat::RGBA8888, stride, size, min_height, buff)?;
         let viewport = Viewport::from_size(bitmap.size());
         Ok(Self { bitmap, viewport })
@@ -88,7 +80,7 @@ impl<'a> CanvasBuilder<'a> for Rgba8888Canvas<'a> {
 }
 
 impl<'a> Canvas for Rgba8888Canvas<'a> {
-    fn view(&self) -> BitmapView {
+    fn view(&self) -> BitmapView<'_> {
         BitmapView::new(&self.bitmap)
     }
 
@@ -111,16 +103,16 @@ impl<'a> Canvas for Rgba8888Canvas<'a> {
                 let bg_g = ((bg & 0x0000FF00) >> 8) as u16;
                 let bg_b = (bg & 0x000000FF) as u16;
 
-                let fg_r = color.r() as u16;
-                let fg_g = color.g() as u16;
-                let fg_b = color.b() as u16;
+                let fg_r = u16::from(color.r());
+                let fg_g = u16::from(color.g());
+                let fg_b = u16::from(color.b());
 
-                let fg_mul = alpha as u16;
-                let bg_mul = (255 - alpha) as u16;
+                let fg_mul = u16::from(alpha);
+                let bg_mul = u16::from(255 - alpha);
 
-                let r = ((fg_r * fg_mul + bg_r * bg_mul) / 255) as u32;
-                let g = ((fg_g * fg_mul + bg_g * bg_mul) / 255) as u32;
-                let b = ((fg_b * fg_mul + bg_b * bg_mul) / 255) as u32;
+                let r = u32::from((fg_r * fg_mul + bg_r * bg_mul) / 255);
+                let g = u32::from((fg_g * fg_mul + bg_g * bg_mul) / 255);
+                let b = u32::from((fg_b * fg_mul + bg_b * bg_mul) / 255);
 
                 row[pt.x as usize] = (0xFF << 24) | (r << 16) | (g << 8) | b;
             }

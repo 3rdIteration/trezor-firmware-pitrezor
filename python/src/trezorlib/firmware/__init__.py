@@ -32,6 +32,8 @@ if True:
     from .consts import *  # noqa: F401, F403
     from .core import *  # noqa: F401, F403
     from .legacy import *  # noqa: F401, F403
+    from .nrf import *  # noqa: F401, F403
+    from .sanity_struct import *  # noqa: F401, F403
     from .secmon import *  # noqa: F401, F403
     from .util import (  # noqa: F401
         FirmwareIntegrityError,
@@ -43,11 +45,9 @@ if True:
 if t.TYPE_CHECKING:
     from ..client import Session
 
-    T = t.TypeVar("T", bound="FirmwareType")
-
     class FirmwareType(Protocol):
         @classmethod
-        def parse(cls: type[T], data: bytes) -> T: ...
+        def parse(cls, data: bytes) -> FirmwareType: ...
 
         def verify(self, dev_keys: bool = False) -> None: ...
 

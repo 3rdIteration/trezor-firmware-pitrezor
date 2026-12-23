@@ -50,13 +50,13 @@ def _validate_homescreen(homescreen: AnyBytes) -> None:
 
 async def apply_settings(msg: ApplySettings) -> Success:
     from trezor.messages import Success
-    from trezor.wire import NotInitialized, ProcessError
+    from trezor.wire import ProcessError
 
     from apps.common import safety_checks
     from apps.common.lock_manager import reload_settings_from_storage
+    from apps.common.seed import raise_if_not_initialized
 
-    if not storage_device.is_initialized():
-        raise NotInitialized("Device is not initialized")
+    raise_if_not_initialized()
 
     homescreen = msg.homescreen  # local_cache_attribute
     homescreen_length = msg.homescreen_length  # local_cache_attribute
@@ -98,10 +98,7 @@ async def apply_settings(msg: ApplySettings) -> Success:
     if homescreen is not None:
         _validate_homescreen(homescreen)
         await _require_confirm_change_homescreen(homescreen)
-        try:
-            storage_device.set_homescreen(homescreen)
-        except ValueError:
-            raise DataError("Invalid homescreen")
+        storage_device.set_homescreen(homescreen)
 
     if label is not None:
         if len(label) > storage_device.LABEL_MAXLENGTH:
@@ -218,8 +215,7 @@ async def _require_confirm_change_display_rotation(rotation: DisplayRotation) ->
         "set_rotation",
         TR.rotation__title_change,
         subtitle=TR.words__settings,
-        description=TR.rotation__change_template,
-        description_param=label,
+        description=TR.rotation__change_template.format(label),
         br_code=BRT_PROTECT_CALL,
         prompt_screen=True,
     )
@@ -228,18 +224,10 @@ async def _require_confirm_change_display_rotation(rotation: DisplayRotation) ->
 async def _require_confirm_change_autolock_delay(delay_ms: int) -> None:
     from trezor.strings import format_duration_ms
 
-    unit_plurals = {
-        "millisecond": TR.plurals__lock_after_x_milliseconds,
-        "second": TR.plurals__lock_after_x_seconds,
-        "minute": TR.plurals__lock_after_x_minutes,
-        "hour": TR.plurals__lock_after_x_hours,
-    }
-
     await confirm_action(
         "set_autolock_delay",
         TR.auto_lock__title,
-        description=TR.auto_lock__change_template,
-        description_param=format_duration_ms(delay_ms, unit_plurals),
+        description=TR.auto_lock__change_template.format(format_duration_ms(delay_ms)),
         br_code=BRT_PROTECT_CALL,
         prompt_screen=True,
     )
@@ -287,6 +275,8 @@ async def _require_confirm_experimental_features(enable: bool) -> None:
             reverse=True,
             br_code=BRT_PROTECT_CALL,
             prompt_screen=True,
+            hold=True,
+            danger=True,
         )
 
 

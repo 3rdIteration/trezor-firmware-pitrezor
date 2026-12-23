@@ -46,7 +46,6 @@ on one page here.
     crypto             Miscellaneous cryptography features.
     debug              Miscellaneous debug features.
     device             Device management commands - setup, recover seed, wipe, etc.
-    eos                EOS commands.
     ethereum           Ethereum commands.
     evolu              Evolu commands.
     fido               FIDO2, U2F and WebAuthN management commands.
@@ -55,7 +54,6 @@ on one page here.
     get-session        Get a session ID for subsequent commands.
     list               List connected Trezor devices.
     monero             Monero commands.
-    nem                NEM commands.
     nostr              Nostr commands.
     ping               Send ping message.
     ripple             Ripple commands.
@@ -63,7 +61,6 @@ on one page here.
     solana             Solana commands.
     stellar            Stellar commands.
     telemetry          Telemetry commands.
-    tezos              Tezos commands.
     tron               Tron commands.
     usb-reset          Perform USB reset on stuck devices.
     version            Show version of trezorctl/trezorlib.
@@ -197,6 +194,7 @@ Miscellaneous debug features.
     optiga-set-sec-max  Set Optiga's security event counter to maximum.
     prodtest-t1         Perform a prodtest on Model One.
     record              Record screen changes into a specified directory.
+    set-battery-state   Set emulated battery/power state (emulator only).
     set-log-filter      Set logging filter string.
 
 Device management commands - setup, recover seed, wipe, etc.
@@ -230,26 +228,6 @@ Device management commands - setup, recover seed, wipe, etc.
     unlock-bootloader     Unlocks bootloader.
     wipe                  Reset device to factory defaults and remove all private data.
 
-EOS commands.
-~~~~~~~~~~~~~
-
-.. code::
-
-  trezorctl eos --help
-
-.. code::
-
-  Usage: trezorctl eos [OPTIONS] COMMAND [ARGS]...
-
-    EOS commands.
-
-  Options:
-    --help  Show this message and exit.
-
-  Commands:
-    get-public-key    Get Eos public key in base58 encoding.
-    sign-transaction  Sign EOS transaction.
-
 Ethereum commands.
 ~~~~~~~~~~~~~~~~~~
 
@@ -271,17 +249,17 @@ Ethereum commands.
     - HTTP or HTTPS URL
     - path to local directory
     - path to local tar archive
-    
 
-    For debugging purposes, it is possible to force use a specific network and token definition by
-    using the `--network` and `--token` options. These options accept either a path to a file with a
-    binary blob, or a hex-encoded string.
+    For debugging purposes, it is possible to force use a specific network, token or contract
+    descriptor definition by using the `--network`, `--token` and `--display-format` options. These
+    options accept either a path to a file with a binary blob, or a hex-encoded string.
 
   Options:
     -d, --definitions TEXT  Source for Ethereum definition blobs.
     -a, --auto-definitions  Automatically download required definitions from trezor.io
     --network TEXT          Network definition blob.
     --token TEXT            Token definition blob.
+    --display-format TEXT   ERC-7730 clear-signing contract descriptor blob.
     --help                  Show this message and exit.
 
   Commands:
@@ -312,6 +290,7 @@ Evolu commands.
   Commands:
     get-delegated-identity-key  Request the delegated identity key of this device.
     get-node                    Return the SLIP-21 node for Evolu.
+    index-management            Read the rotation index for the delegated identity key.
     sign-registration-request   Sign a registration request for this device to be registered at...
 
 FIDO2, U2F and WebAuthN management commands.
@@ -375,26 +354,6 @@ Monero commands.
   Commands:
     get-address    Get Monero address for specified path.
     get-watch-key  Get Monero watch key for specified path.
-
-NEM commands.
-~~~~~~~~~~~~~
-
-.. code::
-
-  trezorctl nem --help
-
-.. code::
-
-  Usage: trezorctl nem [OPTIONS] COMMAND [ARGS]...
-
-    NEM commands.
-
-  Options:
-    --help  Show this message and exit.
-
-  Commands:
-    get-address  Get NEM address for specified path.
-    sign-tx      Sign (and optionally broadcast) NEM transaction.
 
 Nostr commands.
 ~~~~~~~~~~~~~~~
@@ -486,7 +445,9 @@ Solana commands.
   Commands:
     get-address     Get Solana address.
     get-public-key  Get Solana public key.
+    sign-message    Sign a Solana off-chain message.
     sign-tx         Sign Solana transaction.
+    verify-message  Verify a signed Solana off-chain message.
 
 Stellar commands.
 ~~~~~~~~~~~~~~~~~
@@ -505,8 +466,9 @@ Stellar commands.
     --help  Show this message and exit.
 
   Commands:
-    get-address       Get Stellar public address.
-    sign-transaction  Sign a base64-encoded transaction envelope.
+    get-address                 Get Stellar public address.
+    sign-soroban-authorization  Sign a base64-encoded Soroban authorization entry.
+    sign-transaction            Sign a base64-encoded transaction envelope.
 
 Telemetry commands.
 ~~~~~~~~~~~~~~~~~~~
@@ -526,27 +488,6 @@ Telemetry commands.
 
   Commands:
     get  Read telemetry data from the device.
-
-Tezos commands.
-~~~~~~~~~~~~~~~
-
-.. code::
-
-  trezorctl tezos --help
-
-.. code::
-
-  Usage: trezorctl tezos [OPTIONS] COMMAND [ARGS]...
-
-    Tezos commands.
-
-  Options:
-    --help  Show this message and exit.
-
-  Commands:
-    get-address     Get Tezos address for specified path.
-    get-public-key  Get Tezos public key.
-    sign-tx         Sign Tezos transaction.
 
 Tron commands.
 ~~~~~~~~~~~~~~

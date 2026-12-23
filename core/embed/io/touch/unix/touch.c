@@ -21,6 +21,7 @@
 #include <trezor_rtl.h>
 
 #include <io/touch.h>
+#include <io/unix/sdl_display.h>
 #include <sys/systick.h>
 #include <sys/unix/sdl_event.h>
 
@@ -57,7 +58,7 @@ typedef struct {
   int swipe_start_y;
   int swipe_end_x;
   int swipe_end_y;
-  int swipe_key;
+  SDL_Keycode swipe_key;
 
   // Last event not yet read
   uint32_t last_event;
@@ -69,6 +70,12 @@ static touch_driver_t g_touch_driver = {
     .initialized = secfalse,
 };
 
+#if defined(USE_SUSPEND) && defined(USE_TOUCH_WAKEUP)
+// Whether touch wakeup during suspend is enabled.
+// Kept outside the driver struct so it survives touch_deinit() memset.
+static secbool g_touch_wakeup_enabled = sectrue;
+#endif  // USE_SUSPEND && USE_TOUCH_WAKEUP
+
 static bool is_inside_display(int x, int y) {
   return x >= sdl_touch_offset_x && y >= sdl_touch_offset_y &&
          x - sdl_touch_offset_x < sdl_display_res_x &&
@@ -76,35 +83,43 @@ static bool is_inside_display(int x, int y) {
 }
 
 static void handle_mouse_events(touch_driver_t* drv, SDL_Event* event) {
-  bool inside_display = is_inside_display(event->button.x, event->button.y);
+  int event_x;
+  int event_y;
+  if (event->type == SDL_EVENT_MOUSE_MOTION) {
+    sdl_display_window_to_display(event->motion.x, event->motion.y, &event_x,
+                                  &event_y);
+  } else {
+    sdl_display_window_to_display(event->button.x, event->button.y, &event_x,
+                                  &event_y);
+  }
+  bool inside_display = is_inside_display(event_x, event_y);
 
   switch (event->type) {
-    case SDL_MOUSEBUTTONDOWN:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
       if (inside_display) {
-        int x = event->button.x - sdl_touch_offset_x;
-        int y = event->button.y - sdl_touch_offset_y;
+        int x = event_x - sdl_touch_offset_x;
+        int y = event_y - sdl_touch_offset_y;
         drv->last_event = TOUCH_START | touch_pack_xy(x, y);
         drv->state = MOUSE_DOWN_INSIDE;
       }
       break;
 
-    case SDL_MOUSEBUTTONUP:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
       if (drv->state != IDLE) {
-        int x = inside_display ? event->button.x - sdl_touch_offset_x
+        int x = inside_display ? event_x - sdl_touch_offset_x
                                : touch_unpack_x(drv->last_event);
-        int y = inside_display ? event->button.y - sdl_touch_offset_y
+        int y = inside_display ? event_y - sdl_touch_offset_y
                                : touch_unpack_y(drv->last_event);
-        ;
         drv->last_event = TOUCH_END | touch_pack_xy(x, y);
         drv->state = IDLE;
       }
       break;
 
-    case SDL_MOUSEMOTION:
+    case SDL_EVENT_MOUSE_MOTION:
       if (drv->state != IDLE) {
         if (inside_display) {
-          int x = event->motion.x - sdl_touch_offset_x;
-          int y = event->motion.y - sdl_touch_offset_y;
+          int x = event_x - sdl_touch_offset_x;
+          int y = event_y - sdl_touch_offset_y;
           // simulate TOUCH_START if pressed in mouse returned on visible area
           if (drv->state == MOUSE_DOWN_OUTSIDE) {
             drv->last_event = TOUCH_START | touch_pack_xy(x, y);
@@ -129,9 +144,9 @@ static void handle_mouse_events(touch_driver_t* drv, SDL_Event* event) {
 static void handle_button_events(touch_driver_t* drv, SDL_Event* event) {
   // Handle arrow buttons to trigger a scroll movement by set length in the
   // direction of the button
-  if (event->type == SDL_KEYDOWN && !event->key.repeat) {
+  if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
     if (drv->state != BUTTON_SWIPE_INITIATED) {
-      switch (event->key.keysym.sym) {
+      switch (event->key.key) {
         case SDLK_LEFT:
           drv->swipe_start_x = _btn_swipe_begin;
           drv->swipe_start_y = sdl_display_res_y / 2;
@@ -163,14 +178,14 @@ static void handle_button_events(touch_driver_t* drv, SDL_Event* event) {
       }
 
       if (drv->state == BUTTON_SWIPE_INITIATED) {
-        drv->swipe_key = event->key.keysym.sym;
+        drv->swipe_key = event->key.key;
         drv->swipe_time = systick_ms();
         drv->last_event =
             TOUCH_START | touch_pack_xy(drv->swipe_start_x, drv->swipe_start_y);
       }
     }
-  } else if (event->type == SDL_KEYUP &&
-             event->key.keysym.sym == drv->swipe_key) {
+  } else if (event->type == SDL_EVENT_KEY_UP &&
+             event->key.key == drv->swipe_key) {
     if (drv->state == BUTTON_SWIPE_INITIATED) {
       drv->last_event =
           TOUCH_END | touch_pack_xy(drv->swipe_end_x, drv->swipe_end_y);
@@ -230,6 +245,27 @@ void touch_deinit(void) {
 void touch_power_set(bool on) {
   // Not implemented on the emulator
 }
+
+#ifdef USE_SUSPEND
+void touch_suspend(void) {
+  // Not implemented on the emulator
+}
+
+void touch_resume(void) {
+  // Not implemented on the emulator
+}
+
+#ifdef USE_TOUCH_WAKEUP
+void touch_wakeup_set_enabled(bool enabled) {
+  g_touch_wakeup_enabled = (enabled ? sectrue : secfalse);
+}
+
+bool touch_wakeup_get_enabled(void) {
+  return (sectrue == g_touch_wakeup_enabled);
+}
+#endif  // USE_TOUCH_WAKEUP
+
+#endif  // USE_SUSPEND
 
 secbool touch_ready(void) {
   touch_driver_t* drv = &g_touch_driver;

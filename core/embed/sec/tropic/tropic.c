@@ -23,12 +23,23 @@
 #include <sec/rng_strong.h>
 #include <sec/secret_keys.h>
 #include <sec/tropic.h>
+#include <sys/rng_use_flags.h>
 #include <sys/systick.h>
 
+#include "bignum.h"
 #include "hmac.h"
 
 #include <libtropic.h>
 #include <libtropic/cal/trezor_crypto/libtropic_trezor_crypto.h>
+#include <lt_l3_process.h>
+
+#ifdef SECURE_MODE
+// These define non-static arrays, so this must remain the only translation
+// unit in any binary that includes them.
+// libtropic's `fw_CPU*` symbols hold the RISC-V FW.
+#include "fw_CPU.h"
+#include "fw_SPECT.h"
+#endif
 
 #ifdef TREZOR_EMULATOR
 #include <arpa/inet.h>
@@ -39,10 +50,40 @@
 #include "ed25519-donna/ed25519.h"
 #include "memzero.h"
 
-#ifdef SECURE_MODE
+#ifdef USE_TROPIC_LOGGING
+#include <rtl/printf.h>
 
-// Maximum time to wait for Tropic to boot. Chosen arbitrarily.
-#define TROPIC_BOOT_TIMEOUT_MS 1000
+#ifdef TREZOR_EMULATOR
+
+void tropic_set_log_sink(cli_t *cli) { (void)cli; }
+
+#else   // !TREZOR_EMULATOR
+
+// CLI for libtropic's log output; non-NULL only while a caller has armed it.
+static cli_t *g_lt_log_cli = NULL;
+
+void tropic_set_log_sink(cli_t *cli) { g_lt_log_cli = cli; }
+
+// Log sink called by libtropic's `LT_LOG_*()` macros. On the
+// emulator the libtropic POSIX port provides its own implementation.
+int lt_port_log(const char *format, ...) {
+  if (g_lt_log_cli == NULL) {
+    return 0;
+  }
+
+  char line[128] = {0};
+  va_list args = {0};
+  va_start(args, format);
+  int len = vsnprintf_(line, sizeof(line), format, args);
+  va_end(args);
+  line[strcspn(line, "\n")] = '\0';
+  cli_trace(g_lt_log_cli, "%s", line);
+  return len;
+}
+#endif  // TREZOR_EMULATOR
+#endif  // USE_TROPIC_LOGGING
+
+#ifdef SECURE_MODE
 
 // KEK masks used in PIN verification
 #define TROPIC_KEK_MASKS_PRIVILEGED_SLOT 128
@@ -62,6 +103,77 @@
 #define TROPIC_CHANGE_COUNTER_SLOT TR01_MCOUNTER_INDEX_4
 #define TROPIC_CHANGE_COUNTER_SLOT_MAX_VALUE 0xfffffffe
 
+static const uint8_t TROPIC_BATCHES_V1[][LT_MEMBER_SIZE(
+    lt_chip_id_t, batch_id)] = {{0x19, 0x07, 0x11, 0x11, 0x07},
+                                {0x19, 0x07, 0x1f, 0x0a, 0x04},
+                                {0x19, 0x08, 0x0b, 0x10, 0x09},
+                                {0x19, 0x04, 0x09, 0x0c, 0x07}};
+// {0x19, 0x08, 0x13, 0x09, 0x2c},
+// {0x19, 0x09, 0x10, 0x0b, 0x04}, {0x19, 0x0a, 0x08, 0x10, 0x10},
+// {0x19, 0x0a, 0x1f, 0x0f, 0x2c}, {0x19, 0x0c, 0x03, 0x0d, 0x38},
+// };
+
+// How long we wait after `tropic_deinit()` before calling `tropic_init()`
+// again.
+#define TROPIC_RESTART_DELAY_MS 10
+
+#define TROPIC_FW_UPDATE_MAX_ATTEMPTS 3
+
+// clang-format off
+// Temporary address table for config objects, ordered to match lt_config_t.obj[].
+// Using a local const table instead of `cfg_desc_table` from libtropic because including
+// that breaks the build due to RAM overflow.
+// Will get removed once the libtropic table is made const.
+// https://github.com/trezor/trezor-firmware/pull/6816#discussion_r3248307252
+static const enum lt_config_obj_addr_t TROPIC_CONFIG_ADDRS[LT_CONFIG_OBJ_CNT] = {
+    TR01_CFG_START_UP_ADDR,
+    TR01_CFG_SENSORS_ADDR,
+    TR01_CFG_DEBUG_ADDR,
+    TR01_CFG_GPO_ADDR,
+    TR01_CFG_SLEEP_MODE_ADDR,
+    TR01_CFG_UAP_PAIRING_KEY_WRITE_ADDR,
+    TR01_CFG_UAP_PAIRING_KEY_READ_ADDR,
+    TR01_CFG_UAP_PAIRING_KEY_INVALIDATE_ADDR,
+    TR01_CFG_UAP_R_CONFIG_WRITE_ERASE_ADDR,
+    TR01_CFG_UAP_R_CONFIG_READ_ADDR,
+    TR01_CFG_UAP_I_CONFIG_WRITE_ADDR,
+    TR01_CFG_UAP_I_CONFIG_READ_ADDR,
+    TR01_CFG_UAP_PING_ADDR,
+    TR01_CFG_UAP_R_MEM_DATA_WRITE_ADDR,
+    TR01_CFG_UAP_R_MEM_DATA_READ_ADDR,
+    TR01_CFG_UAP_R_MEM_DATA_ERASE_ADDR,
+    TR01_CFG_UAP_RANDOM_VALUE_GET_ADDR,
+    TR01_CFG_UAP_ECC_KEY_GENERATE_ADDR,
+    TR01_CFG_UAP_ECC_KEY_STORE_ADDR,
+    TR01_CFG_UAP_ECC_KEY_READ_ADDR,
+    TR01_CFG_UAP_ECC_KEY_ERASE_ADDR,
+    TR01_CFG_UAP_ECDSA_SIGN_ADDR,
+    TR01_CFG_UAP_EDDSA_SIGN_ADDR,
+    TR01_CFG_UAP_MCOUNTER_INIT_ADDR,
+    TR01_CFG_UAP_MCOUNTER_GET_ADDR,
+    TR01_CFG_UAP_MCOUNTER_UPDATE_ADDR,
+    TR01_CFG_UAP_MAC_AND_DESTROY_ADDR,
+};
+// clang-format on
+
+typedef struct {
+  bool has_value;
+  uint32_t value;
+} optional_u32_t;
+
+typedef enum {
+  TROPIC_R_CONFIG_WRITE_IF_TOO_LOOSE,
+  TROPIC_R_CONFIG_WRITE_ALWAYS,
+} tropic_r_config_write_mode_t;
+
+typedef enum {
+  TROPIC_CONFIG_STRICTNESS_INVALID,
+  TROPIC_CONFIG_STRICTNESS_EQUAL,
+  TROPIC_CONFIG_STRICTNESS_FIRST_STRICTER,
+  TROPIC_CONFIG_STRICTNESS_SECOND_STRICTER,
+  TROPIC_CONFIG_STRICTNESS_INCOMPARABLE,
+} tropic_config_strictness_t;
+
 #ifdef TREZOR_EMULATOR
 #define TROPIC_RETRY_COMMAND(command) command
 #else
@@ -70,7 +182,7 @@
 bool tropic_session_start(void);
 
 static bool is_retryable(lt_ret_t ret) {
-  return ret == LT_L1_CHIP_ALARM_MODE || ret == LT_L1_SPI_ERROR ||
+  return ret == LT_L1_CHIP_ALARM_MODE || ret == LT_HAL_ERROR ||
          ret == LT_L2_IN_CRC_ERR || ret == LT_L2_CRC_ERR;
 }
 
@@ -89,10 +201,9 @@ static bool is_retryable(lt_ret_t ret) {
       if (!is_retryable(TROPIC_RETRY_COMMAND_res)) {                      \
         break;                                                            \
       }                                                                   \
-      tropic01_reset();                                                   \
-      tropic_deinit();                                                    \
-      tropic_init();                                                      \
-      tropic_wait_for_ready(NULL);                                        \
+      if (!tropic_restart()) {                                            \
+        break;                                                            \
+      }                                                                   \
       if (TROPIC_RETRY_COMMAND_session_started) {                         \
         if (tropic_custom_session_start(                                  \
                 NULL, TROPIC_RETRY_COMMAND_pairing_key_index) != LT_OK) { \
@@ -108,7 +219,6 @@ static bool is_retryable(lt_ret_t ret) {
 typedef struct {
   bool initialized;
   bool session_started;
-  bool chip_ready;
   lt_pkey_index_t pairing_key_index;  // This field is valid only if
                                       // session_started is true.
   lt_handle_t handle;
@@ -127,21 +237,19 @@ static size_t tropic_cert_chain_length = 0;
 static curve25519_key tropic_public_cached = {0};
 
 // If `TREZOR_PRODTEST` is not defined, the `cli` argument is ignored.
-static bool cache_tropic_cert_chain(cli_t *cli) {
+static bool cache_tropic_cert_chain(cli_t *cli, lt_handle_t *tropic_handle) {
   if (tropic_cert_chain_length > 0) {
     return true;
   }
 
-  struct lt_cert_store_t cert_store = {0};
+  lt_cert_store_t cert_store = {0};
   for (size_t i = 0; i < LT_NUM_CERTIFICATES; i++) {
     cert_store.certs[i] =
         &tropic_cert_chain[i * TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE];
     cert_store.buf_len[i] = TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE;
   }
 
-  lt_ret_t ret = LT_FAIL;
-
-  ret = lt_get_info_cert_store(&g_tropic_driver.handle, &cert_store);
+  lt_ret_t ret = lt_get_info_cert_store(tropic_handle, &cert_store);
   if (ret != LT_OK) {
 #if TREZOR_PRODTEST
     if (cli) {
@@ -177,17 +285,19 @@ static bool cache_tropic_cert_chain(cli_t *cli) {
   return true;
 }
 
-bool tropic_get_pubkey(cli_t *cli, curve25519_key pubkey) {
-  if (!cache_tropic_cert_chain(cli)) {
+bool tropic_get_pubkey(cli_t *cli, lt_handle_t *tropic_handle,
+                       curve25519_key pubkey) {
+  if (!cache_tropic_cert_chain(cli, tropic_handle)) {
     return false;
   }
   memcpy(pubkey, tropic_public_cached, sizeof(curve25519_key));
   return true;
 }
 
-bool tropic_get_cert_chain_ptr(cli_t *cli, uint8_t const **cert_chain,
+bool tropic_get_cert_chain_ptr(cli_t *cli, lt_handle_t *tropic_handle,
+                               uint8_t const **cert_chain,
                                size_t *cert_chain_length) {
-  if (!cache_tropic_cert_chain(cli)) {
+  if (!cache_tropic_cert_chain(cli, tropic_handle)) {
     return false;
   }
   *cert_chain = tropic_cert_chain;
@@ -197,41 +307,6 @@ bool tropic_get_cert_chain_ptr(cli_t *cli, uint8_t const **cert_chain,
 
 #endif  // !PRODUCTION || defined(TREZOR_PRODTEST)
 
-// If `TREZOR_PRODTEST` is not defined, the `cli` argument is ignored.
-bool tropic_wait_for_ready(cli_t *cli) {
-  tropic_driver_t *drv = &g_tropic_driver;
-
-  if (!drv->initialized) {
-#if TREZOR_PRODTEST
-    if (cli) {
-      cli_trace(cli, "Tropic driver is not initialized");
-    }
-#endif
-    return false;
-  }
-
-  if (drv->chip_ready) {
-    return true;
-  }
-
-  // Wait for Tropic to boot before issuing any session commands.
-  uint32_t boot_start_ms = hal_ticks_ms();
-  while (hal_ticks_ms() - boot_start_ms < TROPIC_BOOT_TIMEOUT_MS) {
-    uint8_t ver[TR01_L2_GET_INFO_RISCV_FW_SIZE] = {0};
-    if (lt_get_info_riscv_fw_ver(&drv->handle, ver) != LT_L1_CHIP_BUSY) {
-      drv->chip_ready = true;
-      return true;
-    }
-  }
-
-#if TREZOR_PRODTEST
-  if (cli) {
-    cli_trace(cli, "Tropic is busy");
-  }
-#endif
-  return false;
-}
-
 lt_ret_t tropic_session_invalidate(void) {
   lt_ret_t ret = lt_session_abort(&g_tropic_driver.handle);
   if (ret != LT_OK) {
@@ -239,6 +314,25 @@ lt_ret_t tropic_session_invalidate(void) {
   }
   g_tropic_driver.session_started = false;
   return LT_OK;
+}
+
+void tropic_session_forget(void) {
+  tropic_driver_t *drv = &g_tropic_driver;
+  lt_l3_invalidate_host_session_data(&drv->handle.l3);
+  drv->session_started = false;
+}
+
+static bool tropic_restart(void) {
+#ifdef TREZOR_EMULATOR
+  lt_ret_t ret = lt_reboot(&g_tropic_driver.handle, TR01_REBOOT);
+  tropic_session_forget();
+  return ret == LT_OK;
+
+#else
+  tropic_deinit();
+  systick_delay_ms(TROPIC_RESTART_DELAY_MS);
+  return tropic_init(NULL) == LT_OK;
+#endif
 }
 
 // If `TREZOR_PRODTEST` is not defined, the `cli` argument is ignored.
@@ -292,7 +386,7 @@ lt_ret_t tropic_custom_session_start(cli_t *cli,
   if (secret_key_tropic_public(tropic_public) != sectrue) {
 #if !PRODUCTION || defined(TREZOR_PRODTEST)
     if (pairing_key_index != TROPIC_FACTORY_PAIRING_KEY_SLOT ||
-        !tropic_get_pubkey(cli, tropic_public))
+        !tropic_get_pubkey(cli, &drv->handle, tropic_public))
 #endif
     {
 #ifdef TREZOR_PRODTEST
@@ -305,8 +399,6 @@ lt_ret_t tropic_custom_session_start(cli_t *cli,
       goto cleanup;
     }
   }
-
-  tropic_wait_for_ready(cli);
 
   ret = TROPIC_RETRY_COMMAND(lt_session_start(&drv->handle, tropic_public,
                                               pairing_key_index, trezor_private,
@@ -340,11 +432,11 @@ bool tropic_session_start(void) {
     return true;
   }
 
-#ifndef TREZOR_EMULATOR
   if (tropic_custom_session_start(NULL, TROPIC_PRIVILEGED_PAIRING_KEY_SLOT) ==
       LT_OK) {
     return true;
   }
+#ifndef TREZOR_EMULATOR
   if (tropic_custom_session_start(NULL, TROPIC_UNPRIVILEGED_PAIRING_KEY_SLOT) ==
       LT_OK) {
     return true;
@@ -362,7 +454,7 @@ bool tropic_session_start(void) {
 
 void tropic_session_start_time(uint32_t *time_ms) {
   if (!g_tropic_driver.session_started) {
-    *time_ms += 210;
+    *time_ms += 204;
   }
 }
 
@@ -376,6 +468,18 @@ lt_ret_t lt_r_mem_data_erase_retry(lt_handle_t *tropic_handle,
   return TROPIC_RETRY_COMMAND(lt_r_mem_data_erase(tropic_handle, udata_slot));
 }
 
+static lt_ret_t lt_r_mem_data_erase_write(lt_handle_t *h,
+                                          const uint16_t udata_slot,
+                                          const uint8_t *data,
+                                          const uint16_t size) {
+  lt_ret_t ret = lt_r_mem_data_erase(h, udata_slot);
+  if (ret != LT_OK) {
+    return ret;
+  }
+
+  return lt_r_mem_data_write(h, udata_slot, data, size);
+}
+
 lt_ret_t lt_mac_and_destroy_retry(lt_handle_t *tropic_handle,
                                   const lt_mac_and_destroy_slot_t slot,
                                   const uint8_t *data_out, uint8_t *data_in) {
@@ -384,24 +488,63 @@ lt_ret_t lt_mac_and_destroy_retry(lt_handle_t *tropic_handle,
 }
 
 lt_ret_t lt_read_whole_R_config_retry(lt_handle_t *tropic_handle,
-                                      struct lt_config_t *config) {
-  return TROPIC_RETRY_COMMAND(lt_read_whole_R_config(tropic_handle, config));
+                                      lt_config_t *config) {
+  if (tropic_handle == NULL || config == NULL) {
+    return LT_PARAM_ERR;
+  }
+
+  // We cannot simply use lt_read_whole_R_config() because it pulls the
+  // cfg_desc_table and causes RAM overflow.
+  // TODO: once the cfg_desc_table is made const and can be pulled without RAM
+  // overflow, switch to using lt_read_whole_R_config() instead of this
+  // implementation.
+  for (size_t i = 0; i < LT_CONFIG_OBJ_CNT; i++) {
+    lt_ret_t ret = TROPIC_RETRY_COMMAND(lt_r_config_read(
+        tropic_handle, TROPIC_CONFIG_ADDRS[i], &config->obj[i]));
+    if (ret != LT_OK) {
+      return ret;
+    }
+  }
+
+  return LT_OK;
+}
+
+lt_ret_t lt_read_whole_I_config_retry(lt_handle_t *tropic_handle,
+                                      lt_config_t *config) {
+  if (tropic_handle == NULL || config == NULL) {
+    return LT_PARAM_ERR;
+  }
+
+  // We cannot simply use lt_read_whole_I_config() yet because it pulls the
+  // cfg_desc_table and causes RAM overflow.
+  // TODO: Keep this wrapper symmetric with lt_read_whole_R_config_retry()
+  // so the implementation can be switched once libtropic provides a const
+  // descriptor table.
+  for (size_t i = 0; i < LT_CONFIG_OBJ_CNT; i++) {
+    lt_ret_t ret = TROPIC_RETRY_COMMAND(lt_i_config_read(
+        tropic_handle, TROPIC_CONFIG_ADDRS[i], &config->obj[i]));
+    if (ret != LT_OK) {
+      return ret;
+    }
+  }
+
+  return LT_OK;
 }
 
 static lt_ret_t lt_erase_and_write_R_config(lt_handle_t *tropic_handle,
-                                            const struct lt_config_t *config) {
+                                            const lt_config_t *config) {
   lt_ret_t ret = lt_r_config_erase(tropic_handle);
   if (ret != LT_OK) {
     return ret;
   }
 
-  for (uint8_t i = 0; i < LT_CONFIG_OBJ_CNT; i++) {
+  for (size_t i = 0; i < LT_CONFIG_OBJ_CNT; i++) {
     ret = TROPIC_RETRY_COMMAND(lt_r_config_write(
-        tropic_handle, cfg_desc_table[i].addr, config->obj[i]));
+        tropic_handle, TROPIC_CONFIG_ADDRS[i], config->obj[i]));
     if (ret != LT_OK) {
       uint32_t obj = 0;
       lt_ret_t inside_ret = TROPIC_RETRY_COMMAND(
-          lt_r_config_read(tropic_handle, cfg_desc_table[i].addr, &obj));
+          lt_r_config_read(tropic_handle, TROPIC_CONFIG_ADDRS[i], &obj));
       if (inside_ret != LT_OK) {
         return inside_ret;
       }
@@ -415,42 +558,878 @@ static lt_ret_t lt_erase_and_write_R_config(lt_handle_t *tropic_handle,
 }
 
 lt_ret_t lt_erase_and_write_R_config_retry(lt_handle_t *tropic_handle,
-                                           const struct lt_config_t *config) {
+                                           const lt_config_t *config) {
   return TROPIC_RETRY_COMMAND(
       lt_erase_and_write_R_config(tropic_handle, config));
 }
 
-#ifdef TREZOR_EMULATOR
-bool tropic_init(uint16_t port) {
-#else
-bool tropic_init(void) {
-#endif
+static lt_ret_t lt_r_mem_data_read_retry(lt_handle_t *h,
+                                         const uint16_t udata_slot,
+                                         uint8_t *data, const uint16_t size,
+                                         uint16_t *size_out) {
+  return TROPIC_RETRY_COMMAND(
+      lt_r_mem_data_read(h, udata_slot, data, size, size_out));
+}
+
+static tropic_config_strictness_t compare_config_strictness(
+    const lt_config_t *config_1, const lt_config_t *config_2) {
+  if (config_1 == NULL || config_2 == NULL) {
+    return TROPIC_CONFIG_STRICTNESS_INVALID;
+  }
+
+  bool first_is_stricter = false;
+  bool second_is_stricter = false;
+  for (size_t i = 0; i < LT_CONFIG_OBJ_CNT; i++) {
+    uint32_t first_stricter_bits = ~config_1->obj[i] & config_2->obj[i];
+    uint32_t second_stricter_bits = config_1->obj[i] & ~config_2->obj[i];
+
+    if (first_stricter_bits != 0) {
+      first_is_stricter = true;
+    }
+    if (second_stricter_bits != 0) {
+      second_is_stricter = true;
+    }
+    if (first_is_stricter && second_is_stricter) {
+      return TROPIC_CONFIG_STRICTNESS_INCOMPARABLE;
+    }
+  }
+
+  if (first_is_stricter) {
+    return TROPIC_CONFIG_STRICTNESS_FIRST_STRICTER;
+  }
+  if (second_is_stricter) {
+    return TROPIC_CONFIG_STRICTNESS_SECOND_STRICTER;
+  }
+  return TROPIC_CONFIG_STRICTNESS_EQUAL;
+}
+
+static secbool tropic_ensure_i_config(const lt_config_t *expected_config) {
   tropic_driver_t *drv = &g_tropic_driver;
 
-  if (drv->initialized) {
-    return true;
+  lt_config_t current_config = {0};
+  if (lt_read_whole_I_config_retry(&drv->handle, &current_config) != LT_OK) {
+    return secfalse;
   }
 
-#ifdef TREZOR_EMULATOR
-  drv->device.addr = inet_addr("127.0.0.1");
-  drv->device.port = port;
-  drv->handle.l2.device = &drv->device;
-#endif
+  switch (compare_config_strictness(&current_config, expected_config)) {
+    case TROPIC_CONFIG_STRICTNESS_EQUAL:
+    case TROPIC_CONFIG_STRICTNESS_FIRST_STRICTER:
+      return sectrue;
+    case TROPIC_CONFIG_STRICTNESS_SECOND_STRICTER:
+      break;
+    case TROPIC_CONFIG_STRICTNESS_INVALID:
+    case TROPIC_CONFIG_STRICTNESS_INCOMPARABLE:
+    default:
+      return secfalse;
+  }
 
-  // Initialize crypto context
-  drv->handle.l3.crypto_ctx = &drv->crypto_ctx;
+  for (size_t i = 0; i < LT_CONFIG_OBJ_CNT; i++) {
+    uint32_t expected = expected_config->obj[i];
+    uint32_t to_flip = (~expected & current_config.obj[i]);
+    for (size_t j = 0; j < 32; j++) {  // Tropic cfg objects are 32-bit
+      if (to_flip & BIT(j)) {
+        if (TROPIC_RETRY_COMMAND(lt_i_config_write(
+                &drv->handle, TROPIC_CONFIG_ADDRS[i], j)) != LT_OK) {
+          return secfalse;
+        }
+      }
+    }
+  }
 
-  if (lt_init(&drv->handle) != LT_OK) {
+  if (lt_read_whole_I_config_retry(&drv->handle, &current_config) != LT_OK) {
+    return secfalse;
+  }
+  if (memcmp(&current_config, expected_config, sizeof(current_config)) != 0) {
+    return secfalse;
+  }
+
+  return sectrue;
+}
+
+static secbool tropic_ensure_r_config(const lt_config_t *expected_config) {
+  tropic_driver_t *drv = &g_tropic_driver;
+
+  lt_config_t current = {0};
+  if (lt_read_whole_R_config_retry(&drv->handle, &current) != LT_OK) {
+    return secfalse;
+  }
+
+  if (memcmp(&current, expected_config, sizeof(current)) == 0) {
+    return sectrue;
+  }
+
+  if (lt_erase_and_write_R_config_retry(&drv->handle, expected_config) !=
+      LT_OK) {
+    return secfalse;
+  }
+
+  current = (lt_config_t){0};
+  if (lt_read_whole_R_config_retry(&drv->handle, &current) != LT_OK) {
+    return secfalse;
+  }
+
+  if (memcmp(&current, expected_config, sizeof(current)) != 0) {
+    return secfalse;
+  }
+
+  return sectrue;
+}
+
+static bool tropic_find_config_distribution(
+    uint32_t distribution_version,
+    tropic_config_distribution_t *distribution_out) {
+  if (distribution_out == NULL) {
     return false;
   }
-  drv->initialized = true;
+
+  for (size_t i = 0; i < tropic_config_distribution_count; i++) {
+    if (tropic_config_distributions[i].distribution_version ==
+        distribution_version) {
+      *distribution_out = tropic_config_distributions[i];
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool tropic_get_config_from_versioned_configs(
+    const tropic_versioned_config_t *configs, size_t config_count,
+    uint32_t config_version, const lt_config_t **config_out) {
+  if (config_out == NULL) {
+    return false;
+  }
+
+  for (size_t i = 0; i < config_count; i++) {
+    if (configs[i].version == config_version) {
+      *config_out = &configs[i].config;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool tropic_get_expected_tropic_config_from_distribution_version(
+    uint32_t distribution_version, tropic_expected_config_t *config_out) {
+  if (config_out == NULL) {
+    return false;
+  }
+
+  tropic_config_distribution_t distribution = {0};
+  if (!tropic_find_config_distribution(distribution_version, &distribution)) {
+    return false;
+  }
+  config_out->distribution_version = distribution_version;
+
+  if (!tropic_get_config_from_versioned_configs(
+          tropic_irreversible_configs, tropic_irreversible_config_count,
+          distribution.irreversible_version, &(config_out->i_config))) {
+    return false;
+  }
+  if (!tropic_get_config_from_versioned_configs(
+          tropic_reversible_configs, tropic_reversible_config_count,
+          distribution.min_reversible_version, &(config_out->min_r_config))) {
+    return false;
+  }
+  if (!tropic_get_config_from_versioned_configs(
+          tropic_reversible_configs, tropic_reversible_config_count,
+          distribution.max_reversible_version, &(config_out->max_r_config))) {
+    return false;
+  }
 
   return true;
 }
 
+static lt_ret_t lt_r_mem_data_erase_write_retry(lt_handle_t *h,
+                                                const uint16_t udata_slot,
+                                                const uint8_t *data,
+                                                const uint16_t size) {
+  return TROPIC_RETRY_COMMAND(
+      lt_r_mem_data_erase_write(h, udata_slot, data, size));
+}
+
+static bool tropic_get_distribution_version(
+    uint16_t slot, optional_u32_t *distribution_version_out) {
+  uint8_t distribution_version_bytes[sizeof(uint32_t)] = {0};
+  uint16_t data_read_size = 0;
+  lt_ret_t ret = lt_r_mem_data_read_retry(
+      &g_tropic_driver.handle, slot, distribution_version_bytes,
+      sizeof(distribution_version_bytes), &data_read_size);
+  if (ret == LT_L3_R_MEM_DATA_READ_SLOT_EMPTY) {
+    distribution_version_out->has_value = false;
+    return true;
+  } else if (ret != LT_OK) {
+    return false;
+  } else if (data_read_size != sizeof(distribution_version_bytes)) {
+    return false;
+  }
+  distribution_version_out->has_value = true;
+  distribution_version_out->value = read_be(distribution_version_bytes);
+  return true;
+}
+
+static bool get_expected_tropic_distribution_version_from_batch_id(
+    const uint8_t *batch_id, uint32_t *expected_distribution_version_out) {
+  for (size_t i = 0;
+       i < sizeof(TROPIC_BATCHES_V1) / sizeof(TROPIC_BATCHES_V1[0]); i++) {
+    if (memcmp(batch_id, TROPIC_BATCHES_V1[i], sizeof(TROPIC_BATCHES_V1[0])) ==
+        0) {
+      *expected_distribution_version_out = 1;
+      return true;
+    }
+  }
+  *expected_distribution_version_out = 0;  // Default version
+  return true;
+}
+
+static bool get_expected_tropic_config(tropic_expected_config_t *config_out) {
+  lt_chip_id_t chip_id = {0};
+  if (TROPIC_RETRY_COMMAND(
+          lt_get_info_chip_id(&g_tropic_driver.handle, &chip_id)) != LT_OK) {
+    return false;
+  }
+
+  uint32_t expected_distribution_version = 0;
+  if (!get_expected_tropic_distribution_version_from_batch_id(
+          chip_id.batch_id, &expected_distribution_version)) {
+    return false;
+  }
+
+  return tropic_get_expected_tropic_config_from_distribution_version(
+      expected_distribution_version, config_out);
+}
+
+static bool set_backup_distribution_version_to(uint32_t distribution_version) {
+  uint8_t distribution_version_bytes[sizeof(distribution_version)] = {0};
+  write_be(distribution_version_bytes, distribution_version);
+  if (lt_r_mem_data_erase_write_retry(
+          &g_tropic_driver.handle,
+          TROPIC_CONFIG_BACKUP_DISTRIBUTION_VERSION_SLOT,
+          distribution_version_bytes,
+          sizeof(distribution_version_bytes)) != LT_OK) {
+    return false;
+  }
+  optional_u32_t backup_distribution_version = {0};
+  if (!tropic_get_distribution_version(
+          TROPIC_CONFIG_BACKUP_DISTRIBUTION_VERSION_SLOT,
+          &backup_distribution_version)) {
+    return false;
+  }
+  if (!backup_distribution_version.has_value ||
+      backup_distribution_version.value != distribution_version) {
+    return false;
+  }
+
+  return true;
+}
+
+// Applies `expected_config` and writes the new distribution version to slot 6.
+//
+// Crash-safety: the write order is designed so that a power-cut leaves slot 6
+// empty. On the next boot, tropic_set_config_main() detects the empty slot and
+// calls set_expected_config writing if the r_config is too loose, which
+// re-applies the config idempotently:
+// i_config writes only flip bits 1→0 (safe to repeat) and r_config is
+// rewritten only when the current value is too loose.
+//
+// Write order (when r_config must be updated):
+//   1. Write i_config
+//   2. Erase slot 6  ← crash checkpoint: slot 6 empty → recovery on next boot
+//   3. Write r_config
+//   4. Write slot 6 (new ver)
+//   5. Erase slot 7 (backup)
+//   6. Restart Tropic so the new config takes effect
+static secbool set_expected_config(
+    const tropic_expected_config_t *expected_config,
+    tropic_r_config_write_mode_t r_config_write_mode) {
+  if (expected_config == NULL) {
+    return secfalse;
+  }
+  if (tropic_ensure_i_config(expected_config->i_config) != sectrue) {
+    return secfalse;
+  }
+
+  lt_config_t current_r_config = {0};
+  if (lt_read_whole_R_config_retry(&g_tropic_driver.handle,
+                                   &current_r_config) != LT_OK) {
+    return secfalse;
+  }
+
+  bool write_r_config = false;
+  switch (r_config_write_mode) {
+    case TROPIC_R_CONFIG_WRITE_ALWAYS:
+      write_r_config = true;
+      break;
+    case TROPIC_R_CONFIG_WRITE_IF_TOO_LOOSE: {
+      tropic_config_strictness_t strictness = compare_config_strictness(
+          expected_config->min_r_config, &current_r_config);
+      if (strictness == TROPIC_CONFIG_STRICTNESS_FIRST_STRICTER) {
+        write_r_config = true;
+      } else if (strictness == TROPIC_CONFIG_STRICTNESS_EQUAL ||
+                 strictness == TROPIC_CONFIG_STRICTNESS_SECOND_STRICTER) {
+        write_r_config = false;
+      } else if (strictness == TROPIC_CONFIG_STRICTNESS_INCOMPARABLE) {
+        if (compare_config_strictness(expected_config->max_r_config,
+                                      &current_r_config) ==
+            TROPIC_CONFIG_STRICTNESS_FIRST_STRICTER) {
+          write_r_config = true;
+        } else {
+          return secfalse;
+        }
+      } else {
+        return secfalse;
+      }
+      break;
+    }
+    default:
+      return secfalse;
+  }
+
+  if (write_r_config) {
+    if (lt_r_mem_data_erase_retry(&g_tropic_driver.handle,
+                                  TROPIC_CONFIG_DISTRIBUTION_VERSION_SLOT) !=
+        LT_OK) {
+      return secfalse;
+    }
+
+    if (tropic_ensure_r_config(expected_config->max_r_config) != sectrue) {
+      return secfalse;
+    }
+  }
+
+  uint8_t distribution_version_bytes[sizeof(uint32_t)] = {0};
+  write_be(distribution_version_bytes, expected_config->distribution_version);
+  if (lt_r_mem_data_erase_write_retry(
+          &g_tropic_driver.handle, TROPIC_CONFIG_DISTRIBUTION_VERSION_SLOT,
+          distribution_version_bytes,
+          sizeof(distribution_version_bytes)) != LT_OK) {
+    return secfalse;
+  }
+
+  optional_u32_t distribution_version_read = {0};
+  if (!tropic_get_distribution_version(TROPIC_CONFIG_DISTRIBUTION_VERSION_SLOT,
+                                       &distribution_version_read)) {
+    return secfalse;
+  }
+  if (!distribution_version_read.has_value ||
+      distribution_version_read.value !=
+          expected_config->distribution_version) {
+    return secfalse;
+  }
+
+  if (lt_r_mem_data_erase_retry(
+          &g_tropic_driver.handle,
+          TROPIC_CONFIG_BACKUP_DISTRIBUTION_VERSION_SLOT) != LT_OK) {
+    return secfalse;
+  }
+
+  // restart Tropic so the new config takes effect.
+  if (!tropic_restart()) {
+    return secfalse;
+  }
+
+  return sectrue;
+}
+
+// clang-format off
+// Reads the chip's current distribution state and applies the expected config.
+//
+// Slot 6 = current distribution version; slot 7 = backup used during upgrade.
+// The four observable states and their meaning:
+//
+//   slot 6 empty, slot 7 empty  → fresh chip; set config if too loose
+//   slot 6 empty, slot 7 set    → interrupted upgrade (power-cut during
+//                                  set_expected_config); set config if too loose
+//   slot 6 set,   slot 7 set    → upgrade wrote slot 6 but not yet erased slot 7;
+//                                  treat as current==slot6; backup is ignored
+//   slot 6 set,   slot 7 empty  → steady state
+//
+// Upgrade path (slot 6 < expected): write old version to slot 7 *before*
+// erasing slot 6, so the "slot 6 empty" crash-recovery checkpoint always
+// carries the prior version in slot 7 for diagnostic purposes.
+// clang-format on
+static secbool tropic_set_config_main(void) {
+  tropic_expected_config_t expected_config = {0};
+  if (!get_expected_tropic_config(&expected_config)) {
+    return secfalse;
+  }
+  optional_u32_t current_distribution_version = {0};
+  if (!tropic_get_distribution_version(TROPIC_CONFIG_DISTRIBUTION_VERSION_SLOT,
+                                       &current_distribution_version)) {
+    return secfalse;
+  }
+  if (!current_distribution_version.has_value) {
+    optional_u32_t backup_distribution_version = {0};
+    if (!tropic_get_distribution_version(
+            TROPIC_CONFIG_BACKUP_DISTRIBUTION_VERSION_SLOT,
+            &backup_distribution_version)) {
+      return secfalse;
+    }
+    if (backup_distribution_version.has_value &&
+        backup_distribution_version.value >
+            expected_config.distribution_version) {
+      return secfalse;
+    }
+
+    if (set_expected_config(&expected_config,
+                            TROPIC_R_CONFIG_WRITE_IF_TOO_LOOSE) != sectrue) {
+      return secfalse;
+    }
+    return sectrue;
+  }
+  if (current_distribution_version.value <
+      expected_config.distribution_version) {
+    if (!set_backup_distribution_version_to(
+            current_distribution_version.value)) {
+      return secfalse;
+    }
+    if (set_expected_config(&expected_config, TROPIC_R_CONFIG_WRITE_ALWAYS) !=
+        sectrue) {
+      return secfalse;
+    }
+    return sectrue;
+  }
+  // current >= expected: chip is already at or ahead of the expected
+  // distribution. If ahead (downgrade scenario), preserve it unchanged.
+  return sectrue;
+}
+
+secbool tropic_ensure_configuration(void) {
+  if (!tropic_session_start()) {
+    return secfalse;
+  }
+
+  if (tropic_set_config_main() != sectrue) {
+    return secfalse;
+  }
+  return sectrue;
+}
+
+bool tropic_silicon_revision_matches(const lt_chip_id_t *chip_id) {
+#ifdef LT_SILICON_REV_ABAB
+  // CHIP_ID v0.0.0.1 has no silicon revision field (libtropic reports it as
+  // "N/A") and was used only on ABAB silicon, so the version alone identifies
+  // the chip. Newer ABAB chips spell the revision out.
+  const bool chip_id_is_v0001 =
+      chip_id->chip_id_ver[0] == 0 && chip_id->chip_id_ver[1] == 0 &&
+      chip_id->chip_id_ver[2] == 0 && chip_id->chip_id_ver[3] == 1;
+
+  return memcmp(chip_id->silicon_rev, "ABAB", 4) == 0 || chip_id_is_v0001;
+#elif defined(LT_SILICON_REV_ACAB)
+  return memcmp(chip_id->silicon_rev, "ACAB", 4) == 0;
+#else
+#error "Tropic silicon revision not set"
+#endif  // LT_SILICON_REV_ABAB
+}
+
+lt_ret_t tropic_flash_bundled_fw(void) {
+#ifdef TREZOR_EMULATOR
+  // The model implements no FW-update L2 commands.
+  return LT_OK;
+#else
+  return lt_do_mutable_fw_update(&g_tropic_driver.handle, fw_CPU,
+                                 sizeof(fw_CPU), fw_SPECT, sizeof(fw_SPECT));
+#endif
+}
+
+// Version arrays are {reserved, patch, minor, major}; byte 0 is not compared.
+static bool fw_version_is_older(const uint8_t *have, const uint8_t *want) {
+  for (int i = 3; i >= 1; i--) {
+    if (have[i] != want[i]) {
+      return have[i] < want[i];
+    }
+  }
+  return false;
+}
+
+static bool tropic_read_fw_slot(uint8_t riscv[4], uint8_t spect[4],
+                                bool *present) {
+  uint8_t buf[TROPIC_FW_VERSION_SIZE] = {0};
+  uint16_t length = 0;
+  lt_ret_t ret =
+      lt_r_mem_data_read_retry(&g_tropic_driver.handle, TROPIC_FW_VERSION_SLOT,
+                               buf, sizeof(buf), &length);
+  if (ret == LT_L3_R_MEM_DATA_READ_SLOT_EMPTY) {
+    *present = false;
+    return true;
+  }
+  if (ret != LT_OK) {
+    return false;
+  }
+  if (length != sizeof(buf)) {
+    return false;
+  }
+
+  memcpy(riscv, buf, 4);
+  memcpy(spect, buf + 4, 4);
+  *present = true;
+  return true;
+}
+
+// Records that the bundled versions are written. Call only after a complete
+// update.
+bool tropic_write_fw_slot(void) {
+  if (!tropic_session_start()) {
+    return false;
+  }
+  uint8_t buf[TROPIC_FW_VERSION_SIZE] = {0};
+  memcpy(buf, fw_CPU_ver, 4);
+  memcpy(buf + 4, fw_SPECT_ver, 4);
+  if (lt_r_mem_data_erase_write_retry(&g_tropic_driver.handle,
+                                      TROPIC_FW_VERSION_SLOT, buf,
+                                      sizeof(buf)) != LT_OK) {
+    return false;
+  }
+
+  uint8_t riscv[4] = {0};
+  uint8_t spect[4] = {0};
+  bool present = false;
+  return tropic_read_fw_slot(riscv, spect, &present) && present &&
+         memcmp(riscv, fw_CPU_ver, 4) == 0 &&
+         memcmp(spect, fw_SPECT_ver, 4) == 0;
+}
+
+static bool tropic_erase_fw_slot(void) {
+  return lt_r_mem_data_erase_retry(&g_tropic_driver.handle,
+                                   TROPIC_FW_VERSION_SLOT) == LT_OK;
+}
+
+// Reset the configuration and restore the CFG version slots
+static bool tropic_cleanup_update_config(void) {
+  if (!tropic_session_start()) {
+    return false;
+  }
+
+  tropic_expected_config_t expected_config = {0};
+  if (!get_expected_tropic_config(&expected_config)) {
+    return false;
+  }
+
+  optional_u32_t backup_distribution_version = {0};
+  if (!tropic_get_distribution_version(
+          TROPIC_CONFIG_BACKUP_DISTRIBUTION_VERSION_SLOT,
+          &backup_distribution_version)) {
+    return false;
+  }
+  if (backup_distribution_version.has_value &&
+      backup_distribution_version.value >
+          expected_config.distribution_version) {
+    if (!tropic_get_expected_tropic_config_from_distribution_version(
+            backup_distribution_version.value, &expected_config)) {
+      return false;
+    }
+  }
+
+  if (set_expected_config(&expected_config, TROPIC_R_CONFIG_WRITE_ALWAYS) !=
+      sectrue) {
+    return false;
+  }
+
+  return true;
+}
+
+static bool tropic_finish_update(void) {
+  tropic_driver_t *drv = &g_tropic_driver;
+  if (!drv->initialized) {
+    return false;
+  }
+
+  lt_ret_t ret = LT_FAIL;
+
+  for (int i = 0; i < TROPIC_FW_UPDATE_MAX_ATTEMPTS; i++) {
+    ret = tropic_flash_bundled_fw();
+    if (ret == LT_OK) {
+      break;
+    }
+
+    // Maintenance forbidden, the FW is untouched.
+    if (ret == LT_L2_RESP_DISABLED) {
+      // Maintenance mode is disabled. We cannot update the FW -> RSOD
+      return false;
+    }
+
+    // We restart the chip and try again.
+    if (!tropic_restart()) {
+      return false;
+    }
+  }
+
+  // The update rebooted the chip. We clear stale session data.
+  tropic_session_forget();
+
+  if (ret != LT_OK) {
+    return false;
+  }
+
+  // Reset the configuration. This includes the Maintenance bit and the
+  // slots
+  if (!tropic_cleanup_update_config()) {
+    return false;
+  }
+
+  // We record the updated version in the R-memory.
+  if (!tropic_write_fw_slot()) {
+    return false;
+  }
+  return true;
+}
+
+// Check if the Maintenance bit is enabled. Enable it if possible.
+static bool tropic_prepare_update_config(void) {
+  lt_handle_t *handle = tropic_get_handle();
+  if (handle == NULL) {
+    return false;
+  }
+
+  if (!tropic_session_start()) {
+    return false;
+  }
+
+  // Read R-Config and check if Maintenance Mode is enabled.
+  // The whole R-Config is read in case we need to modify it in case the bit is
+  // OFF
+  lt_config_t r_config = {0};
+  if (lt_read_whole_R_config_retry(handle, &r_config) != LT_OK) {
+    return false;
+  }
+
+  // Check if Maintenance Mode is enabled in R-Config[CFG_START_UP]
+  if (!(r_config.obj[TR01_CFG_START_UP_IDX] &
+        BOOTLOADER_CO_CFG_START_UP_MAINTENANCE_ENA_MASK)) {
+    // The bit is disabled so we enable it
+
+    optional_u32_t distribution_version = {0};
+    if (!tropic_get_distribution_version(
+            TROPIC_CONFIG_DISTRIBUTION_VERSION_SLOT, &distribution_version)) {
+      return false;
+    }
+    if (distribution_version.has_value) {
+      if (!set_backup_distribution_version_to(distribution_version.value)) {
+        return false;
+      }
+    }
+    if (lt_r_mem_data_erase_retry(&g_tropic_driver.handle,
+                                  TROPIC_CONFIG_DISTRIBUTION_VERSION_SLOT) !=
+        LT_OK) {
+      return false;
+    }
+
+    // Flip the MAINTENANCE_ENA bit
+    r_config.obj[TR01_CFG_START_UP_IDX] |=
+        BOOTLOADER_CO_CFG_START_UP_MAINTENANCE_ENA_MASK;
+
+    // Modify the R-config
+    if (lt_erase_and_write_R_config_retry(handle, &r_config) != LT_OK) {
+      return false;
+    }
+
+    // Reboot tropic to apply R-Config changes
+    if (TROPIC_RETRY_COMMAND(lt_reboot(handle, TR01_REBOOT)) != LT_OK) {
+      return false;
+    }
+    // The reboot forgot the session data on the chip. We need to do it as well.
+    tropic_session_forget();
+  }
+  // the bit is ON
+  return true;
+}
+
+tropic_fw_update_state_t tropic_get_update_state(void) {
+  lt_handle_t *handle = &g_tropic_driver.handle;
+  lt_tr01_mode_t tr01_mode = LT_TR01_ALARM;
+  if (TROPIC_RETRY_COMMAND(lt_get_tr01_mode(handle, &tr01_mode)) != LT_OK) {
+    return TROPIC_FW_UPDATE_ERROR;
+  }
+  if (tr01_mode == LT_TR01_MAINTENANCE) {
+    return TROPIC_FW_UPDATE_UNFINISHED;
+  } else if (tr01_mode == LT_TR01_ALARM) {
+    return TROPIC_FW_UPDATE_ERROR;
+  }
+
+  if (!tropic_session_start()) {
+    return TROPIC_FW_UPDATE_ERROR;
+  }
+  uint8_t riscv_fw[4] = {0};
+  uint8_t spect_fw[4] = {0};
+  bool present = false;
+  if (!tropic_read_fw_slot(riscv_fw, spect_fw, &present)) {
+    return TROPIC_FW_UPDATE_ERROR;
+  }
+  if (!present) {
+    uint32_t r_config_cfg_startup = 0;
+    if (TROPIC_RETRY_COMMAND(lt_r_config_read(
+            handle, TR01_CFG_START_UP_ADDR, &r_config_cfg_startup)) != LT_OK) {
+      return TROPIC_FW_UPDATE_ERROR;
+    }
+    // maintenance on and no FW version in slot = update in progress
+    if ((r_config_cfg_startup &
+         BOOTLOADER_CO_CFG_START_UP_MAINTENANCE_ENA_MASK) != 0) {
+      return TROPIC_FW_UPDATE_UNFINISHED;
+    } else {
+      return TROPIC_FW_UPDATE_OUTDATED;
+    }
+  }
+
+  if (fw_version_is_older(riscv_fw, fw_CPU_ver) ||
+      fw_version_is_older(spect_fw, fw_SPECT_ver)) {
+    return TROPIC_FW_UPDATE_OUTDATED;
+  } else {
+    return TROPIC_FW_UPDATE_UP_TO_DATE;
+  }
+}
+
+static bool tropic_update_possible(void) {
+  lt_handle_t *handle = tropic_get_handle();
+  if (handle == NULL) {
+    return false;
+  }
+
+  lt_chip_id_t chip_id = {0};
+  if (TROPIC_RETRY_COMMAND(lt_get_info_chip_id(handle, &chip_id)) != LT_OK) {
+    return false;
+  }
+  if (!tropic_silicon_revision_matches(&chip_id)) {
+    return false;
+  }
+
+  lt_tr01_mode_t tr01_mode = LT_TR01_ALARM;
+  if (TROPIC_RETRY_COMMAND(lt_get_tr01_mode(handle, &tr01_mode)) != LT_OK) {
+    return false;
+  }
+  if (tr01_mode == LT_TR01_MAINTENANCE) {
+    return true;
+  }
+
+  if (!tropic_session_start()) {
+    return false;
+  }
+  uint32_t i_config_cfg_startup = 0;
+  if (TROPIC_RETRY_COMMAND(lt_i_config_read(handle, TR01_CFG_START_UP_ADDR,
+                                            &i_config_cfg_startup)) != LT_OK) {
+    return false;
+  }
+  return (i_config_cfg_startup &
+          BOOTLOADER_CO_CFG_START_UP_MAINTENANCE_ENA_MASK) != 0;
+}
+
+static bool tropic_update(void) {
+  if (!tropic_erase_fw_slot()) {
+    return false;
+  }
+  if (!tropic_prepare_update_config()) {
+    return false;
+  }
+  return tropic_finish_update();
+}
+
+secbool tropic_ensure_fw_updated(void) {
+#ifdef USE_STORAGE
+  // The Maintenance bit may only be enabled after PIN verification.
+  if (storage_is_unlocked() != sectrue) {
+    return secfalse;
+  }
+#endif
+  tropic_fw_update_state_t state = tropic_get_update_state();
+  if (state == TROPIC_FW_UPDATE_ERROR) {
+    return secfalse;
+  }
+  if (state == TROPIC_FW_UPDATE_UP_TO_DATE) {
+    return sectrue;
+  }
+  if (!tropic_update_possible()) {
+    return secfalse;
+  }
+
+  if (state == TROPIC_FW_UPDATE_OUTDATED) {
+    return tropic_update() ? sectrue : secfalse;
+  }
+
+  if (state == TROPIC_FW_UPDATE_UNFINISHED) {
+    return tropic_finish_update() ? sectrue : secfalse;
+  }
+
+  return secfalse;
+}
+
+// Runs at boot. It must never enable the Maintenance bit.
+secbool tropic_check_and_restore_fw_update_in_progress(void) {
+  tropic_fw_update_state_t state = tropic_get_update_state();
+  if (state == TROPIC_FW_UPDATE_ERROR) {
+    return secfalse;
+  }
+
+  if (state != TROPIC_FW_UPDATE_UNFINISHED) {
+    return sectrue;
+  }
+  if (!tropic_update_possible()) {
+    return secfalse;
+  }
+
+  return tropic_finish_update() ? sectrue : secfalse;
+}
+
+#ifdef TREZOR_EMULATOR
+static uint16_t get_tropic_model_port(void) {
+  char *port_str = getenv("TROPIC_MODEL_PORT");
+  if (port_str != NULL) {
+    char *endptr;
+    long port_long = strtol(port_str, &endptr, 10);
+    if (*endptr != '\0' || port_long < 0 || port_long > 65535) {
+      printf("FATAL: invalid TROPIC_MODEL_PORT\n");
+      exit(1);
+    }
+    return (uint16_t)port_long;
+  }
+  return 28992;
+}
+#endif
+
+// If `TREZOR_PRODTEST` is not defined, the `cli` argument is ignored.
+lt_ret_t tropic_init(cli_t *cli) {
+  tropic_driver_t *drv = &g_tropic_driver;
+
+  if (drv->initialized) {
+    return LT_OK;
+  }
+
+#ifdef TREZOR_EMULATOR
+  drv->device.addr = inet_addr("127.0.0.1");
+  drv->device.port = get_tropic_model_port();
+  drv->handle.l2.device = &drv->device;
+#endif  // TREZOR_EMULATOR
+
+  // Initialize crypto context
+  drv->handle.l3.crypto_ctx = &drv->crypto_ctx;
+
+  lt_ret_t ret = lt_init(&drv->handle);
+#if !defined(TREZOR_PRODTEST) && !defined(TREZOR_EMULATOR)
+  // On HW Firmware, retry a failed init.
+  // Prodtest skips it to surface the init error.
+  // Emulator has no retry logic.
+  for (int i = 0; i < TROPIC_MAX_RETRIES - 1 && is_retryable(ret); i++) {
+    lt_deinit(&drv->handle);
+    systick_delay_ms(TROPIC_RESTART_DELAY_MS);
+    ret = lt_init(&drv->handle);
+  }
+#endif  // !TREZOR_PRODTEST && !TREZOR_EMULATOR
+
+  if (ret != LT_OK) {
+#ifdef TREZOR_PRODTEST
+    if (cli) {
+      cli_trace(cli, "`lt_init()` failed with error '%s'", lt_ret_verbose(ret));
+    }
+#endif
+    return ret;
+  }
+  drv->initialized = true;
+
+  return LT_OK;
+}
+
 void tropic_deinit(void) {
   tropic_driver_t *drv = &g_tropic_driver;
-  lt_deinit(&drv->handle);
+  if (drv->handle.l3.crypto_ctx != NULL) {
+    lt_deinit(&drv->handle);
+  }
   memset(drv, 0, sizeof(*drv));
 }
 
@@ -463,6 +1442,22 @@ lt_handle_t *tropic_get_handle(void) {
 
   return &drv->handle;
 }
+
+#ifdef TREZOR_PRODTEST
+lt_handle_t *tropic_prodtest_init_and_get_handle(cli_t *cli) {
+  if (tropic_init(cli) != LT_OK) {
+    return NULL;
+  }
+
+  return tropic_get_handle();
+}
+
+bool tropic_fw_slot_is_outdated(
+    const uint8_t fw_version[TROPIC_FW_VERSION_SIZE]) {
+  return fw_version_is_older(fw_version, fw_CPU_ver) ||
+         fw_version_is_older(fw_version + 4, fw_SPECT_ver);
+}
+#endif  // TREZOR_PRODTEST
 
 bool tropic_ping(const uint8_t *msg_out, uint8_t *msg_in, uint16_t msg_len) {
   tropic_driver_t *drv = &g_tropic_driver;
@@ -524,8 +1519,8 @@ bool tropic_data_read(uint16_t udata_slot, uint8_t *data, uint16_t *size) {
     return false;
   }
 
-  lt_ret_t res = lt_r_mem_data_read(&drv->handle, udata_slot, data,
-                                    TROPIC_SLOT_MAX_SIZE_V1, size);
+  lt_ret_t res = lt_r_mem_data_read_retry(&drv->handle, udata_slot, data,
+                                          TROPIC_SLOT_MAX_SIZE_V1, size);
   return res == LT_OK;
 }
 
@@ -553,6 +1548,11 @@ void tropic_get_factory_privkey(curve25519_key privkey) {
   memcpy(privkey, factory_private, sizeof(curve25519_key));
 }
 
+// Gated on the same condition as the mock that replaces it, so the two halves
+// of the choice cannot drift apart: with TREZOR_EMULATOR the deterministic
+// stream in tropic/unix/tropic_mock.c provides this function instead.
+#ifndef TREZOR_EMULATOR
+
 bool tropic_random_buffer(void *buffer, size_t length) {
   tropic_driver_t *drv = &g_tropic_driver;
 
@@ -560,16 +1560,29 @@ bool tropic_random_buffer(void *buffer, size_t length) {
     return false;
   }
 
-  if (LT_OK != lt_random_value_get(&drv->handle, buffer, length)) {
-    return false;
+  uint8_t *dst = (uint8_t *)buffer;
+  size_t remaining = length;
+
+  while (remaining > 0) {
+    // lt_random_value_get() uses uint8_t as a size parameter
+    size_t chunk = remaining > 255 ? 255 : remaining;
+    if (LT_OK != lt_random_value_get(&drv->handle, dst, chunk)) {
+      return false;
+    }
+    dst += chunk;
+    remaining -= chunk;
   }
+
+  rng_use_flag_set(RNG_TYPE_TROPIC);
 
   return true;
 }
 
+#endif  // TREZOR_EMULATOR
+
 void tropic_random_buffer_time(uint32_t *time_ms) {
   // Assuming the data size is 32 bytes
-  *time_ms += 50;
+  *time_ms += 10;
 }
 
 #ifdef USE_STORAGE
@@ -595,33 +1608,23 @@ static uint16_t get_kek_masks_slot(tropic_driver_t *drv) {
              : TROPIC_KEK_MASKS_PRIVILEGED_SLOT;
 }
 
-static void lt_mac_and_destroy_time(uint32_t *time_ms) { *time_ms += 51; }
+static void lt_mac_and_destroy_time(uint32_t *time_ms) { *time_ms += 28; }
 
 static void lt_r_mem_data_read_time(uint32_t *time_ms) {
   // Assuming the data size is 320 bytes
-  *time_ms += 100;
+  *time_ms += 33;
 }
 
 static void lt_r_mem_data_write_time(uint32_t *time_ms) {
   // Assuming the data size is 320 bytes
-  *time_ms += 77;
+  *time_ms += 37;
 }
 
-static void lt_r_mem_data_erase_time(uint32_t *time_ms) { *time_ms += 55; }
+static void lt_r_mem_data_erase_time(uint32_t *time_ms) { *time_ms += 4; }
 
-static void lt_mcounter_get_time(uint32_t *time_ms) { *time_ms += 51; }
+static void lt_mcounter_get_time(uint32_t *time_ms) { *time_ms += 4; }
 
-static void lt_mcounter_update_time(uint32_t *time_ms) { *time_ms += 51; }
-
-lt_ret_t lt_r_mem_data_erase_write(lt_handle_t *h, const uint16_t udata_slot,
-                                   uint8_t *data, const uint16_t size) {
-  lt_ret_t ret = lt_r_mem_data_erase(h, udata_slot);
-  if (ret != LT_OK) {
-    return ret;
-  }
-
-  return lt_r_mem_data_write(h, udata_slot, data, size);
-}
+static void lt_mcounter_update_time(uint32_t *time_ms) { *time_ms += 4; }
 
 lt_ret_t lt_r_mem_data_erase_write_time(uint32_t *time_ms) {
   lt_r_mem_data_erase_time(time_ms);
@@ -667,14 +1670,13 @@ static void get_change_pin_counter_time(uint32_t *time_ms,
 
 static bool update_change_pin_counter() {
   tropic_driver_t *drv = &g_tropic_driver;
-  lt_ret_t ret = LT_FAIL;
 
   // The cache is invalidated because the counter may be updated more than once
   g_is_change_pin_counter_cached = false;
-  ret = TROPIC_RETRY_COMMAND(
+  lt_ret_t ret = TROPIC_RETRY_COMMAND(
       lt_mcounter_update(&drv->handle, TROPIC_CHANGE_COUNTER_SLOT));
-  if (ret == LT_L3_COUNTER_INVALID) {
-    // The counter has not been initialized yet
+  if (ret == LT_L3_COUNTER_INVALID || ret == LT_L3_UPDATE_ERR) {
+    // The counter has not been initialized yet or is depleted.
     ret = TROPIC_RETRY_COMMAND(
         lt_mcounter_init(&drv->handle, TROPIC_CHANGE_COUNTER_SLOT,
                          TROPIC_CHANGE_COUNTER_SLOT_MAX_VALUE - 1));
@@ -832,9 +1834,7 @@ bool tropic_pin_set(
     goto cleanup;
   }
 
-  if (!rng_fill_buffer_strong(reset_key, TROPIC_MAC_AND_DESTROY_SIZE)) {
-    goto cleanup;
-  }
+  rng_fill_buffer_strong(reset_key, TROPIC_MAC_AND_DESTROY_SIZE);
 
   if (!update_change_pin_counter()) {
     goto cleanup;
@@ -1044,7 +2044,7 @@ bool tropic_data_multi_read(uint16_t first_slot, uint16_t slot_count,
   // length.
   size_t copy_length = min(slot_length - prefix_length, out_length - out_pos);
   if (out_pos + copy_length > max_data_length) {
-    false;
+    return false;
   }
   memcpy(&data[out_pos], &slot_buffer[prefix_length], copy_length);
   out_pos += copy_length;

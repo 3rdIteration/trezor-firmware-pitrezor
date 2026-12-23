@@ -1,28 +1,22 @@
 use heapless::Vec;
 
-use crate::{
-    error::{self, Error},
-    maybe_trace::MaybeTrace,
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{
-            swipe_detect::SwipeSettings,
-            text::paragraphs::{Paragraph, ParagraphSource, ParagraphVecShort, VecExt},
-            Component, ComponentExt, EventCtx, Paginate,
-        },
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow, SwipePage,
-        },
-        geometry::Direction,
-    },
+use super::super::component::{
+    Footer, Frame, FrameMsg, Header, PromptMsg, PromptScreen, SwipeContent, VerticalMenu,
+    VerticalMenuChoiceMsg,
 };
-
-use super::super::{
-    component::{Footer, Frame, PromptScreen, SwipeContent, VerticalMenu, VerticalMenuChoiceMsg},
-    theme,
+use super::super::theme;
+use crate::maybe_trace::MaybeTrace;
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::swipe_detect::SwipeSettings;
+use crate::ui::component::text::paragraphs::{
+    Paragraph, ParagraphSource, ParagraphVecShort, VecExt,
 };
+use crate::ui::component::{Component, ComponentExt, EventCtx, MsgMap, Paginate};
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow, SwipePage};
+use crate::ui::geometry::Direction;
 
 const MENU_ITEM_CANCEL: usize = 0;
 const MENU_ITEM_INFO: usize = 1;
@@ -70,17 +64,19 @@ impl ConfirmActionStrings {
 
 pub struct ConfirmActionOptions {
     pub hold: bool,
+    pub danger: bool,
     pub swipe_down: bool,
     pub swipe_up: bool,
     pub page_limit: Option<u16>,
     pub page_counter: bool,
-    pub frame_margin: usize,
+    pub frame_margin: u8,
 }
 
 impl ConfirmActionOptions {
     pub fn new() -> Self {
         Self {
             hold: false,
+            danger: false,
             swipe_down: false,
             swipe_up: false,
             page_limit: None,
@@ -91,6 +87,11 @@ impl ConfirmActionOptions {
 
     pub fn with_hold(mut self, hold: bool) -> Self {
         self.hold = hold;
+        self
+    }
+
+    pub fn with_danger(mut self, danger: bool) -> Self {
+        self.danger = danger;
         self
     }
 
@@ -114,7 +115,7 @@ impl ConfirmActionOptions {
         self
     }
 
-    pub fn with_frame_margin(mut self, frame_margin: usize) -> Self {
+    pub fn with_frame_margin(mut self, frame_margin: u8) -> Self {
         self.frame_margin = frame_margin;
         self
     }
@@ -202,6 +203,7 @@ impl FlowController for ConfirmActionWithConfirmation {
             (Self::Action, FlowMsg::Cancelled) => self.return_msg(FlowMsg::Cancelled),
             (Self::Action, FlowMsg::Info) => self.return_msg(FlowMsg::Info),
             (Self::Confirmation, FlowMsg::Confirmed) => self.return_msg(FlowMsg::Confirmed),
+            (Self::Confirmation, FlowMsg::Info) => self.return_msg(FlowMsg::Info),
             _ => self.do_nothing(),
         }
     }
@@ -282,13 +284,28 @@ pub fn new_confirm_action(
     action: Option<TString<'static>>,
     description: Option<TString<'static>>,
     subtitle: Option<TString<'static>>,
+    verb: Option<TString<'static>>,
     verb_cancel: Option<TString<'static>>,
     reverse: bool,
     hold: bool,
+    danger: bool,
     prompt_screen: bool,
     prompt_title: TString<'static>,
     external_menu: bool,
-) -> Result<SwipeFlow, error::Error> {
+) -> Result<SwipeFlow, Error> {
+    if external_menu && hold && action.is_none() && description.is_none() {
+        // nothing to show before the prompt, so show the prompt alone
+        let content = prompt_frame(title, subtitle, hold, danger, true, verb).with_external_menu();
+        // not `Frame::map`, which would pass on `FlowMsg::Next` from a tap on the
+        // footer, confirming without the hold
+        let content = MsgMap::new(content, |msg| match msg {
+            FrameMsg::Content(PromptMsg::Confirmed) => Some(FlowMsg::Confirmed),
+            FrameMsg::Button(FlowMsg::Info) => Some(FlowMsg::Info),
+            _ => None,
+        });
+        return super::util::single_page(content);
+    }
+
     let paragraphs = {
         let action = action.unwrap_or("".into());
         let description = description.unwrap_or("".into());
@@ -305,12 +322,6 @@ pub fn new_confirm_action(
         paragraphs.into_paragraphs()
     };
 
-    if external_menu && (prompt_screen || hold) {
-        return Err(Error::ValueError(
-            c"external_menu currently not supported in tandem with prompt_screen/hold",
-        ));
-    }
-
     new_confirm_action_simple(
         paragraphs,
         if external_menu {
@@ -319,7 +330,9 @@ pub fn new_confirm_action(
             ConfirmActionExtra::Menu(ConfirmActionMenuStrings::new().with_verb_cancel(verb_cancel))
         },
         ConfirmActionStrings::new(title, subtitle, None, prompt_screen.then_some(prompt_title)),
-        ConfirmActionOptions::new().with_hold(hold),
+        ConfirmActionOptions::new()
+            .with_hold(hold)
+            .with_danger(danger),
     )
 }
 
@@ -329,23 +342,34 @@ fn new_confirm_action_uni<T: Component + Paginate + MaybeTrace + 'static>(
     extra: ConfirmActionExtra,
     strings: ConfirmActionStrings,
     options: ConfirmActionOptions,
-) -> Result<SwipeFlow, error::Error> {
-    let (prompt_screen, prompt_pages, flow, page) =
+) -> Result<SwipeFlow, Error> {
+    let (prompt_screen, prompt_pages, mut flow, page) =
         create_flow(strings.title, strings.prompt_screen, options.hold, &extra);
 
-    let mut content = Frame::left_aligned(strings.title, content)
+    let header = Header::left_aligned(strings.title);
+    let has_external_menu = matches!(extra, ConfirmActionExtra::ExternalMenu);
+    let mut header = match extra {
+        ConfirmActionExtra::ExternalMenu => header.with_menu_button(),
+        ConfirmActionExtra::Menu(_) => header.with_menu_button(),
+        ConfirmActionExtra::Cancel => header.with_cancel_button(),
+    };
+    if options.danger {
+        header = danger_header(header);
+    }
+    if let Some(subtitle) = strings.subtitle {
+        header = header.with_subtitle(subtitle);
+    }
+
+    let mut content = Frame::with_header(header, content)
         .with_margin(options.frame_margin)
         .with_swipeup_footer(strings.footer_description)
         .with_vertical_pages();
+    if has_external_menu {
+        content = content.with_external_menu();
+    }
     if options.swipe_down {
         content = content.with_swipe(Direction::Down, SwipeSettings::Default);
     }
-
-    content = match extra {
-        ConfirmActionExtra::ExternalMenu => content.with_menu_button().with_external_menu(),
-        ConfirmActionExtra::Menu { .. } => content.with_menu_button(),
-        ConfirmActionExtra::Cancel => content.with_cancel_button(),
-    };
 
     if options.page_counter {
         fn footer_update_fn<T: Component + Paginate>(
@@ -361,15 +385,10 @@ fn new_confirm_action_uni<T: Component + Paginate + MaybeTrace + 'static>(
             .register_footer_update_fn(footer_update_fn::<T>);
     }
 
-    if let Some(subtitle) = strings.subtitle {
-        content = content.with_subtitle(subtitle);
-    }
-
     let content = content
         .map_to_button_msg()
         .with_pages(move |intro_pages| intro_pages + prompt_pages);
 
-    let mut flow = flow?;
     flow.add_page(page, content)?;
 
     let menu = match &extra {
@@ -394,6 +413,7 @@ fn new_confirm_action_uni<T: Component + Paginate + MaybeTrace + 'static>(
             &extra,
             strings.subtitle,
             options.hold,
+            options.danger,
             prompt_title,
             prompt_state,
         )?;
@@ -409,7 +429,7 @@ fn create_flow(
 ) -> (
     Option<TString<'static>>,
     u16,
-    Result<SwipeFlow, Error>,
+    SwipeFlow,
     &'static dyn FlowController,
 ) {
     let prompt_screen = prompt_screen.or_else(|| hold.then_some(title));
@@ -449,7 +469,8 @@ fn create_menu(
     menu = menu.cancel_item(menu_strings.verb_cancel);
     unwrap!(menu_items.push(MENU_ITEM_CANCEL));
 
-    let content_menu = Frame::left_aligned("".into(), menu).with_cancel_button();
+    let content_menu =
+        Frame::with_header(Header::left_aligned("".into()).with_cancel_button(), menu);
 
     let content_menu = content_menu.map(move |msg| match msg {
         VerticalMenuChoiceMsg::Selected(i) => {
@@ -468,31 +489,24 @@ fn create_confirm(
     extra: &ConfirmActionExtra,
     subtitle: Option<TString<'static>>,
     hold: bool,
+    danger: bool,
     prompt_title: TString<'static>,
     prompt_state: &'static dyn FlowController,
 ) -> Result<(), Error> {
-    let (prompt, prompt_action) = if hold {
-        (
-            PromptScreen::new_hold_to_confirm(),
-            TR::instructions__hold_to_confirm.into(),
-        )
-    } else {
-        (
-            PromptScreen::new_tap_to_confirm(),
-            TR::instructions__tap_to_confirm.into(),
-        )
-    };
-
-    let mut content_confirm = Frame::left_aligned(prompt_title, SwipeContent::new(prompt))
-        .with_footer(prompt_action, None)
-        .with_swipe(Direction::Down, SwipeSettings::Default);
-
-    if matches!(extra, ConfirmActionExtra::Menu(_)) {
-        content_confirm = content_confirm.with_menu_button();
-    }
-
-    if let Some(subtitle) = subtitle {
-        content_confirm = content_confirm.with_subtitle(subtitle);
+    let mut content_confirm = prompt_frame(
+        prompt_title,
+        subtitle,
+        hold,
+        danger,
+        matches!(
+            extra,
+            ConfirmActionExtra::Menu(_) | ConfirmActionExtra::ExternalMenu
+        ),
+        None,
+    )
+    .with_swipe(Direction::Down, SwipeSettings::Default);
+    if matches!(extra, ConfirmActionExtra::ExternalMenu) {
+        content_confirm = content_confirm.with_external_menu();
     }
 
     flow.add_page(
@@ -502,13 +516,58 @@ fn create_confirm(
     Ok(())
 }
 
+// The "Tap to confirm" or "Hold to confirm" screen, `instruction` overrides its
+// footer.
+fn prompt_frame(
+    title: TString<'static>,
+    subtitle: Option<TString<'static>>,
+    hold: bool,
+    danger: bool,
+    menu_button: bool,
+    instruction: Option<TString<'static>>,
+) -> Frame<SwipeContent<PromptScreen>> {
+    let (prompt, default_instruction) = match (hold, danger) {
+        (true, false) => (
+            PromptScreen::new_hold_to_confirm(),
+            TR::instructions__hold_to_confirm,
+        ),
+        (true, true) => (
+            PromptScreen::new_hold_to_confirm_danger(),
+            TR::instructions__hold_to_confirm,
+        ),
+        (false, _) => (
+            PromptScreen::new_tap_to_confirm(),
+            TR::instructions__tap_to_confirm,
+        ),
+    };
+
+    let mut header = Header::left_aligned(title);
+    if menu_button {
+        header = header.with_menu_button();
+    }
+    if danger {
+        header = danger_header(header);
+    }
+    if let Some(subtitle) = subtitle {
+        header = header.with_subtitle(subtitle);
+    }
+    Frame::with_header(header, SwipeContent::new(prompt))
+        .with_footer(instruction.unwrap_or(default_instruction.into()), None)
+}
+
+fn danger_header(header: Header) -> Header {
+    header
+        .with_static_icon(theme::ICON_WARNING, theme::ORANGE_LIGHT)
+        .styled(theme::label_title_danger())
+}
+
 #[inline(never)]
 pub fn new_confirm_action_simple<T: Component + Paginate + MaybeTrace + 'static>(
     content: T,
     extra: ConfirmActionExtra,
     strings: ConfirmActionStrings,
     options: ConfirmActionOptions,
-) -> Result<SwipeFlow, error::Error> {
+) -> Result<SwipeFlow, Error> {
     new_confirm_action_uni(
         SwipeContent::new(SwipePage::vertical(content).with_limit(options.page_limit)),
         extra,

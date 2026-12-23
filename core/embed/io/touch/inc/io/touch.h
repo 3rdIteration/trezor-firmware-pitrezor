@@ -36,6 +36,19 @@ secbool touch_init(void);
 // The function deinitializes touch controller and powers it off.
 void touch_deinit();
 
+#ifdef USE_SUSPEND
+// Suspends the touch driver
+//
+// The function suspends the touch controller.
+void touch_suspend(void);
+
+// Resumes the touch driver
+//
+// The function resumes touch controller's normal functionality as it was
+// before suspension.
+void touch_resume(void);
+#endif  // USE_SUSPEND
+
 // Powers on/off the touch controller
 //
 // The function is used to test touch power supply during production.
@@ -81,6 +94,14 @@ uint32_t touch_get_state(void);
 //
 // Returns `0` if there's no event or the driver is not initialized.
 uint32_t touch_get_event(void);
+
+#if defined(USE_SUSPEND) && defined(USE_TOUCH_WAKEUP)
+// Enables or disables touch wakeup during suspend
+void touch_wakeup_set_enabled(bool enabled);
+
+// Returns whether touch wakeup during suspend is enabled
+bool touch_wakeup_get_enabled(void);
+#endif  // USE_SUSPEND && USE_TOUCH_WAKEUP
 
 // Touch event is packed 32-bit value
 //

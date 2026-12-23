@@ -1,26 +1,22 @@
 use heapless::Vec;
 
-use crate::{
-    error::Error,
-    micropython::{buffer::StrBuffer, gc::GcBox},
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{
-            swipe_detect::SwipeConfig,
-            text::paragraphs::{Paragraph, ParagraphSource, ParagraphVecShort, Paragraphs, VecExt},
-            Component, Event, EventCtx, Paginate,
-        },
-        event::SwipeEvent,
-        flow::Swipable,
-        geometry::{Direction, Rect},
-        layout::util::MAX_XPUBS,
-        shape::Renderer,
-        util::Pager,
-    },
+use super::{theme, Frame, FrameMsg, Header};
+use crate::micropython::buffer::StrBuffer;
+use crate::micropython::gc::GcBox;
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::swipe_detect::SwipeConfig;
+use crate::ui::component::text::paragraphs::{
+    Paragraph, ParagraphSource, ParagraphVecShort, Paragraphs, VecExt,
 };
-
-use super::{theme, Frame, FrameMsg};
+use crate::ui::component::{Component, Event, EventCtx, Paginate};
+use crate::ui::event::SwipeEvent;
+use crate::ui::flow::Swipable;
+use crate::ui::geometry::{Direction, Rect};
+use crate::ui::layout::util::MAX_XPUBS;
+use crate::ui::shape::Renderer;
+use crate::ui::util::Pager;
 
 pub struct AddressDetails {
     details: Frame<Paragraphs<ParagraphVecShort<'static>>>,
@@ -58,14 +54,15 @@ impl AddressDetails {
             para.add(Paragraph::new(&theme::TEXT_MONO_GREY_LIGHT, p));
         }
         let result = Self {
-            details: Frame::left_aligned(details_title, para.into_paragraphs())
-                .with_cancel_button()
-                .with_horizontal_pages(),
-            xpub_view: Frame::left_aligned(
-                " \n ".into(),
+            details: Frame::with_header(
+                Header::left_aligned(details_title).with_cancel_button(),
+                para.into_paragraphs(),
+            )
+            .with_horizontal_pages(),
+            xpub_view: Frame::with_header(
+                Header::left_aligned(" \n ".into()).with_cancel_button(),
                 Paragraph::new(&theme::TEXT_MONO_GREY_LIGHT, "").into_paragraphs(),
             )
-            .with_cancel_button()
             .with_horizontal_pages(),
             xpubs: Vec::new(),
             xpub_page_count: Vec::new(),
@@ -98,7 +95,7 @@ impl AddressDetails {
         let mut xpub_index = 0;
         let mut xpub_page = scrollbar_page;
         for page_count in self.xpub_page_count.iter() {
-            let page_count = *page_count as u16;
+            let page_count = u16::from(*page_count);
             if page_count <= xpub_page {
                 xpub_page -= page_count;
                 xpub_index += 1;
@@ -113,7 +110,7 @@ impl AddressDetails {
 impl Paginate for AddressDetails {
     fn pager(&self) -> Pager {
         let total_xpub_pages: u8 = self.xpub_page_count.iter().copied().sum();
-        Pager::new(total_xpub_pages as u16 + 1).with_current(self.current_page)
+        Pager::new(u16::from(total_xpub_pages) + 1).with_current(self.current_page)
     }
 
     fn change_page(&mut self, to_page: u16) {

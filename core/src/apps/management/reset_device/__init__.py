@@ -1,14 +1,17 @@
-from typing import TYPE_CHECKING, Sequence
+from micropython import const
+from typing import TYPE_CHECKING
 
 import storage
 import storage.device as storage_device
+import trezorui_api
 from trezor import TR
 from trezor.crypto import hmac, slip39
 from trezor.enums import BackupType, MessageType
-from trezor.ui.layouts import confirm_action
+from trezor.ui.layouts import BR_CODE_OTHER, confirm_action, confirm_properties
 from trezor.wire import ProcessError
 
 from apps.common import backup_types
+from apps.common.lock_manager import with_prolonged_suspend_time
 
 from . import layout
 
@@ -17,8 +20,10 @@ if __debug__:
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
+    from collections.abc import Sequence
 
     from trezor.messages import ResetDevice, Success
+    from trezor.ui.layouts import PropertyType
 
 
 BAK_T_BIP39 = BackupType.Bip39  # global_import_cache
@@ -28,10 +33,11 @@ BAK_T_SLIP39_SINGLE_EXT = BackupType.Slip39_Single_Extendable  # global_import_c
 BAK_T_SLIP39_BASIC_EXT = BackupType.Slip39_Basic_Extendable  # global_import_cache
 BAK_T_SLIP39_ADVANCED_EXT = BackupType.Slip39_Advanced_Extendable  # global_import_cache
 _DEFAULT_BACKUP_TYPE = BAK_T_BIP39
+_ENTROPY_SIZE = const(32)
 
 
 async def reset_device(msg: ResetDevice) -> Success:
-    from trezor import config
+    from trezor import config, utils
     from trezor.crypto import bip39, random
     from trezor.messages import EntropyAck, EntropyRequest, Success
     from trezor.pin import render_empty_loader
@@ -40,7 +46,7 @@ async def reset_device(msg: ResetDevice) -> Success:
         prompt_backup,
         show_wallet_created_success,
     )
-    from trezor.wire.context import call, try_get_ctx_ids
+    from trezor.wire.context import call, continue_on_errors, try_get_ctx_ids
 
     from apps.common.request_pin import request_pin_confirm
 
@@ -84,7 +90,10 @@ async def reset_device(msg: ResetDevice) -> Success:
     prev_int_entropy = None
     while True:
         # generate internal entropy
-        int_entropy = random.bytes(32, True)
+        int_entropy = random.bytes(_ENTROPY_SIZE, True)
+        if len(int_entropy) != _ENTROPY_SIZE:
+            utils.halt("Invalid internal entropy")
+
         if __debug__:
             storage.debug.reset_internal_entropy[:] = int_entropy
 
@@ -100,6 +109,10 @@ async def reset_device(msg: ResetDevice) -> Success:
             EntropyAck,
         )
         ext_entropy = entropy_ack.entropy
+
+        if len(ext_entropy) * 8 < msg.strength:
+            raise ProcessError("Insufficient external entropy")
+
         # For SLIP-39 this is the Encrypted Master Secret
         secret = _compute_secret_from_entropy(int_entropy, ext_entropy, msg.strength)
 
@@ -123,23 +136,31 @@ async def reset_device(msg: ResetDevice) -> Success:
     if perform_backup:
         perform_backup = await prompt_backup()
 
-    # generate and display backup information for the master secret
-    if perform_backup:
-        await backup_seed(backup_type, secret)
+    # avoid failing backup process due to I/O-related errors
+    with continue_on_errors("Backup in progress"):
+        # generate and display backup information for the master secret
+        if perform_backup:
+            # choose backup handler (prompt the user if method is `None`)
+            handler = await layout.choose_backup_handler(msg.backup_method)
+            await backup_seed(
+                handler=handler,
+                backup_type=backup_type,
+                mnemonic_secret=secret,
+            )
 
-    # write settings and master secret into storage
-    if msg.label is not None:
-        storage_device.set_label(msg.label)
-    storage_device.set_passphrase_enabled(bool(msg.passphrase_protection))
-    storage_device.store_mnemonic_secret(
-        secret=secret,  # for SLIP-39, this is the EMS
-        needs_backup=not perform_backup,
-        no_backup=bool(msg.no_backup),
-    )
+        # write settings and master secret into storage
+        if msg.label is not None:
+            storage_device.set_label(msg.label)
+        storage_device.set_passphrase_enabled(bool(msg.passphrase_protection))
+        storage_device.store_mnemonic_secret(
+            secret=secret,  # for SLIP-39, this is the EMS
+            needs_backup=not perform_backup,
+            no_backup=bool(msg.no_backup),
+        )
 
-    # if we backed up the wallet, show success message
-    if perform_backup:
-        await layout.show_backup_success()
+        # if we backed up the wallet, show success message
+        if perform_backup:
+            await layout.show_backup_success()
 
     return Success(message="Initialized")  # TODO: Why "Initialized?"
 
@@ -175,38 +196,94 @@ async def _entropy_check(secret: bytes) -> bool:
         msg = await get_public_key(req, keychain=keychain)
 
 
-async def _backup_bip39(mnemonic: str) -> None:
+async def _backup_bip39(handler: layout.BackupHandler, mnemonic: str) -> None:
     words = mnemonic.split()
-    await layout.show_backup_intro(single_share=True, num_of_words=len(words))
-    await layout.show_and_confirm_single_share(words)
+    await handler.intro(num_of_words=len(words))
+    await layout.show_and_confirm_single_share(handler, words)
 
 
 async def _backup_slip39_single(
-    encrypted_master_secret: bytes, extendable: bool
+    handler: layout.BackupHandler,
+    encrypted_master_secret: bytes,
+    extendable: bool,
 ) -> None:
     mnemonics = _get_slip39_mnemonics(encrypted_master_secret, 1, ((1, 1),), extendable)
     words = mnemonics[0][0].split()
 
     # for a single 1-of-1 group, we use the same layouts as for BIP39
-    await layout.show_backup_intro(single_share=True, num_of_words=len(words))
-    await layout.show_and_confirm_single_share(words)
+    await handler.intro(num_of_words=len(words))
+    await layout.show_and_confirm_single_share(handler, words)
 
 
 async def _backup_slip39_basic(
-    encrypted_master_secret: bytes, num_of_words: int, extendable: bool
+    handler: layout.BackupHandler,
+    encrypted_master_secret: bytes,
+    num_of_words: int,
+    extendable: bool,
 ) -> None:
     group_threshold = 1
 
-    await layout.show_backup_intro(single_share=False)
+    await handler.intro()
 
-    # get number of shares
-    await layout.slip39_show_checklist(0, advanced=False)
-    share_count = await layout.slip39_prompt_number_of_shares(num_of_words)
+    share_count: int | None = None
+    share_threshold: int | None = None
 
-    # get threshold
-    await layout.slip39_show_checklist(1, advanced=False, count=share_count)
-    share_threshold = await layout.slip39_prompt_threshold(share_count)
+    # Let the user go back and forth between the steps, keeping the already
+    # entered values. `BACK` results can only occur on layouts that support
+    # going back; other layouts only ever confirm and march forward.
+    step = 0
+    while True:
+        if step == 0:
+            # checklist: set number of shares
+            # (no going back from the first step)
+            await layout.slip39_show_checklist(0, advanced=False)
+            step = 1
+        elif step == 1:
+            # get number of shares
+            result = await layout.slip39_prompt_number_of_shares(
+                num_of_words, init_value=share_count
+            )
+            if result is trezorui_api.BACK:
+                step = 0
+            else:
+                assert isinstance(result, int)
+                share_count = result
+                step = 2
+        elif step == 2:
+            # checklist: set threshold
+            assert share_count is not None
+            result = await layout.slip39_show_checklist(
+                1, advanced=False, count=share_count, back_button=True
+            )
+            step = 1 if result is trezorui_api.BACK else 3
+        elif step == 3:
+            # get threshold
+            assert share_count is not None
+            result = await layout.slip39_prompt_threshold(
+                share_count, init_value=share_threshold
+            )
+            if result is trezorui_api.BACK:
+                step = 2
+            else:
+                assert isinstance(result, int)
+                share_threshold = result
+                step = 4
+        else:
+            # checklist: write down and check the shares
+            assert share_count is not None and share_threshold is not None
+            result = await layout.slip39_show_checklist(
+                2,
+                advanced=False,
+                count=share_count,
+                threshold=share_threshold,
+                back_button=True,
+            )
+            if result is trezorui_api.BACK:
+                step = 3
+            else:
+                break
 
+    assert share_count is not None and share_threshold is not None
     mnemonics = _get_slip39_mnemonics(
         encrypted_master_secret,
         group_threshold,
@@ -215,44 +292,160 @@ async def _backup_slip39_basic(
     )
 
     # show and confirm individual shares
-    await layout.slip39_show_checklist(
-        2, advanced=False, count=share_count, threshold=share_threshold
-    )
-    await layout.slip39_basic_show_and_confirm_shares(mnemonics[0])
+    await layout.slip39_basic_show_and_confirm_shares(handler, mnemonics[0])
+
+
+async def _prompt_slip39_groups(
+    num_of_words: int,
+    groups_count: int,
+    groups: list[tuple[int, int]],
+) -> bool:
+    """Prompt for the share count and threshold of each group, letting the
+    user go back and forth between the groups. The entered (threshold, share
+    count) pairs are stored in `groups`, preselecting the previously entered
+    values.
+
+    Returns False if the user wants to go back from the first group,
+    otherwise True.
+    """
+    group_index = 0
+    # share count of the group currently being configured
+    pending_share_count: int | None = None
+    # whether to prompt for the group's share count or go straight to its
+    # threshold (used when going back to a previous group)
+    prompt_shares = True
+    while group_index < groups_count:
+        if prompt_shares:
+            # get number of shares of the current group
+            result = await layout.slip39_prompt_number_of_shares(
+                num_of_words,
+                group_index,
+                init_value=(
+                    pending_share_count
+                    if pending_share_count is not None
+                    else groups[group_index][1]
+                    if group_index < len(groups)
+                    else None
+                ),
+            )
+            if result is trezorui_api.BACK:
+                if group_index == 0:
+                    return False  # back to the checklist
+                # back to the previous group's threshold
+                group_index -= 1
+                pending_share_count = groups[group_index][1]
+                prompt_shares = False
+                continue
+            assert isinstance(result, int)
+            pending_share_count = result
+
+        # get threshold of the current group
+        assert pending_share_count is not None
+        result = await layout.slip39_prompt_threshold(
+            pending_share_count,
+            group_index,
+            init_value=(groups[group_index][0] if group_index < len(groups) else None),
+        )
+        if result is trezorui_api.BACK:
+            # back to the current group's number of shares
+            prompt_shares = True
+            continue
+        assert isinstance(result, int)
+        group = (result, pending_share_count)
+        if group_index < len(groups):
+            groups[group_index] = group
+        else:
+            assert group_index == len(groups)
+            groups.append(group)
+        pending_share_count = None
+        group_index += 1
+        prompt_shares = True
+    return True
 
 
 async def _backup_slip39_advanced(
-    encrypted_master_secret: bytes, num_of_words: int, extendable: bool
+    handler: layout.BackupHandler,
+    encrypted_master_secret: bytes,
+    num_of_words: int,
+    extendable: bool,
 ) -> None:
-    await layout.show_backup_intro(single_share=False)
+    await handler.intro()
 
-    # get number of groups
-    await layout.slip39_show_checklist(0, advanced=True)
-    groups_count = await layout.slip39_advanced_prompt_number_of_groups()
+    groups_count: int | None = None
+    group_threshold: int | None = None
+    groups: list[tuple[int, int]] = []
 
-    # get group threshold
-    await layout.slip39_show_checklist(1, advanced=True, count=groups_count)
-    group_threshold = await layout.slip39_advanced_prompt_group_threshold(groups_count)
+    # Let the user go back and forth between the steps, keeping the already
+    # entered values. `BACK` results can only occur on layouts that support
+    # going back; other layouts only ever confirm and march forward.
+    step = 0
+    while True:
+        if step == 0:
+            # checklist: set number of groups
+            # (no going back from the first step)
+            await layout.slip39_show_checklist(0, advanced=True)
+            step = 1
+        elif step == 1:
+            # get number of groups
+            result = await layout.slip39_advanced_prompt_number_of_groups(
+                init_value=groups_count
+            )
+            if result is trezorui_api.BACK:
+                step = 0
+            else:
+                assert isinstance(result, int)
+                groups_count = result
+                # keep the already entered groups that still fit
+                del groups[groups_count:]
+                step = 2
+        elif step == 2:
+            # checklist: set group threshold
+            assert groups_count is not None
+            result = await layout.slip39_show_checklist(
+                1, advanced=True, count=groups_count, back_button=True
+            )
+            step = 1 if result is trezorui_api.BACK else 3
+        elif step == 3:
+            # get group threshold
+            assert groups_count is not None
+            result = await layout.slip39_advanced_prompt_group_threshold(
+                groups_count, init_value=group_threshold
+            )
+            if result is trezorui_api.BACK:
+                step = 2
+            else:
+                assert isinstance(result, int)
+                group_threshold = result
+                step = 4
+        elif step == 4:
+            # checklist: set sizes and thresholds of the individual groups
+            assert groups_count is not None and group_threshold is not None
+            result = await layout.slip39_show_checklist(
+                2,
+                advanced=True,
+                count=groups_count,
+                threshold=group_threshold,
+                back_button=True,
+            )
+            step = 3 if result is trezorui_api.BACK else 5
+        else:
+            # get sizes and thresholds of the individual groups
+            assert step == 5 and groups_count is not None
+            if await _prompt_slip39_groups(num_of_words, groups_count, groups):
+                break
+            step = 4  # back to the checklist
 
-    # get shares and thresholds
-    await layout.slip39_show_checklist(
-        2, advanced=True, count=groups_count, threshold=group_threshold
-    )
-    groups = []
-    for i in range(groups_count):
-        share_count = await layout.slip39_prompt_number_of_shares(num_of_words, i)
-        share_threshold = await layout.slip39_prompt_threshold(share_count, i)
-        groups.append((share_threshold, share_count))
-
+    assert group_threshold is not None
     mnemonics = _get_slip39_mnemonics(
         encrypted_master_secret, group_threshold, groups, extendable
     )
 
     # show and confirm individual shares
-    await layout.slip39_advanced_show_and_confirm_shares(mnemonics)
+    await layout.slip39_advanced_show_and_confirm_shares(handler, mnemonics)
 
 
 async def backup_slip39_custom(
+    handler: layout.BackupHandler,
     encrypted_master_secret: bytes,
     group_threshold: int,
     groups: Sequence[tuple[int, int]],
@@ -260,23 +453,48 @@ async def backup_slip39_custom(
 ) -> None:
     # show and confirm individual shares
     if len(groups) == 1 and groups[0][0] == 1 and groups[0][1] == 1:
-        await _backup_slip39_single(encrypted_master_secret, extendable)
+        await _backup_slip39_single(handler, encrypted_master_secret, extendable)
     else:
         mnemonics = _get_slip39_mnemonics(
             encrypted_master_secret, group_threshold, groups, extendable
         )
-        await confirm_action(
-            "warning_shamir_backup",
-            TR.reset__title_shamir_backup,
-            description=TR.reset__create_x_of_y_multi_share_backup_template.format(
-                groups[0][0], groups[0][1]
-            ),
-            verb=TR.buttons__continue,
-        )
         if len(groups) == 1:
-            await layout.slip39_basic_show_and_confirm_shares(mnemonics[0])
+            await confirm_action(
+                "warning_shamir_backup",
+                TR.reset__title_shamir_backup,
+                description=TR.reset__create_x_of_y_multi_share_backup_template.format(
+                    groups[0][0], groups[0][1]
+                ),
+                verb=TR.buttons__continue,
+            )
+            await layout.slip39_basic_show_and_confirm_shares(handler, mnemonics[0])
         else:
-            await layout.slip39_advanced_show_and_confirm_shares(mnemonics)
+            await confirm_action(
+                "warning_shamir_advanced_backup",
+                TR.reset__recovery_wallet_backup_title,
+                description=TR.backup__info_multi_group_backup.format(
+                    len(groups), group_threshold
+                ),
+                verb=TR.buttons__continue,
+            )
+
+            props: list[PropertyType] = []
+            for idx, (threshold, n_group) in enumerate(groups):
+                props.append(
+                    (
+                        TR.recovery__group_num_template.format(idx + 1),
+                        TR.backup__info_n_of_m_template.format(threshold, n_group),
+                        False,
+                    )
+                )
+            await confirm_properties(
+                "shamir_advanced_backup_groups",
+                TR.reset__recovery_wallet_backup_title,
+                props,
+                br_code=BR_CODE_OTHER,
+                verb=TR.buttons__continue,
+            )
+            await layout.slip39_advanced_show_and_confirm_shares(handler, mnemonics)
 
 
 def _get_slip39_mnemonics(
@@ -338,17 +556,26 @@ def _compute_secret_from_entropy(
     return secret
 
 
-async def backup_seed(backup_type: BackupType, mnemonic_secret: bytes) -> None:
+@with_prolonged_suspend_time
+async def backup_seed(
+    handler: layout.BackupHandler,
+    backup_type: BackupType,
+    mnemonic_secret: bytes,
+) -> None:
     if backup_types.is_slip39_backup_type(backup_type):
         num_of_words = backup_types.get_num_of_words_per_share(
             backup_type, len(mnemonic_secret)
         )
         extendable = backup_types.is_extendable_backup_type(backup_type)
         if backup_types.is_slip39_advanced_backup_type(backup_type):
-            await _backup_slip39_advanced(mnemonic_secret, num_of_words, extendable)
+            await _backup_slip39_advanced(
+                handler, mnemonic_secret, num_of_words, extendable
+            )
         elif backup_type == BAK_T_SLIP39_SINGLE_EXT:
-            await _backup_slip39_single(mnemonic_secret, extendable)
+            await _backup_slip39_single(handler, mnemonic_secret, extendable)
         else:
-            await _backup_slip39_basic(mnemonic_secret, num_of_words, extendable)
+            await _backup_slip39_basic(
+                handler, mnemonic_secret, num_of_words, extendable
+            )
     else:
-        await _backup_bip39(mnemonic_secret.decode())
+        await _backup_bip39(handler, mnemonic_secret.decode())

@@ -14,12 +14,13 @@
 #define ED25519_FN(fn) fn
 #endif
 
-#include "ed25519-donna.h"
 #include "ed25519.h"
+#include "ed25519-donna.h"
 
+#include "consteq.h"
 #include "ed25519-hash-custom.h"
-#include "rand.h"
 #include "memzero.h"
+#include "rand.h"
 
 /*
 	Generates a (extsk[0..31]) and aExt (extsk[32..63])
@@ -77,8 +78,11 @@ ED25519_FN(ed25519_cosi_sign) (const unsigned char *m, size_t mlen, const ed2551
 
 	/* r */
 	expand_raw256_modm(r, nonce);
-	if (!is_reduced256_modm(r))
+	if (!is_reduced256_modm(r)) {
+		memzero(&extsk, sizeof(extsk));
+		memzero(&r, sizeof(r));
 		return -1;
+	}
 
 	/* S = H(R,A,m).. */
 	ed25519_hram(hram, R, pk, m, mlen);
@@ -176,7 +180,7 @@ ED25519_FN(ed25519_sign_open) (const unsigned char *m, size_t mlen, const ed2551
 	ge25519_pack(checkR, &R);
 
 	/* check that R = SB - H(R,A,m)A */
-	return ed25519_verify(RS, checkR, 32) ? 0 : -1;
+	return consteq(RS, checkR, 32) ? 0 : -1;
 }
 
 int
@@ -219,7 +223,7 @@ ed25519_publickey_ext(const ed25519_secret_key extsk, ed25519_public_key pk) {
 }
 
 int
-ed25519_cosi_combine_publickeys(ed25519_public_key res, CONST ed25519_public_key *pks, size_t n) {
+ed25519_cosi_combine_publickeys(ed25519_public_key res, const ed25519_public_key *pks, size_t n) {
 	size_t i = 0;
 	ge25519 P = {0};
 	ge25519_pniels sump = {0};
@@ -250,7 +254,7 @@ ed25519_cosi_combine_publickeys(ed25519_public_key res, CONST ed25519_public_key
 }
 
 void
-ed25519_cosi_combine_signatures(ed25519_signature res, const ed25519_public_key R, CONST ed25519_cosi_signature *sigs, size_t n) {
+ed25519_cosi_combine_signatures(ed25519_signature res, const ed25519_public_key R, const ed25519_cosi_signature *sigs, size_t n) {
 	bignum256modm s = {0}, t = {0};
 	size_t i = 0;
 

@@ -1,21 +1,23 @@
 mod button;
+mod connection_indicator;
 mod error;
 mod fuel_gauge;
 mod update_screen;
 mod welcome_screen;
 
-pub use button::{Button, ButtonContent, ButtonMsg, ButtonStyle, ButtonStyleSheet, IconText};
+pub use button::{
+    Button, ButtonContent, ButtonMsg, ButtonStyle, ButtonStyleSheet, HapticMode, IconText,
+};
+pub use connection_indicator::ConnectionIndicator;
 pub use error::ErrorScreen;
 pub use fuel_gauge::FuelGauge;
 pub use update_screen::UpdateScreen;
 pub use welcome_screen::WelcomeScreen;
 
 use super::{fonts, theme};
-use crate::ui::{
-    display::Font,
-    geometry::{Alignment2D, Offset, Point},
-    shape::{self, Renderer},
-};
+use crate::ui::display::Font;
+use crate::ui::geometry::{Alignment2D, Offset, Point};
+use crate::ui::shape::{self, Renderer};
 
 pub fn render_logo<'s>(target: &mut impl Renderer<'s>) {
     const TEXT_ORIGIN: Point = Point::new(24, 76);

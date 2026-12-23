@@ -1,19 +1,23 @@
-use super::{super::model, *};
-use crate::{
-    error::Error,
-    micropython::{
-        buffer::{get_buffer, get_buffer_mut, StrBuffer},
-        list::List,
-        macros::*,
-        map::Map,
-        module::Module,
-        obj::Obj,
-        qstr::Qstr,
-        simple_type::SimpleTypeObj,
-        typ::Type,
-        util,
-    },
-};
+use super::super::model;
+use super::*;
+use crate::micropython::buffer::{get_buffer, get_buffer_mut, StrBuffer};
+use crate::micropython::list::List;
+use crate::micropython::macros::*;
+use crate::micropython::map::Map;
+use crate::micropython::module::Module;
+use crate::micropython::qstr::Qstr;
+use crate::micropython::simple_type::SimpleTypeObj;
+use crate::micropython::typ::FullType;
+use crate::micropython::{util, Error, Obj};
+
+impl From<BleError> for Error {
+    fn from(error: BleError) -> Self {
+        match error {
+            BleError::CommandFailed => Error::RuntimeError(c"BLE command failed"),
+            BleError::WriteFailed => Error::RuntimeError(c"BLE write failed"),
+        }
+    }
+}
 
 extern "C" fn py_erase_bonds() -> Obj {
     let block = || {
@@ -24,21 +28,21 @@ extern "C" fn py_erase_bonds() -> Obj {
 }
 
 extern "C" fn py_unpair(obj: Obj) -> Obj {
-    // Accepts: None OR a 6-byte MAC address (bytes-like)
-    let addr_bytes_opt = if obj == Obj::const_none() {
-        None
-    } else {
-        let bytes: [u8; 6] = unwrap!(util::iter_into_array(obj));
-        Some(bytes)
-    };
-
     let block = || {
+        // Accepts: None OR a 6-byte MAC address (bytes-like)
+        let addr_bytes_opt = if obj == Obj::const_none() {
+            None
+        } else {
+            let bytes: [u8; 6] = util::iter_into_array(obj)?;
+            Some(bytes)
+        };
+
         if let Some(bytes) = addr_bytes_opt {
             // Scan bonds, unpair on match, and stop.
             get_bonds(|bonds| -> Result<(), Error> {
                 for b in bonds {
                     if b.addr == bytes {
-                        return unpair(Some(b));
+                        return Ok(unpair(Some(b))?);
                     }
                 }
                 Err(Error::ValueError(c"Address not found among bonds"))
@@ -65,12 +69,12 @@ extern "C" fn py_start_advertising(whitelist: Obj, name: Obj) -> Obj {
         let name = name.try_into_option::<StrBuffer>()?;
         let name = name.as_deref().unwrap_or(model::FULL_NAME);
 
-        if whitelist {
-            switch_on(name)?;
+        let adv_name = if whitelist {
+            switch_on(name)?
         } else {
-            pairing_mode(name)?;
+            pairing_mode(name)?
         };
-        Ok(Obj::const_none())
+        adv_name.try_into()
     };
     unsafe { util::try_or_raise(block) }
 }
@@ -255,7 +259,7 @@ extern "C" fn py_iface_read(n_args: usize, args: *const Obj) -> Obj {
         if buf.len() < RX_PACKET_SIZE {
             return Err(Error::ValueError(c"Buffer too small"));
         }
-        let read_len = read(buf, RX_PACKET_SIZE)?;
+        let read_len = read(&mut buf[..RX_PACKET_SIZE])?;
         if read_len != RX_PACKET_SIZE {
             return Err(Error::ValueError(c"Unexpected read length"));
         }
@@ -264,7 +268,7 @@ extern "C" fn py_iface_read(n_args: usize, args: *const Obj) -> Obj {
     unsafe { util::try_with_args_and_kwargs(n_args, args, &Map::EMPTY, block) }
 }
 
-static BLE_INTERFACE_TYPE: Type = obj_type! {
+static BLE_INTERFACE_TYPE: FullType = obj_type! {
     name: Qstr::MP_QSTR_BLEIF,
     locals: &obj_dict!(obj_map! {
         Qstr::MP_QSTR_iface_num => obj_fn_1!(py_iface_num).as_obj(),
@@ -339,7 +343,7 @@ pub static mp_module_trezorble: Module = obj_module! {
     ///     """
     Qstr::MP_QSTR_start_comm => obj_fn_0!(py_start_comm).as_obj(),
 
-    /// def start_advertising(whitelist: bool, name: str | None):
+    /// def start_advertising(whitelist: bool, name: str | None) -> str:
     ///     """
     ///     Start advertising.
     ///     Raises exception if BLE driver reports an error.

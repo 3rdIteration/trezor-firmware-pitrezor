@@ -126,8 +126,7 @@ void SystemInit(void) {
   FLASH->ACR = FLASH_ACR_LATENCY_5WS;
   // wait until the new wait state config takes effect -- per section 3.5.1
   // guidance
-  while ((FLASH->ACR & FLASH_ACR_LATENCY) != FLASH_ACR_LATENCY_5WS)
-    ;
+  while ((FLASH->ACR & FLASH_ACR_LATENCY) != FLASH_ACR_LATENCY_5WS);
   // configure main PLL
   // reference RM0090 section 6.3.2
   RCC->PLLCFGR =
@@ -148,24 +147,19 @@ void SystemInit(void) {
   RCC->CR |= RCC_CR_CSSON | RCC_CR_HSEON | RCC_CR_PLLON;
   // wait until PLL and HSE ready
   while ((RCC->CR & (RCC_CR_PLLRDY | RCC_CR_HSERDY)) !=
-         (RCC_CR_PLLRDY | RCC_CR_HSERDY))
-    ;
+         (RCC_CR_PLLRDY | RCC_CR_HSERDY));
   // APB2=2, APB1=4, AHB=1, system clock = main PLL
   const uint32_t cfgr = RCC_CFGR_PPRE2_DIV2 | RCC_CFGR_PPRE1_DIV4 |
                         RCC_CFGR_HPRE_DIV1 | RCC_CFGR_SW_PLL;
   RCC->CFGR = cfgr;
   // wait until PLL is system clock and also verify that the pre-scalers were
   // set
-  while (RCC->CFGR != (RCC_CFGR_SWS_PLL | cfgr))
-    ;
+  while (RCC->CFGR != (RCC_CFGR_SWS_PLL | cfgr));
   // turn off the HSI as it is now unused (it will be turned on again
   // automatically if a clock security failure occurs)
   RCC->CR &= ~RCC_CR_HSION;
   // wait until ths HSI is off
-  while ((RCC->CR & RCC_CR_HSION) == RCC_CR_HSION)
-    ;
-  // init the TRNG peripheral
-  rng_init();
+  while ((RCC->CR & RCC_CR_HSION) == RCC_CR_HSION);
   // set CP10 and CP11 to enable full access to the fpu coprocessor; ARMv7-M
   // Architecture Reference Manual section B3.2.20
   SCB->CPACR |= ((3U << 22) | (3U << 20));
@@ -195,8 +189,7 @@ void set_core_clock(clock_settings_t settings) {
   RCC->CR |= RCC_CR_HSION;
 
   // Wait till HSI is ready
-  while (!(RCC->CR & RCC_CR_HSIRDY))
-    ;
+  while (!(RCC->CR & RCC_CR_HSIRDY));
 
   // Select HSI clock as main clock
   RCC->CFGR = (RCC->CFGR & ~(RCC_CFGR_SW)) | RCC_CFGR_SW_HSI;
@@ -219,8 +212,7 @@ void set_core_clock(clock_settings_t settings) {
   RCC->CR |= RCC_CR_PLLON;
 
   // Wait till PLL is ready
-  while (!(RCC->CR & RCC_CR_PLLRDY))
-    ;
+  while (!(RCC->CR & RCC_CR_PLLRDY));
 
   // Enable PLL as main clock
   RCC->CFGR = (RCC->CFGR & ~(RCC_CFGR_SW)) | RCC_CFGR_SW_PLL;
@@ -231,12 +223,16 @@ void set_core_clock(clock_settings_t settings) {
   // automatically if a clock security failure occurs)
   RCC->CR &= ~RCC_CR_HSION;
   // wait until ths HSI is off
-  while ((RCC->CR & RCC_CR_HSION) == RCC_CR_HSION)
-    ;
+  while ((RCC->CR & RCC_CR_HSION) == RCC_CR_HSION);
 }
 #endif
 
+#ifdef BOARDLOADER
 __attribute((no_stack_protector)) void reset_handler(void) {
+#else
+__attribute((no_stack_protector)) void reset_handler(startup_args_t* args) {
+#endif
+
 #ifdef BOOTLOADER
   uint32_t r11_value;
   // Copy the value of R11 to the local variable r11_value
@@ -254,9 +250,6 @@ __attribute((no_stack_protector)) void reset_handler(void) {
   // Clear unused part of stack
   clear_unused_stack();
 
-  // Initialize random number generator
-  rng_init();
-
   // Clear all memory except stack.
   // Keep also bootargs in bootloader and boardloader.
   memregion_t region = MEMREGION_ALL_STARTUP_RAM;
@@ -267,16 +260,26 @@ __attribute((no_stack_protector)) void reset_handler(void) {
 #endif
 
 #ifdef BOARDLOADER
-  memregion_fill(&region, rng_get());
+  // In boardloader we fill the memory twice (FIH)
+  memregion_fill(&region, 0xFFFFFFFF);
+  __COMPILER_BARRIER();  // FIH
 #endif
   memregion_fill(&region, 0);
 
   // Initialize .bss, .data, ...
   init_linker_sections();
 
+  // Initialize RNG after memory has been initialized.
+  // If the RNG fails, we continue anyway to be able to show RSOD
+  ts_t ignored = rng_init();
+  UNUSED(ignored);
+
   // Initialize stack protector guard value
   extern uint32_t __stack_chk_guard;
-  __stack_chk_guard = rng_get();
+  if (ts_error(rng_get_unchecked(&__stack_chk_guard))) {
+    // Use a fallback value
+    __stack_chk_guard = 0xDEADBEEF;
+  }
 
   // Now everything is perfectly initialized and we can do anything
   // in C code
@@ -285,6 +288,12 @@ __attribute((no_stack_protector)) void reset_handler(void) {
 
 #ifdef BOOTLOADER
   bootargs_init(r11_value);
+#endif
+
+#ifndef BOARDLOADER
+  // Arguments passing between stages is not used on legacy models
+  // but may be enabled if needed in the future
+  // startup_args_import(args);
 #endif
 
   // Enable interrupts and fault handlers

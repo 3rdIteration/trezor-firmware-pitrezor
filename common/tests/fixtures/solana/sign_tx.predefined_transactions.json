@@ -8,6 +8,7 @@
       "description": "Transfer Token - predefined",
       "parameters": {
         "address": "m/44'/501'/0'/0'",
+        "chunkify": false,
         "construct": {
           "version": null,
           "header": {
@@ -31,7 +32,7 @@
                 "token_mint": 3,
                 "destination_account": 2,
                 "owner": 0,
-                "multisig_signers": []
+                "trailing_accounts": []
               },
               "data": {
                 "instruction_id": 12,
@@ -61,6 +62,7 @@
       "description": "Transfer Token - predefined - with definitions",
       "parameters": {
         "address": "m/44'/501'/0'/0'",
+        "chunkify": true,
         "construct": {
           "version": null,
           "header": {
@@ -84,7 +86,7 @@
                 "token_mint": 3,
                 "destination_account": 2,
                 "owner": 0,
-                "multisig_signers": []
+                "trailing_accounts": []
               },
               "data": {
                 "instruction_id": 12,
@@ -119,6 +121,7 @@
       "description": "Create Token Account and Transfer Token - predefined",
       "parameters": {
         "address": "m/44'/501'/0'/0'",
+        "chunkify": true,
         "construct": {
           "version": null,
           "header": {
@@ -159,7 +162,7 @@
                 "token_mint": 6,
                 "destination_account": 2,
                 "owner": 0,
-                "multisig_signers": []
+                "trailing_accounts": []
               },
               "data": {
                 "instruction_id": 12,

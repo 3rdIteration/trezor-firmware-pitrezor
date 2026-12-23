@@ -40,7 +40,7 @@
 #define MPUX_TYPE_FLASH_DATA 3
 #define MPUX_TYPE_SRAM_CODE 4
 
-const static struct {
+static const struct {
   uint32_t xn;    // executable
   uint32_t attr;  // attribute index
   uint32_t sh;    // shareable
@@ -109,7 +109,7 @@ static inline uint32_t mpu_permission_lookup(bool write, bool unpriv) {
     uint32_t _ap = mpu_permission_lookup(_write, _unpriv);   \
     uint32_t _xn = mpu_region_lookup[_type].xn;              \
     MPU->RBAR = _start | _sh | _ap | _xn;                    \
-    uint32_t _limit = (_start + (size)-1) & (~0x1F);         \
+    uint32_t _limit = (_start + (size) - 1) & (~0x1F);       \
     uint32_t _attr = mpu_region_lookup[_type].attr << 1;     \
     uint32_t _enable = LL_MPU_REGION_ENABLE;                 \
     MPU->RLAR = _limit | _attr | _enable;                    \
@@ -182,7 +182,7 @@ static inline bool is_flash_address(uint32_t addr) {
 #ifdef SECMON
 extern uint32_t _secmon_size;
 #define SECMON_START FIRMWARE_START_S
-#define SECMON_SIZE (uint32_t) & _secmon_size
+#define SECMON_SIZE (uint32_t)&_secmon_size
 #endif
 
 #ifdef KERNEL
@@ -190,12 +190,12 @@ extern uint32_t _kernel_flash_start;
 extern uint32_t _kernel_flash_end;
 
 #ifdef USE_SECMON_LAYOUT
-#define KERNEL_START ((uint32_t) & _kernel_flash_start)
+#define KERNEL_START ((uint32_t)&_kernel_flash_start)
 #else
 #define KERNEL_START FIRMWARE_START
 #endif
 
-#define KERNEL_END ALIGN_UP((uint32_t) & _kernel_flash_end, COREAPP_ALIGNMENT)
+#define KERNEL_END ALIGN_UP((uint32_t)&_kernel_flash_end, COREAPP_ALIGNMENT)
 #define KERNEL_SIZE (KERNEL_END - KERNEL_START)
 #endif  // KERNEL
 
@@ -209,6 +209,8 @@ typedef struct {
   mpu_area_t active_fb;
   // Applet thread-local storage area
   mpu_area_t app_tls;
+  // Applet has access to the framebuffer
+  bool app_fb_access;
 
 } mpu_driver_t;
 
@@ -217,7 +219,8 @@ mpu_driver_t g_mpu_driver = {
     .mode = MPU_MODE_DISABLED,
 };
 
-// forward declaration
+// forward declarations
+static void mpu_update_region5(mpu_mode_t mode);
 static void mpu_update_region7(mpu_mode_t mode);
 
 static inline void mpu_disable(void) {
@@ -264,14 +267,6 @@ static void mpu_init_fixed_regions(void) {
   DIS_REGION( 2 ); // reserved for applets
   DIS_REGION( 3 ); // reserved for applets
   DIS_REGION( 4 ); // reserved for applets
-
-#elif defined(FIRMWARE)
-  //   REGION    ADDRESS                   SIZE                TYPE       WRITE   UNPRIV
-  SET_REGION( 0, FIRMWARE_START,           FIRMWARE_MAXSIZE,   FLASH_CODE,   NO,    NO );
-  SET_REGION( 1, MAIN_RAM_START,           MAIN_RAM_SIZE,      SRAM,        YES,    NO );
-  DIS_REGION( 2 );
-  DIS_REGION( 3 );
-  SET_REGION( 4, AUX1_RAM_START,           AUX1_RAM_SIZE,      SRAM,        YES,    NO );
 #elif defined(TREZOR_PRODTEST)
   SET_REGION( 0, FIRMWARE_START,           1024,               FLASH_DATA,  YES,    NO );
   SET_REGION( 1, FIRMWARE_START + 1024,    FIRMWARE_MAXSIZE - 1024, FLASH_CODE,   NO,    NO );
@@ -332,12 +327,24 @@ mpu_mode_t mpu_get_mode(void) {
   return drv->mode;
 }
 
-void mpu_set_active_applet(const applet_layout_t* layout) {
+void mpu_set_active_applet(const applet_layout_t* layout, bool fb_access) {
   mpu_driver_t* drv = &g_mpu_driver;
 
   if (!drv->initialized) {
     return;
   }
+
+  // When an unprivileged task uses the FPU, the ARM Cortex-M33 lazy stacking
+  // mechanism defers saving the task's FP registers: FPCAR points into the
+  // task's exception frame on PSP (i.e. AUX1_RAM) and FPCCR.LSPACT=1.
+  // If we change MPU regions before that save completes, the first FPU
+  // instruction in any later interrupt handler triggers the deferred save to
+  // FPCAR - which may now point to memory no longer mapped (e.g. AUX1_RAM
+  // after it is replaced by APP_ARENA_RAM), causing a MemManage fault.
+  // Executing any FPU instruction here forces the lazy save to complete while
+  // the current MPU configuration (with the task's memory still accessible)
+  // is still in effect, so LSPACT is cleared before the regions are changed.
+  __asm__ volatile("vmov.f32 s0, s0");
 
   irq_key_t irq_key = irq_lock();
 
@@ -384,6 +391,10 @@ void mpu_set_active_applet(const applet_layout_t* layout) {
   // (used in region #7 in MPU_APP mode)
   drv->app_tls = layout ? layout->tls : (mpu_area_t){0};
 
+  // Remember whether the active applet has access to the framebuffer
+  drv->app_fb_access = fb_access;
+
+  mpu_update_region5(drv->mode);
   mpu_update_region7(drv->mode);
 
   if (drv->mode != MPU_MODE_DISABLED) {
@@ -420,6 +431,9 @@ bool mpu_inside_active_fb(const void* addr, size_t size) {
   irq_key_t lock = irq_lock();
 
   bool result =
+      // an inaccessible framebuffer contains nothing, see
+      // `mpu_set_active_fb()`
+      (drv->active_fb.start != 0) && (drv->active_fb.size > 0) &&
       ((uintptr_t)addr + size >= (uintptr_t)addr) &&  // overflow check
       ((uintptr_t)addr >= drv->active_fb.start) &&
       ((uintptr_t)addr + size <= drv->active_fb.start + drv->active_fb.size);
@@ -444,25 +458,7 @@ mpu_mode_t mpu_reconfig(mpu_mode_t mode) {
 
   // Region #5 is banked
 
-  // clang-format off
-  switch (mode) {
-    case MPU_MODE_APP_SAES:
-    case MPU_MODE_APP:
-      if (drv->active_fb.start != 0) {
-        SET_REGRUN( 5, drv->active_fb.start,    drv->active_fb.size,   SRAM,       YES,    YES );
-      } else {
-        DIS_REGION( 5 );
-      }
-      break;
-    default:
-      if (drv->active_fb.start != 0) {
-        SET_REGRUN( 5, drv->active_fb.start,    drv->active_fb.size,   SRAM,       YES,    NO );
-      } else {
-        DIS_REGION( 5 );
-      }
-      break;
-  }
-  // clang-format on
+  mpu_update_region5(mode);
 
   // Region #6 is banked
 
@@ -490,7 +486,7 @@ mpu_mode_t mpu_reconfig(mpu_mode_t mode) {
     case MPU_MODE_BOOTARGS:
       SET_REGION( 6, BOOTARGS_START,           BOOTARGS_SIZE,      SRAM,        YES,    NO );
       break;
-#ifdef USE_BOOT_UCB
+#if defined(USE_BOOT_UCB) && !defined(KERNEL)
     case MPU_MODE_BOOTUCB:
       SET_REGION( 6, BOOTUCB_START,            BOOTUCB_MAXSIZE,    FLASH_DATA,  YES,    NO );
       break;
@@ -539,6 +535,31 @@ mpu_mode_t mpu_reconfig(mpu_mode_t mode) {
   irq_unlock(irq_key);
 
   return prev_mode;
+}
+
+// Must be called with IRQs disabled and MPU disabled
+static void mpu_update_region5(mpu_mode_t mode) {
+  mpu_driver_t* drv = &g_mpu_driver;
+
+  // clang-format off
+  switch (mode) {
+    case MPU_MODE_APP_SAES:
+    case MPU_MODE_APP:
+      if (drv->app_fb_access && drv->active_fb.start != 0) {
+        SET_REGRUN( 5, drv->active_fb.start,    drv->active_fb.size,   SRAM,       YES,    YES );
+      } else {
+        DIS_REGION( 5 );
+      }
+      break;
+    default:
+      if (drv->active_fb.start != 0) {
+        SET_REGRUN( 5, drv->active_fb.start,    drv->active_fb.size,   SRAM,       YES,    NO );
+      } else {
+        DIS_REGION( 5 );
+      }
+      break;
+  }
+  // clang-format on
 }
 
 // Must be called with IRQs disabled and MPU disabled

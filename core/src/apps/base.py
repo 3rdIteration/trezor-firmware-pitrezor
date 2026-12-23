@@ -63,7 +63,7 @@ def _language_version_matches() -> bool:
     if header is None:
         return True
 
-    return header.version == utils.VERSION
+    return translations.version_matches_firmware(header.version, utils.VERSION)
 
 
 def get_features() -> Features:
@@ -74,6 +74,7 @@ def get_features() -> Features:
     from trezor.ui import HEIGHT, WIDTH
 
     from apps.common import backup, mnemonic, safety_checks
+    from apps.common.passphrase import MAX_PASSPHRASE_LEN
 
     v_major, v_minor, v_patch, v_build = utils.VERSION
 
@@ -86,7 +87,7 @@ def get_features() -> Features:
         minor_version=v_minor,
         patch_version=v_patch,
         build_version=v_build,
-        revision=utils.SCM_REVISION,
+        revision=utils.get_scm_revision(utils.SCM_REVISION_XOR2),
         model=utils.MODEL,
         internal_model=utils.INTERNAL_MODEL,
         device_id=storage_device.get_device_id(),
@@ -100,6 +101,7 @@ def get_features() -> Features:
         unit_btconly=utils.unit_btconly(),
         unit_packaging=utils.unit_packaging(),
         bootloader_locked=utils.bootloader_locked(),
+        max_passphrase_len=MAX_PASSPHRASE_LEN,
     )
 
     if (
@@ -127,10 +129,10 @@ def get_features() -> Features:
             Capability.Cardano,
             Capability.Crypto,
             Capability.Ethereum,
+            Capability.Ethereum_EIP7702,
             Capability.Monero,
             Capability.Ripple,
             Capability.Stellar,
-            Capability.Tezos,
             Capability.Tron,
             Capability.U2F,
             Capability.Shamir,
@@ -140,18 +142,13 @@ def get_features() -> Features:
             Capability.Translations,
         ]
 
-        # We don't support some currencies on later models (see #2793)
-        if utils.INTERNAL_MODEL == "T2T1":
-            f.capabilities.extend(
-                [
-                    Capability.NEM,
-                    Capability.EOS,
-                ]
-            )
-
     if utils.USE_HAPTIC:
         f.haptic_feedback = storage_device.get_haptic_feedback()
         f.capabilities.append(Capability.Haptic)
+
+    if utils.USE_TOUCH_WAKEUP:
+        f.tap_to_wake = storage_device.get_tap_to_wake()
+        f.capabilities.append(Capability.TouchWakeup)
 
     if utils.USE_BACKLIGHT:
         f.capabilities.append(Capability.Brightness)
@@ -159,8 +156,14 @@ def get_features() -> Features:
     if utils.USE_BLE:
         f.capabilities.append(Capability.BLE)
 
-    if utils.INTERNAL_MODEL == "T3W1":  # TODO utils.USE_NFC
+    if utils.USE_NFC:
         f.capabilities.append(Capability.NFC)
+
+    if utils.USE_K1N1:
+        f.capabilities.append(Capability.K1N1)
+
+    if utils.USE_MINISCRIPT:
+        f.capabilities.append(Capability.Miniscript)
 
     # Only some models are capable of SD card
     if utils.USE_SD_CARD:
@@ -415,8 +418,9 @@ async def handle_LockDevice(msg: LockDevice) -> Success:
 
 
 async def handle_SetBusy(msg: SetBusy) -> Success:
-    if not storage_device.is_initialized():
-        raise wire.NotInitialized("Device is not initialized")
+    from apps.common.seed import raise_if_not_initialized
+
+    raise_if_not_initialized()
 
     if msg.expiry_ms:
         import utime

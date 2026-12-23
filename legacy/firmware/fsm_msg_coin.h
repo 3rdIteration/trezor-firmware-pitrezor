@@ -16,6 +16,7 @@
  * You should have received a copy of the GNU Lesser General Public License
  * along with this library.  If not, see <http://www.gnu.org/licenses/>.
  */
+#include "consteq.h"
 
 void fsm_msgGetPublicKey(const GetPublicKey *msg) {
   RESP_INIT(PublicKey);
@@ -40,6 +41,12 @@ void fsm_msgGetPublicKey(const GetPublicKey *msg) {
     curve = msg->ecdsa_curve_name;
   }
 
+  if (msg->show_display && strcmp(curve, coin->curve_name) != 0) {
+    fsm_sendFailure(FailureType_Failure_DataError, _("Mismatched curve"));
+    layoutHome();
+    return;
+  }
+
   // XXX note to future developers:
   // If more path restrictions are added here, don't forget to also check
   // EthereumGetPublicKey in particular for whether it's possible to go around
@@ -53,6 +60,11 @@ void fsm_msgGetPublicKey(const GetPublicKey *msg) {
       layoutHome();
       return;
     }
+  }
+
+  if (!fsm_checkXpubExport(msg->address_n_count, msg->address_n)) {
+    layoutHome();
+    return;
   }
 
   // Make sure we never display the temporary XPUB to the user.
@@ -713,7 +725,7 @@ void fsm_msgAuthorizeCoinJoin(const AuthorizeCoinJoin *msg) {
 
   const size_t MAX_COORDINATOR_LEN = 36;
   const uint64_t MAX_ROUNDS = 500;
-  const uint64_t MAX_COORDINATOR_FEE_RATE = 5 * FEE_RATE_DECIMALS;  // 5 %
+  const uint64_t MAX_COORDINATOR_FEE_RATE = 5 * FEE_RATE_MULTIPLIER;  // 5 %
 
   const CoinInfo *coin = fsm_getCoin(msg->has_coin_name, msg->coin_name);
   if (!coin) {
@@ -783,11 +795,14 @@ void fsm_msgAuthorizeCoinJoin(const AuthorizeCoinJoin *msg) {
     return;
   }
 
-  layoutAuthorizeCoinJoin(coin, msg->max_rounds, msg->max_fee_per_kvbyte);
-  if (!protectButton(ButtonRequestType_ButtonRequest_ProtectCall, false)) {
-    fsm_sendFailure(FailureType_Failure_ActionCancelled, NULL);
-    layoutHome();
-    return;
+  for (int page = 0; page < 2; ++page) {
+    layoutAuthorizeCoinJoin(coin, msg->max_rounds, msg->max_fee_per_kvbyte,
+                            msg->max_coordinator_fee_rate, page);
+    if (!protectButton(ButtonRequestType_ButtonRequest_ProtectCall, false)) {
+      fsm_sendFailure(FailureType_Failure_ActionCancelled, NULL);
+      layoutHome();
+      return;
+    }
   }
 
   bool path_warning_shown = false;
@@ -907,12 +922,8 @@ void fsm_msgUnlockPath(const UnlockPath *msg) {
 
   // Require confirmation to access SLIP25 paths unless already authorized.
   if (msg->has_mac) {
-    uint8_t diff = 0;
-    for (size_t i = 0; i < SHA256_DIGEST_LENGTH; i++) {
-      diff |= (msg->mac.bytes[i] - resp->mac.bytes[i]);
-    }
-
-    if (msg->mac.size != SHA256_DIGEST_LENGTH || diff != 0) {
+    if (msg->mac.size != SHA256_DIGEST_LENGTH ||
+        !consteq(msg->mac.bytes, resp->mac.bytes, SHA256_DIGEST_LENGTH)) {
       fsm_sendFailure(FailureType_Failure_DataError, _("Invalid MAC"));
       layoutHome();
       return;

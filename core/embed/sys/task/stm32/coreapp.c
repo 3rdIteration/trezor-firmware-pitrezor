@@ -17,7 +17,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifdef KERNEL
+#if defined(USE_APPLETS) && defined(KERNEL_MODE)
 
 #include <trezor_model.h>
 #include <trezor_rtl.h>
@@ -30,17 +30,16 @@
 #include <sys/systask.h>
 
 #ifdef USE_TRUSTZONE
-#include <io/display.h>
 #include <sys/trustzone.h>
 #endif
 
 static mpu_area_t coreapp_code_area;
 static mpu_area_t coreapp_tls_area;
-static void* coreapp_api_getter = NULL;
+static void* coreapp_app_entry_addr = NULL;
 
 // defined in linker script
 extern uint32_t _kernel_flash_end;
-#define KERNEL_END ALIGN_UP((uint32_t) & _kernel_flash_end, COREAPP_ALIGNMENT)
+#define KERNEL_END ALIGN_UP((uint32_t)&_kernel_flash_end, COREAPP_ALIGNMENT)
 
 static void coreapp_clear_memory(applet_t* applet) {
   if (applet->layout.data1.size > 0) {
@@ -63,16 +62,14 @@ static void applet_set_unpriv(applet_t* applet, bool unpriv) {
   tz_set_flash_unpriv(layout->code2.start, layout->code2.size, unpriv);
 
   tz_set_flash_unpriv(ASSETS_START, ASSETS_MAXSIZE, unpriv);
-
-  display_set_unpriv_access(unpriv);
 }
 #endif  // USE_TRUSTZONE
 
 static void coreapp_unload_cb(applet_t* applet) {
   // Clear all memory the applet was allowed to use
-  mpu_set_active_applet(&applet->layout);
+  mpu_set_active_applet(&applet->layout, false);
   coreapp_clear_memory(applet);
-  mpu_set_active_applet(NULL);
+  mpu_set_active_applet(NULL, false);
 #ifdef USE_TRUSTZONE
   // Disable unprivileged access to the coreapp memory regions
   applet_set_unpriv(applet, false);
@@ -105,7 +102,8 @@ bool coreapp_init(applet_t* applet, uint32_t cmd, const void* arg,
   };
 
   applet_privileges_t coreapp_privileges = {
-      .assets_area_access = true,
+      .framebuffer_access = sectrue,
+      .unlimited_syscalls = sectrue,
   };
 
   applet_init(applet, &coreapp_privileges, coreapp_unload_cb);
@@ -113,7 +111,7 @@ bool coreapp_init(applet_t* applet, uint32_t cmd, const void* arg,
   applet->layout = coreapp_layout;
 
   // Enable access to coreapp memory regions
-  mpu_set_active_applet(&applet->layout);
+  mpu_set_active_applet(&applet->layout, false);
 
   // Clear all memory the applet is allowed to use
   coreapp_clear_memory(applet);
@@ -130,7 +128,7 @@ bool coreapp_init(applet_t* applet, uint32_t cmd, const void* arg,
   // (we will need then later for extension applets)
   coreapp_tls_area = header->tls;
   coreapp_code_area = applet->layout.code1;
-  coreapp_api_getter = header->api_getter;
+  coreapp_app_entry_addr = header->app_entry;
 
   // Reset the applet task (stack pointer, etc.)
   if (!systask_init(&applet->task, header->stack.start, header->stack.size, 0,
@@ -161,6 +159,6 @@ mpu_area_t coreapp_get_code_area(void) { return coreapp_code_area; }
 
 mpu_area_t coreapp_get_tls_area(void) { return coreapp_tls_area; }
 
-void* coreapp_get_api_getter(void) { return coreapp_api_getter; }
+void* coreapp_get_app_entry(void) { return coreapp_app_entry_addr; }
 
-#endif  // KERNEL
+#endif  // USE_APPLETS && KERNEL_MODE

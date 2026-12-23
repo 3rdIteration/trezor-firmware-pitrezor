@@ -1,27 +1,28 @@
 use core::ops::DerefMut;
 
-use crate::{
-    micropython::gc::GcBox,
-    ui::{
-        component::{Component, Event, EventCtx},
-        event::TouchEvent,
-        geometry::{Direction, Insets, Offset, Rect},
-        shape::{Bar, Renderer},
-        util::animation_disabled,
-    },
-};
-
-use super::{
-    super::component::{Button, ButtonMsg},
-    theme,
-};
 use heapless::Vec;
+
+use super::super::component::{Button, ButtonMsg, HapticMode};
+use super::theme;
+use crate::micropython::gc::GcBox;
+use crate::ui::component::{Component, Event, EventCtx};
+use crate::ui::event::TouchEvent;
+use crate::ui::geometry::{Direction, Insets, Offset, Rect};
+use crate::ui::shape::{Bar, Renderer};
+use crate::ui::util::animation_disabled;
 
 /// Number of buttons.
 /// Presently, VerticalMenu holds only fixed number of buttons.
 pub const LONG_MENU_ITEMS: usize = 100;
 pub const MEDIUM_MENU_ITEMS: usize = 10;
-pub const SHORT_MENU_ITEMS: usize = 5;
+pub const SHORT_MENU_ITEMS: usize = 6;
+
+/// `select_menu()` builds a `ShortMenuVec` out of a list already bounded by
+/// `MAX_MENU_ITEMS`, and `MenuItems::push` panics on overflow rather than
+/// returning an error. Keep the capacity at or above that bound so raising
+/// `MAX_MENU_ITEMS` alone cannot turn a rejected menu into a fatal error.
+#[cfg(feature = "micropython")]
+const _: () = assert!(SHORT_MENU_ITEMS >= crate::ui::ui_firmware::MAX_MENU_ITEMS);
 
 pub type LongMenuGc = GcBox<Vec<Button, LONG_MENU_ITEMS>>;
 pub type ShortMenuVec = Vec<Button, SHORT_MENU_ITEMS>;
@@ -139,6 +140,13 @@ impl<T: MenuItems> VerticalMenu<T> {
         self
     }
 
+    /// Set haptic mode for all buttons in the menu.
+    pub fn set_haptic_mode(&mut self, mode: HapticMode) {
+        for button in self.buttons.iter_mut() {
+            button.set_haptic_mode(mode);
+        }
+    }
+
     pub fn item(&mut self, button: Button) -> &mut Self {
         self.buttons.push(button);
         self
@@ -159,7 +167,7 @@ impl<T: MenuItems> VerticalMenu<T> {
         self.offset_y = offset_y.max(0).min(self.offset_y_max);
     }
 
-    /// Chcek if the menu is on the bottom.
+    /// Check if the menu is on the bottom.
     pub fn is_max_offset(&self) -> bool {
         self.offset_y == self.offset_y_max
     }

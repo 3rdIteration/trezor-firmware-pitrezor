@@ -1,50 +1,67 @@
-from trezor.crypto import chacha20poly1305 as ChaCha20Poly1305
+from typing import TYPE_CHECKING
+
+from trezor.crypto import (
+    AuthenticationError,
+    chacha20poly1305_decrypt,
+    chacha20poly1305_encrypt,
+)
+
+if TYPE_CHECKING:
+    from buffer_types import AnyBytes
 
 
-def encrypt(key: bytes, plaintext: bytes, associated_data: bytes | None = None):
+def encrypt(
+    key: AnyBytes, plaintext: AnyBytes, associated_data: AnyBytes | None = None
+) -> tuple[bytes, bytes]:
     """
     Uses ChaCha20Poly1305 for encryption
     """
     from trezor.crypto import random
 
-    nonce = random.bytes(12)
-    cipher = ChaCha20Poly1305(key, nonce)
+    nonce = random.bytes(chacha20poly1305_encrypt.nonce_size)
+    cipher = chacha20poly1305_encrypt(key, nonce)
     if associated_data:
         cipher.auth(associated_data)
     ciphertext = cipher.encrypt(plaintext)
     tag = cipher.finish()
-    return nonce, ciphertext + tag, b""
+    return nonce, ciphertext + tag
 
 
 def _decrypt(
-    key: bytes,
-    iv: bytes,
-    ciphertext: bytes,
-    tag: bytes | None = None,
-    associated_data: bytes | None = None,
-):
+    key: AnyBytes,
+    iv: AnyBytes,
+    ciphertext: AnyBytes,
+    associated_data: AnyBytes | None = None,
+) -> bytes:
     """
     ChaCha20Poly1305 decryption
     """
-    from trezor.crypto import monero
 
-    cipher = ChaCha20Poly1305(key, iv)
+    cipher = chacha20poly1305_decrypt(key, iv)
     if associated_data:
         cipher.auth(associated_data)
-    exp_tag, ciphertext = ciphertext[-16:], ciphertext[:-16]
+    tag_size = chacha20poly1305_decrypt.tag_size
+    exp_tag, ciphertext = ciphertext[-tag_size:], ciphertext[:-tag_size]
     plaintext = cipher.decrypt(ciphertext)
-    tag = cipher.finish()
-    if not monero.ct_equals(tag, exp_tag):
+    try:
+        cipher.finish(exp_tag)
+    except AuthenticationError:
         raise ValueError("tag invalid")
 
     return plaintext
 
 
-def encrypt_pack(key: bytes, plaintext: bytes, associated_data: bytes | None = None):
+def encrypt_pack(
+    key: AnyBytes, plaintext: AnyBytes, associated_data: AnyBytes | None = None
+) -> bytes:
     b = encrypt(key, plaintext, associated_data)
     return b[0] + b[1]
 
 
-def decrypt_pack(key: bytes, ciphertext: bytes):
+def decrypt_pack(key: AnyBytes, ciphertext: AnyBytes) -> bytes:
     cp = memoryview(ciphertext)
-    return _decrypt(key, cp[:12], cp[12:], None)
+    return _decrypt(
+        key=key,
+        iv=cp[:12],
+        ciphertext=cp[12:],
+    )

@@ -17,6 +17,9 @@ pub mod util;
 pub mod layout;
 
 mod api;
+mod error;
+
+pub use error::UIError;
 
 #[cfg(feature = "rgb_led")]
 mod led;
@@ -41,7 +44,6 @@ pub mod ui_common;
 pub mod ui_firmware;
 
 pub use ui_common::CommonUI;
-
 #[cfg(feature = "ui_performance_overlay")]
 pub use ui_common::PerformanceOverlay;
 

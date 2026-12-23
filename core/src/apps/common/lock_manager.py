@@ -15,8 +15,14 @@ if utils.USE_BLE:
     import trezorble as ble
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+    from typing import ParamSpec, TypeVar
+
     from trezor import protobuf
     from trezor.wire import Handler, Msg
+
+    P = ParamSpec("P")
+    R = TypeVar("R")
 
 _SCREENSAVER_IS_ON = False
 
@@ -27,6 +33,8 @@ if not utils.USE_POWER_MANAGER:
         pass
 
 else:
+    from micropython import const
+
     from trezor import loop
 
     _SHOULD_SUSPEND = False
@@ -101,12 +109,50 @@ else:
             lock_device_if_unlocked()
 
     def configure_autodim() -> None:
-        """Configure the autodim setting via idle timer."""
+        """Configure the autodim setting via idle timer (battery-specific)."""
         workflow.idle_timer.set(storage_device.AUTODIM_DELAY_MS, autodim_display)
+
+    def configure_autolock(min_delay_ms: int = 0) -> None:
+        """Configure the autolock setting via idle timer (battery-specific)."""
+        delay_ms = max(min_delay_ms, storage_device.get_autolock_delay_battery_ms())
         workflow.idle_timer.set(
-            storage_device.get_autolock_delay_battery_ms(),
+            delay_ms,
             lock_device_if_unlocked_on_battery,
         )
+
+
+def with_prolonged_suspend_time(
+    func: Callable[P, Awaitable[R]],
+) -> Callable[P, Awaitable[R]]:
+    """Decorator to prolong the suspend time to at least 2 minutes while executing the decorated function."""
+    if utils.USE_POWER_MANAGER:
+
+        async def wrapper(*args: "P.args", **kwargs: "P.kwargs") -> R:
+            _PROLONGED_SUSPEND_TIME_MS = const(2 * 60 * 1000)
+            configure_autolock(min_delay_ms=_PROLONGED_SUSPEND_TIME_MS)
+            try:
+                return await func(*args, **kwargs)
+            finally:
+                configure_autolock(min_delay_ms=0)
+
+        return wrapper
+    else:
+        return func
+
+
+if utils.USE_BLE:
+
+    def touch_idle_timer_if_ble() -> None:
+        """Prevent auto-lock during account discovery over Bluetooth.
+        See also https://github.com/trezor/trezor-firmware/issues/7522"""
+        ctx = context.get_context()
+        if ctx.iface is ble.interface:
+            workflow.idle_timer.touch()
+
+else:
+
+    def touch_idle_timer_if_ble() -> None:
+        pass
 
 
 def set_homescreen() -> None:
@@ -145,8 +191,18 @@ def set_homescreen() -> None:
         set_default(homescreen)
 
 
+def can_lock_device() -> bool:
+    """Return True if the device has a PIN set or SD-protect enabled (when supported)."""
+    if not utils.USE_SD_CARD:
+        return config.has_pin()
+    else:
+        import storage.sd_salt
+
+        return config.has_pin() or storage.sd_salt.is_enabled()
+
+
 def lock_device(interrupt_workflow: bool = True) -> None:
-    if config.has_pin():
+    if can_lock_device():
         config.lock()
         filters.append(_pinlock_filter)
         set_homescreen()
@@ -157,8 +213,6 @@ def lock_device(interrupt_workflow: bool = True) -> None:
 
 
 def lock_device_if_unlocked() -> None:
-    from apps.common.request_pin import can_lock_device
-
     if not utils.USE_BACKLIGHT and not can_lock_device():
         # on OLED devices without PIN, trigger screensaver
         global _SCREENSAVER_IS_ON
@@ -224,9 +278,13 @@ def reload_settings_from_storage() -> None:
 
     if utils.USE_POWER_MANAGER:
         configure_autodim()
+        configure_autolock()
 
     if utils.USE_HAPTIC:
         io.haptic.haptic_set_enabled(storage_device.get_haptic_feedback())
+
+    if utils.USE_TOUCH_WAKEUP:
+        io.touch.touch_wakeup_set_enabled(storage_device.get_tap_to_wake())
 
     if utils.USE_RGB_LED:
         io.rgb_led.rgb_led_set_enabled(storage_device.get_rgb_led())

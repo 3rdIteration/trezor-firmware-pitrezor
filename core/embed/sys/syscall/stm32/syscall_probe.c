@@ -43,8 +43,13 @@ bool probe_read_access(const void *addr, size_t len) {
     return false;
   }
 
+  // NULL is not part of any applet area. Rejected explicitly so that this
+  // function enforces the rule, instead of inheriting it from the area checks
+  // below. Syscall arguments that are optional by contract must use
+  // `probe_read_access_opt()` or the corresponding
+  // `_opt_const_size` variant instead.
   if (addr == NULL) {
-    return true;
+    return false;
   }
 
   // Address overflow check
@@ -61,7 +66,8 @@ bool probe_read_access(const void *addr, size_t len) {
   }
 
 #ifdef FRAMEBUFFER
-  if (mpu_inside_active_fb(addr, len)) {
+  if (applet->privileges.framebuffer_access == sectrue &&
+      mpu_inside_active_fb(addr, len)) {
     return true;
   }
 #endif
@@ -93,8 +99,13 @@ bool probe_write_access(void *addr, size_t len) {
     return false;
   }
 
+  // NULL is not part of any applet area. Rejected explicitly so that this
+  // function enforces the rule, instead of inheriting it from the area checks
+  // below. Syscall arguments that are optional by contract must use
+  // `probe_write_access_opt()` or the corresponding
+  // `_opt_const_size` variant instead.
   if (addr == NULL) {
-    return true;
+    return false;
   }
 
   // Address overflow check
@@ -111,7 +122,8 @@ bool probe_write_access(void *addr, size_t len) {
   }
 
 #ifdef FRAMEBUFFER
-  if (mpu_inside_active_fb(addr, len)) {
+  if (applet->privileges.framebuffer_access == sectrue &&
+      mpu_inside_active_fb(addr, len)) {
     return true;
   }
 #endif
@@ -119,11 +131,45 @@ bool probe_write_access(void *addr, size_t len) {
   return false;
 }
 
+bool probe_code_read_access(const void *addr, size_t len) {
+  applet_t *applet = syscall_get_context();
+
+  if (applet == NULL) {
+    return false;
+  }
+
+  if (addr == NULL) {
+    return false;
+  }
+
+  // Address overflow check
+  if ((uintptr_t)addr + len < (uintptr_t)addr) {
+    return false;
+  }
+
+  if (inside_area(addr, len, &applet->layout.code1)) {
+    return true;
+  }
+
+  if (inside_area(addr, len, &applet->layout.code2)) {
+    return true;
+  }
+
+  return false;
+}
+
 bool probe_execute_access(const void *addr) {
   applet_t *applet = syscall_get_context();
 
+  if (applet == NULL) {
+    return false;
+  }
+
+  // NULL is not part of any applet area. Rejected explicitly, as in the read
+  // and write probes, so that all three state the same rule. Syscall arguments
+  // that accept NULL by contract must use `probe_execute_access_opt()` instead.
   if (addr == NULL) {
-    return true;
+    return false;
   }
 
   // Check if the first 4 bytes at the address are within
@@ -141,10 +187,7 @@ bool probe_execute_access(const void *addr) {
 }
 
 void handle_access_violation(const char *file, int line) {
-  static const char *msg = "Access violation";
-  applet_t *applet = syscall_get_context();
-  systask_t *task = applet != NULL ? &applet->task : systask_active();
-  systask_exit_fatal(task, msg, strlen(msg), file, strlen(file), line);
+  applet_exit_fatal(syscall_get_context(), "Access violation", file, line);
 }
 
 #endif  // KERNEL

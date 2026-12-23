@@ -18,8 +18,10 @@ async def get_public_key(
     from trezor.enums import InputScriptType
     from trezor.messages import HDNodeType, PublicKey, UnlockPath
 
-    from apps.common import coininfo, paths
+    from apps.common import coininfo, lock_manager, paths
     from apps.common.keychain import ForbiddenKeyPath, get_keychain
+
+    lock_manager.touch_idle_timer_if_ble()
 
     coin_name = msg.coin_name or "Bitcoin"
     script_type = msg.script_type or InputScriptType.SPENDADDRESS
@@ -28,6 +30,9 @@ async def get_public_key(
     address_n = msg.address_n  # local_cache_attribute
     ignore_xpub_magic = msg.ignore_xpub_magic  # local_cache_attribute
     xpub_magic = coin.xpub_magic  # local_cache_attribute
+
+    if msg.show_display and curve_name != coin.curve_name:
+        raise wire.DataError("Mismatched curve")
 
     if address_n and address_n[0] == paths.SLIP25_PURPOSE:
         # UnlockPath is required to access SLIP25 paths.
@@ -40,6 +45,8 @@ async def get_public_key(
 
     if not keychain:
         keychain = await get_keychain(curve_name, [paths.AlwaysMatchingSchema])
+
+    await paths.validate_xpub_export(address_n)
 
     node = keychain.derive(address_n)
 
@@ -92,15 +99,22 @@ async def get_public_key(
 
         from apps.common.paths import address_n_to_str
 
-        from .keychain import address_n_to_name
+        from .keychain import (
+            address_n_to_name,
+            validate_xpub_path_against_script_type,
+        )
 
         path = address_n_to_str(address_n)
-        account_name = address_n_to_name(
-            coin, address_n, script_type, account_level=True
+        path_warning = not validate_xpub_path_against_script_type(
+            coin, address_n, script_type
         )
+        account_name = address_n_to_name(
+            coin, address_n, script_type, export_point=True
+        )
+        if path_warning:
+            await confirm_path_warning(path)
         if account_name is None:
             account = None
-            await confirm_path_warning(path)
         elif account_name == "":
             account = coin.coin_shortcut
         else:
@@ -114,9 +128,7 @@ async def get_public_key(
             account=account,
             path=path,
             mismatch_title=TR.addr_mismatch__xpub_mismatch,
-            warning=(
-                TR.addr_mismatch__wrong_derivation_path if account is None else None
-            ),
+            warning=(TR.addr_mismatch__wrong_derivation_path if path_warning else None),
             br_name="show_xpub",
         )
 
@@ -155,8 +167,9 @@ def _xpub_descriptor(
     # always ignore script-dependent xpub magic for descriptors
     xpub = node.serialize_public(xpub_magic)
 
-    path = paths.address_n_to_str(address_n).replace("'", "h")
-    inner = f"[{fingerprint:08x}{path[1:]}]{xpub}/<0;1>/*"
+    prefix = f"{fingerprint:08x}"
+    path = paths.address_n_to_str(address_n, prefix=prefix).replace("'", "h")
+    inner = f"[{path}]{xpub}/<0;1>/*"
     descriptor = fmt.format(inner)
     checksum = descriptor_checksum(descriptor)
     return f"{descriptor}#{checksum}"

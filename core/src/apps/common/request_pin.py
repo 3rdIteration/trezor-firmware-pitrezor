@@ -29,17 +29,6 @@ async def _request_sd_salt(
                 raise
 
 
-def can_lock_device() -> bool:
-    """Return True if the device has a PIN set or SD-protect enabled (when supported)."""
-    # TR/T2B1 does not support SD card
-    if not utils.USE_SD_CARD:
-        return config.has_pin()
-    else:
-        import storage.sd_salt
-
-        return config.has_pin() or storage.sd_salt.is_enabled()
-
-
 async def request_pin(
     prompt: str,
     attempts_remaining: int | None = None,
@@ -81,15 +70,15 @@ def _set_last_unlock_time() -> None:
     context.cache_set_int(APP_COMMON_REQUEST_PIN_LAST_UNLOCK, now)
 
 
-_DEF_ARG_PIN_ENTER: str = TR.pin__enter
-
-
 async def verify_user_pin(
-    prompt: str = _DEF_ARG_PIN_ENTER,
+    prompt: str | None = None,
     allow_cancel: bool = True,
     retry: bool = True,
     cache_time_ms: int = 0,
 ) -> None:
+    if prompt is None:
+        prompt = TR.pin__enter
+
     # _get_last_unlock_time
     last_unlock = int.from_bytes(
         context.cache_get(APP_COMMON_REQUEST_PIN_LAST_UNLOCK, b""), "big"

@@ -28,12 +28,15 @@
 #include <io/ble.h>
 #include <io/nrf.h>
 #include <io/tsqueue.h>
-#include <sec/backup_ram.h>
 #include <sec/unit_properties.h>
 #include <sys/irq.h>
 #include <sys/sysevent_source.h>
 #include <sys/systick.h>
 #include <sys/systimer.h>
+
+#ifdef USE_BACKUP_RAM
+#include <sec/backup_ram.h>
+#endif
 
 #ifdef USE_POWER_MANAGER
 #include <io/power_manager.h>
@@ -51,6 +54,9 @@
 
 #define BLE_DATA_HEADER_SIZE 7
 #define BLE_DATA_SIZE (BLE_RX_PACKET_SIZE + BLE_DATA_HEADER_SIZE)
+
+_Static_assert(BLE_TX_PACKET_SIZE + BLE_DATA_HEADER_SIZE <= BLE_DATA_SIZE,
+               "BLE_DATA_SIZE must fit a TX packet, not just an RX packet");
 
 typedef struct {
   uint8_t version;
@@ -124,8 +130,7 @@ static void ble_pairing_end(ble_driver_t *drv) {
 static bool ble_send_state_request(ble_driver_t *drv) {
   (void)drv;
   uint8_t cmd = INTERNAL_CMD_SEND_STATE;
-  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL, NULL) >=
-         0;
+  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL, NULL);
 }
 
 static bool ble_send_advertising_on(ble_driver_t *drv, bool whitelist) {
@@ -149,44 +154,39 @@ static bool ble_send_advertising_on(ble_driver_t *drv, bool whitelist) {
   memcpy(data.name, drv->adv_name, BLE_ADV_NAME_LEN);
 
   return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, (uint8_t *)&data, sizeof(data),
-                      NULL, NULL) >= 0;
+                      NULL, NULL);
 }
 
 static bool ble_send_speed_request(ble_driver_t *drv, bool high_speed) {
   (void)drv;
   uint8_t cmd =
       high_speed ? INTERNAL_CMD_SET_SPEED_HIGH : INTERNAL_CMD_SET_SPEED_LOW;
-  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL, NULL) >=
-         0;
+  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL, NULL);
 }
 
 static bool ble_send_power_level_request(ble_driver_t *drv,
                                          ble_tx_power_level_t power_level) {
   (void)drv;
   uint8_t cmd[2] = {INTERNAL_CMD_SET_TX_POWER, (uint8_t)power_level};
-  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, cmd, sizeof(cmd), NULL, NULL) >=
-         0;
+  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, cmd, sizeof(cmd), NULL, NULL);
 }
 
 static bool ble_send_advertising_off(ble_driver_t *drv) {
   (void)drv;
   uint8_t cmd = INTERNAL_CMD_ADVERTISING_OFF;
-  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL, NULL) >=
-         0;
+  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL, NULL);
 }
 
 static bool ble_send_erase_bonds(ble_driver_t *drv) {
   (void)drv;
   uint8_t cmd = INTERNAL_CMD_ERASE_BONDS;
-  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL, NULL) >=
-         0;
+  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL, NULL);
 }
 
 static bool ble_send_disconnect(ble_driver_t *drv) {
   (void)drv;
   uint8_t cmd = INTERNAL_CMD_DISCONNECT;
-  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL, NULL) >=
-         0;
+  return nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL, NULL);
 }
 
 static bool ble_send_pairing_reject(ble_driver_t *drv) {
@@ -456,6 +456,11 @@ static void ble_process_rx_msg_mac(const uint8_t *data, uint32_t len) {
     return;
   }
 
+  if (len < 1 + sizeof(drv->mac.addr)) {
+    // insufficient data length
+    return;
+  }
+
   drv->mac_ready = true;
   drv->mac.type = 0;
   memcpy(&drv->mac.addr, &data[1], sizeof(drv->mac.addr));
@@ -472,8 +477,12 @@ static void ble_process_rx_msg_bond_list(const uint8_t *data, uint32_t len) {
   }
 
   drv->bonds_ready = true;
-  drv->bond_count = data[1];
-  memcpy(&drv->bonds, &data[2], MIN(len - 2, sizeof(drv->bonds)));
+  // the nRF is not trusted to report a count that fits `bonds`, nor one that
+  // matches the number of records it actually sent
+  drv->bond_count =
+      MIN(data[1], MIN((len - 2) / sizeof(drv->bonds[0]), BLE_MAX_BONDS));
+  memset(&drv->bonds, 0, sizeof(drv->bonds));
+  memcpy(&drv->bonds, &data[2], drv->bond_count * sizeof(drv->bonds[0]));
 }
 
 static void ble_process_rx_msg(const uint8_t *data, uint32_t len) {
@@ -666,6 +675,7 @@ bool ble_init(void) {
   }
 
   drv->enabled = true;
+#ifdef USE_BACKUP_RAM
   ble_recovery_data_t backup_data;
   if (backup_ram_read(BACKUP_RAM_KEY_BLE_SETTINGS, &backup_data,
                       sizeof(backup_data), NULL)) {
@@ -673,6 +683,7 @@ bool ble_init(void) {
       drv->enabled = backup_data.enabled;
     }
   }
+#endif
 
   drv->power_level = BLE_TX_POWER_PLUS_4_DBM;
   drv->initialized = true;
@@ -859,6 +870,11 @@ bool ble_write(const uint8_t *data, uint16_t len) {
     return false;
   }
 
+  if (len > BLE_TX_PACKET_SIZE) {
+    // `len` is sent on unclamped below, `tx_buf` is not that long
+    return false;
+  }
+
   irq_key_t key = irq_lock();
 
   if (!drv->connected || !drv->accept_msgs || !drv->enabled) {
@@ -870,8 +886,7 @@ bool ble_write(const uint8_t *data, uint16_t len) {
   tx_buf[0] = drv->connected_addr.type;
   memcpy(&tx_buf[1], drv->connected_addr.addr,
          sizeof(drv->connected_addr.addr));
-  memcpy(&tx_buf[BLE_DATA_HEADER_SIZE], data,
-         MIN(len, BLE_DATA_SIZE - BLE_DATA_HEADER_SIZE));
+  memcpy(&tx_buf[BLE_DATA_HEADER_SIZE], data, len);
 
   bool sent = nrf_send_msg(NRF_SERVICE_BLE, tx_buf, len + BLE_DATA_HEADER_SIZE,
                            NULL, NULL);
@@ -910,6 +925,11 @@ uint32_t ble_read(uint8_t *data, uint16_t max_len) {
     return 0;
   }
 
+  if (max_len < BLE_RX_PACKET_SIZE) {
+    // the packet would not fit; leave it in the queue rather than drop it
+    return 0;
+  }
+
   irq_key_t key = irq_lock();
 
   tsqueue_t *queue = &drv->rx_queue;
@@ -920,8 +940,7 @@ uint32_t ble_read(uint8_t *data, uint16_t max_len) {
 
   tsqueue_dequeue(queue, rx_data, sizeof(rx_data), &read_len, NULL);
 
-  if (read_len != BLE_DATA_SIZE ||
-      max_len < (read_len - BLE_DATA_HEADER_SIZE)) {
+  if (read_len != BLE_DATA_SIZE) {
     irq_unlock(key);
     return 0;
   }
@@ -1009,13 +1028,19 @@ bool ble_enter_pairing_mode(const uint8_t *name, size_t name_len) {
     return false;
   }
 
+  if (name_len > BLE_ADV_NAME_LEN) {
+    return false;
+  }
+
+  if (name == NULL && name_len > 0) {
+    return false;
+  }
+
   irq_key_t key = irq_lock();
 
-  if (name != NULL && name_len > 0 && name_len <= BLE_ADV_NAME_LEN) {
+  if (name != NULL && name_len > 0) {
     memset(drv->adv_name, 0, sizeof(drv->adv_name));
     memcpy(drv->adv_name, name, name_len);
-  } else if (name != NULL && name_len > BLE_ADV_NAME_LEN) {
-    return false;
   }
 
   drv->restart_adv_on_disconnect = true;
@@ -1295,14 +1320,14 @@ bool ble_unpair(const bt_le_addr_t *addr) {
   bool result;
   if (addr == NULL) {
     uint8_t cmd = INTERNAL_CMD_UNPAIR;
-    result = nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL,
-                          NULL) >= 0;
+    result =
+        nrf_send_msg(NRF_SERVICE_BLE_MANAGER, &cmd, sizeof(cmd), NULL, NULL);
   } else {
     uint8_t data[1 + sizeof(bt_le_addr_t)] = {0};
     data[0] = INTERNAL_CMD_UNPAIR;
     memcpy(&data[1], addr, sizeof(bt_le_addr_t));
-    result = nrf_send_msg(NRF_SERVICE_BLE_MANAGER, data, sizeof(data), NULL,
-                          NULL) >= 0;
+    result =
+        nrf_send_msg(NRF_SERVICE_BLE_MANAGER, data, sizeof(data), NULL, NULL);
   }
 
   if (!result) {
@@ -1354,10 +1379,12 @@ void ble_notify(const uint8_t *data, size_t len) {
   }
 
   uint8_t cmd[32] = {0};
-  cmd[0] = INTERNAL_CMD_NOTIFY;
-  memcpy(&cmd[1], data, MIN(len, sizeof(data) - 1));
+  const size_t payload_len = MIN(len, sizeof(cmd) - 1);
 
-  nrf_send_msg(NRF_SERVICE_BLE_MANAGER, cmd, MIN(32, len + 1), NULL, NULL);
+  cmd[0] = INTERNAL_CMD_NOTIFY;
+  memcpy(&cmd[1], data, payload_len);
+
+  nrf_send_msg(NRF_SERVICE_BLE_MANAGER, cmd, payload_len + 1, NULL, NULL);
 }
 
 void ble_set_enabled(bool enabled) {
@@ -1372,10 +1399,12 @@ void ble_set_enabled(bool enabled) {
 
   drv->enabled = enabled;
 
+#ifdef USE_BACKUP_RAM
   ble_recovery_data_t data = {.version = 1, .enabled = enabled};
 
   backup_ram_write(BACKUP_RAM_KEY_BLE_SETTINGS, BACKUP_RAM_ITEM_PROTECTED,
                    &data, sizeof(data));
+#endif
 }
 
 bool ble_get_enabled(void) {

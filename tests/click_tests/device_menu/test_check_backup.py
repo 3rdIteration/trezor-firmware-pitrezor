@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2025 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from trezorlib import messages
+from trezorlib.testing import translations as TR
 
-from ... import translations as TR
 from ...common import MNEMONIC12
 from .common import (
     Menu,
@@ -34,14 +34,13 @@ from .common import (
 if TYPE_CHECKING:
     from trezorlib.debuglink import DebugLink
     from trezorlib.messages import Features
-
-    from ...device_handler import BackgroundDeviceHandler
+    from trezorlib.testing.device_handler import BackgroundDeviceHandler
 # Trezor Safe 7 only
 pytestmark = [pytest.mark.models("eckhart")]
 
 
 def prepare_check_backup(debug: "DebugLink", features: "Features") -> None:
-    check_backup_title = TR.reset__check_backup_title
+    check_backup_title = TR.recovery__title_dry_run
     security_content = Menu.SECURITY.content(features)
     if security_content is None:
         raise NoSecuritySettings
@@ -81,7 +80,7 @@ def test_backup_needed_fails(device_handler: "BackgroundDeviceHandler"):
     assert features.backup_availability == messages.BackupAvailability.Required
 
     # Device needs backup, check backup is not accessible in the security settings
-    with pytest.raises(MenuItemNotFound, match=TR.reset__check_backup_title):
+    with pytest.raises(MenuItemNotFound, match=TR.recovery__title_dry_run):
         prepare_check_backup(debug, features)
 
 
@@ -92,7 +91,7 @@ def test_no_backup_fails(device_handler: "BackgroundDeviceHandler"):
     assert features.no_backup is True
 
     # Device has no backup, check backup is not accessible in the security settings
-    with pytest.raises(MenuItemNotFound, match=TR.reset__check_backup_title):
+    with pytest.raises(MenuItemNotFound, match=TR.recovery__title_dry_run):
         prepare_check_backup(debug, features)
 
 
@@ -111,7 +110,8 @@ def test_backup_check_cancel(device_handler: "BackgroundDeviceHandler"):
     assert TR.recovery__check_dry_run in debug.read_layout().text_content()
 
     # Cancel the flow
-    debug.click(debug.screen_buttons.cancel())
+    debug.click(debug.screen_buttons.menu())
+    debug.button_actions.navigate_to_menu_item(0)
     assert_device_screen(debug, Menu.SECURITY)
 
     close_device_menu(debug)

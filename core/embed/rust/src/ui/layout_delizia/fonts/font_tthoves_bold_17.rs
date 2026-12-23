@@ -7,6 +7,8 @@
 //   - rest is packed 4-bit glyph data
 
 use crate::ui::display::font::FontInfo;
+#[cfg(feature = "ui_font_kerning")]
+use crate::ui::display::font::KerningTable;
 
 /// ' ' (ASCII 32)
 const Font_TTHoves_Bold_17_glyph_32: [u8; 5] = [ 0, 0, 5, 0, 0 ];
@@ -218,7 +220,7 @@ const Font_TTHoves_Bold_17_glyph_126: [u8; 25] = [ 10, 4, 10, 0, 7, 0, 98, 2, 0,
 /// Nonprintable glyph (inverse colors of '?')
 const Font_TTHoves_Bold_17_glyph_nonprintable: [u8; 65] = [ 9, 12, 9, 0, 12, 255, 40, 32, 230, 255, 63, 0, 0, 16, 254, 10, 32, 39, 0, 248, 90, 213, 207, 0, 246, 255, 255, 95, 0, 249, 255, 223, 2, 96, 255, 255, 95, 0, 250, 255, 255, 47, 64, 255, 255, 255, 239, 238, 255, 255, 255, 63, 99, 255, 255, 255, 15, 48, 255, 255, 255, 15, 48, 255, 255 ];
 
-/// Array of references for 'TTHoves_Bold_17' ASCII glyphs (forced uppercase)
+/// Array of references for 'TTHoves_Bold_17' forced uppercase glyphs
 const Font_TTHoves_Bold_17_upper: [&[u8]; 95] = [
     &Font_TTHoves_Bold_17_glyph_32,
     &Font_TTHoves_Bold_17_glyph_33,
@@ -285,37 +287,316 @@ const Font_TTHoves_Bold_17_upper: [&[u8]; 95] = [
     &Font_TTHoves_Bold_17_glyph_94,
     &Font_TTHoves_Bold_17_glyph_95,
     &Font_TTHoves_Bold_17_glyph_96,
-    &Font_TTHoves_Bold_17_glyph_65, // a -> A,
-    &Font_TTHoves_Bold_17_glyph_66, // b -> B,
-    &Font_TTHoves_Bold_17_glyph_67, // c -> C,
-    &Font_TTHoves_Bold_17_glyph_68, // d -> D,
-    &Font_TTHoves_Bold_17_glyph_69, // e -> E,
-    &Font_TTHoves_Bold_17_glyph_70, // f -> F,
-    &Font_TTHoves_Bold_17_glyph_71, // g -> G,
-    &Font_TTHoves_Bold_17_glyph_72, // h -> H,
-    &Font_TTHoves_Bold_17_glyph_73, // i -> I,
-    &Font_TTHoves_Bold_17_glyph_74, // j -> J,
-    &Font_TTHoves_Bold_17_glyph_75, // k -> K,
-    &Font_TTHoves_Bold_17_glyph_76, // l -> L,
-    &Font_TTHoves_Bold_17_glyph_77, // m -> M,
-    &Font_TTHoves_Bold_17_glyph_78, // n -> N,
-    &Font_TTHoves_Bold_17_glyph_79, // o -> O,
-    &Font_TTHoves_Bold_17_glyph_80, // p -> P,
-    &Font_TTHoves_Bold_17_glyph_81, // q -> Q,
-    &Font_TTHoves_Bold_17_glyph_82, // r -> R,
-    &Font_TTHoves_Bold_17_glyph_83, // s -> S,
-    &Font_TTHoves_Bold_17_glyph_84, // t -> T,
-    &Font_TTHoves_Bold_17_glyph_85, // u -> U,
-    &Font_TTHoves_Bold_17_glyph_86, // v -> V,
-    &Font_TTHoves_Bold_17_glyph_87, // w -> W,
-    &Font_TTHoves_Bold_17_glyph_88, // x -> X,
-    &Font_TTHoves_Bold_17_glyph_89, // y -> Y,
-    &Font_TTHoves_Bold_17_glyph_90, // z -> Z,
+    &Font_TTHoves_Bold_17_glyph_65,  // a -> A
+    &Font_TTHoves_Bold_17_glyph_66,  // b -> B
+    &Font_TTHoves_Bold_17_glyph_67,  // c -> C
+    &Font_TTHoves_Bold_17_glyph_68,  // d -> D
+    &Font_TTHoves_Bold_17_glyph_69,  // e -> E
+    &Font_TTHoves_Bold_17_glyph_70,  // f -> F
+    &Font_TTHoves_Bold_17_glyph_71,  // g -> G
+    &Font_TTHoves_Bold_17_glyph_72,  // h -> H
+    &Font_TTHoves_Bold_17_glyph_73,  // i -> I
+    &Font_TTHoves_Bold_17_glyph_74,  // j -> J
+    &Font_TTHoves_Bold_17_glyph_75,  // k -> K
+    &Font_TTHoves_Bold_17_glyph_76,  // l -> L
+    &Font_TTHoves_Bold_17_glyph_77,  // m -> M
+    &Font_TTHoves_Bold_17_glyph_78,  // n -> N
+    &Font_TTHoves_Bold_17_glyph_79,  // o -> O
+    &Font_TTHoves_Bold_17_glyph_80,  // p -> P
+    &Font_TTHoves_Bold_17_glyph_81,  // q -> Q
+    &Font_TTHoves_Bold_17_glyph_82,  // r -> R
+    &Font_TTHoves_Bold_17_glyph_83,  // s -> S
+    &Font_TTHoves_Bold_17_glyph_84,  // t -> T
+    &Font_TTHoves_Bold_17_glyph_85,  // u -> U
+    &Font_TTHoves_Bold_17_glyph_86,  // v -> V
+    &Font_TTHoves_Bold_17_glyph_87,  // w -> W
+    &Font_TTHoves_Bold_17_glyph_88,  // x -> X
+    &Font_TTHoves_Bold_17_glyph_89,  // y -> Y
+    &Font_TTHoves_Bold_17_glyph_90,  // z -> Z
     &Font_TTHoves_Bold_17_glyph_123,
     &Font_TTHoves_Bold_17_glyph_124,
     &Font_TTHoves_Bold_17_glyph_125,
     &Font_TTHoves_Bold_17_glyph_126,
 ];
+
+/// Kerning index: (left_char, count), sorted by left_char.
+/// Start offset in kern_pairs is the sum of counts for all preceding entries.
+#[cfg(feature = "ui_font_kerning")]
+const Font_TTHoves_Bold_17_kern_index: [(u8, u8); 37] = [
+    (32, 8),  // ' '
+    (34, 6),  // '"'
+    (45, 12),  // '-'
+    (46, 10),  // '.'
+    (47, 1),  // '/'
+    (48, 1),  // '0'
+    (50, 3),  // '2'
+    (51, 1),  // '3'
+    (52, 1),  // '4'
+    (53, 2),  // '5'
+    (54, 3),  // '6'
+    (55, 6),  // '7'
+    (56, 1),  // '8'
+    (57, 4),  // '9'
+    (65, 7),  // 'A'
+    (70, 6),  // 'F'
+    (75, 1),  // 'K'
+    (76, 20),  // 'L'
+    (80, 6),  // 'P'
+    (84, 7),  // 'T'
+    (86, 6),  // 'V'
+    (87, 2),  // 'W'
+    (88, 1),  // 'X'
+    (89, 7),  // 'Y'
+    (90, 1),  // 'Z'
+    (92, 1),  // '\'
+    (97, 7),  // 'a'
+    (102, 6),  // 'f'
+    (107, 1),  // 'k'
+    (108, 20),  // 'l'
+    (112, 6),  // 'p'
+    (116, 7),  // 't'
+    (118, 6),  // 'v'
+    (119, 2),  // 'w'
+    (120, 1),  // 'x'
+    (121, 7),  // 'y'
+    (122, 1),  // 'z'
+];
+
+/// Kerning pairs: (right_char, kern_value), grouped by left_char
+#[cfg(feature = "ui_font_kerning")]
+const Font_TTHoves_Bold_17_kern_pairs: [(u8, i8); 188] = [
+    // ' ' (32) +
+    (84, -1),  // + 'T'
+    (86, -1),  // + 'V'
+    (87, -1),  // + 'W'
+    (89, -1),  // + 'Y'
+    (116, -1),  // + 't'
+    (118, -1),  // + 'v'
+    (119, -1),  // + 'w'
+    (121, -1),  // + 'y'
+    // '"' (34) +
+    (52, -1),  // + '4'
+    (54, -1),  // + '6'
+    (65, -1),  // + 'A'
+    (74, -2),  // + 'J'
+    (97, -1),  // + 'a'
+    (106, -2),  // + 'j'
+    // '-' (45) +
+    (49, -1),  // + '1'
+    (55, -1),  // + '7'
+    (74, -1),  // + 'J'
+    (84, -1),  // + 'T'
+    (88, -1),  // + 'X'
+    (89, -1),  // + 'Y'
+    (90, -1),  // + 'Z'
+    (106, -1),  // + 'j'
+    (116, -1),  // + 't'
+    (120, -1),  // + 'x'
+    (121, -1),  // + 'y'
+    (122, -1),  // + 'z'
+    // '.' (46) +
+    (49, -1),  // + '1'
+    (55, -1),  // + '7'
+    (84, -1),  // + 'T'
+    (86, -1),  // + 'V'
+    (87, -1),  // + 'W'
+    (89, -1),  // + 'Y'
+    (116, -1),  // + 't'
+    (118, -1),  // + 'v'
+    (119, -1),  // + 'w'
+    (121, -1),  // + 'y'
+    // '/' (47) +
+    (47, -2),  // + '/'
+    // '0' (48) +
+    (55, -1),  // + '7'
+    // '2' (50) +
+    (52, -1),  // + '4'
+    (54, -1),  // + '6'
+    (55, -1),  // + '7'
+    // '3' (51) +
+    (55, -1),  // + '7'
+    // '4' (52) +
+    (55, -1),  // + '7'
+    // '5' (53) +
+    (49, -1),  // + '1'
+    (57, -1),  // + '9'
+    // '6' (54) +
+    (34, -1),  // + '"'
+    (55, -1),  // + '7'
+    (57, -1),  // + '9'
+    // '7' (55) +
+    (45, -1),  // + '-'
+    (46, -1),  // + '.'
+    (48, -1),  // + '0'
+    (50, -1),  // + '2'
+    (52, -1),  // + '4'
+    (54, -1),  // + '6'
+    // '8' (56) +
+    (55, -1),  // + '7'
+    // '9' (57) +
+    (46, -1),  // + '.'
+    (52, -1),  // + '4'
+    (54, -1),  // + '6'
+    (55, -1),  // + '7'
+    // 'A' (65) +
+    (34, -1),  // + '"'
+    (84, -1),  // + 'T'
+    (86, -1),  // + 'V'
+    (89, -1),  // + 'Y'
+    (116, -1),  // + 't'
+    (118, -1),  // + 'v'
+    (121, -1),  // + 'y'
+    // 'F' (70) +
+    (32, -1),  // + ' '
+    (46, -1),  // + '.'
+    (65, -1),  // + 'A'
+    (74, -1),  // + 'J'
+    (97, -1),  // + 'a'
+    (106, -1),  // + 'j'
+    // 'K' (75) +
+    (45, -1),  // + '-'
+    // 'L' (76) +
+    (34, -2),  // + '"'
+    (45, -1),  // + '-'
+    (67, -1),  // + 'C'
+    (71, -1),  // + 'G'
+    (79, -1),  // + 'O'
+    (81, -1),  // + 'Q'
+    (84, -2),  // + 'T'
+    (85, -1),  // + 'U'
+    (86, -1),  // + 'V'
+    (87, -1),  // + 'W'
+    (89, -1),  // + 'Y'
+    (99, -1),  // + 'c'
+    (103, -1),  // + 'g'
+    (111, -1),  // + 'o'
+    (113, -1),  // + 'q'
+    (116, -2),  // + 't'
+    (117, -1),  // + 'u'
+    (118, -1),  // + 'v'
+    (119, -1),  // + 'w'
+    (121, -1),  // + 'y'
+    // 'P' (80) +
+    (32, -1),  // + ' '
+    (46, -1),  // + '.'
+    (65, -1),  // + 'A'
+    (74, -1),  // + 'J'
+    (97, -1),  // + 'a'
+    (106, -1),  // + 'j'
+    // 'T' (84) +
+    (32, -1),  // + ' '
+    (45, -1),  // + '-'
+    (46, -1),  // + '.'
+    (65, -1),  // + 'A'
+    (74, -1),  // + 'J'
+    (97, -1),  // + 'a'
+    (106, -1),  // + 'j'
+    // 'V' (86) +
+    (32, -1),  // + ' '
+    (46, -1),  // + '.'
+    (65, -1),  // + 'A'
+    (74, -1),  // + 'J'
+    (97, -1),  // + 'a'
+    (106, -1),  // + 'j'
+    // 'W' (87) +
+    (32, -1),  // + ' '
+    (46, -1),  // + '.'
+    // 'X' (88) +
+    (45, -1),  // + '-'
+    // 'Y' (89) +
+    (32, -1),  // + ' '
+    (45, -1),  // + '-'
+    (46, -1),  // + '.'
+    (65, -1),  // + 'A'
+    (74, -1),  // + 'J'
+    (97, -1),  // + 'a'
+    (106, -1),  // + 'j'
+    // 'Z' (90) +
+    (45, -1),  // + '-'
+    // '\' (92) +
+    (92, -2),  // + '\'
+    // 'a' (97) +
+    (34, -1),  // + '"'
+    (84, -1),  // + 'T'
+    (86, -1),  // + 'V'
+    (89, -1),  // + 'Y'
+    (116, -1),  // + 't'
+    (118, -1),  // + 'v'
+    (121, -1),  // + 'y'
+    // 'f' (102) +
+    (32, -1),  // + ' '
+    (46, -1),  // + '.'
+    (65, -1),  // + 'A'
+    (74, -1),  // + 'J'
+    (97, -1),  // + 'a'
+    (106, -1),  // + 'j'
+    // 'k' (107) +
+    (45, -1),  // + '-'
+    // 'l' (108) +
+    (34, -2),  // + '"'
+    (45, -1),  // + '-'
+    (67, -1),  // + 'C'
+    (71, -1),  // + 'G'
+    (79, -1),  // + 'O'
+    (81, -1),  // + 'Q'
+    (84, -2),  // + 'T'
+    (85, -1),  // + 'U'
+    (86, -1),  // + 'V'
+    (87, -1),  // + 'W'
+    (89, -1),  // + 'Y'
+    (99, -1),  // + 'c'
+    (103, -1),  // + 'g'
+    (111, -1),  // + 'o'
+    (113, -1),  // + 'q'
+    (116, -2),  // + 't'
+    (117, -1),  // + 'u'
+    (118, -1),  // + 'v'
+    (119, -1),  // + 'w'
+    (121, -1),  // + 'y'
+    // 'p' (112) +
+    (32, -1),  // + ' '
+    (46, -1),  // + '.'
+    (65, -1),  // + 'A'
+    (74, -1),  // + 'J'
+    (97, -1),  // + 'a'
+    (106, -1),  // + 'j'
+    // 't' (116) +
+    (32, -1),  // + ' '
+    (45, -1),  // + '-'
+    (46, -1),  // + '.'
+    (65, -1),  // + 'A'
+    (74, -1),  // + 'J'
+    (97, -1),  // + 'a'
+    (106, -1),  // + 'j'
+    // 'v' (118) +
+    (32, -1),  // + ' '
+    (46, -1),  // + '.'
+    (65, -1),  // + 'A'
+    (74, -1),  // + 'J'
+    (97, -1),  // + 'a'
+    (106, -1),  // + 'j'
+    // 'w' (119) +
+    (32, -1),  // + ' '
+    (46, -1),  // + '.'
+    // 'x' (120) +
+    (45, -1),  // + '-'
+    // 'y' (121) +
+    (32, -1),  // + ' '
+    (45, -1),  // + '-'
+    (46, -1),  // + '.'
+    (65, -1),  // + 'A'
+    (74, -1),  // + 'J'
+    (97, -1),  // + 'a'
+    (106, -1),  // + 'j'
+    // 'z' (122) +
+    (45, -1),  // + '-'
+];
+
+#[cfg(feature = "ui_font_kerning")]
+const Font_TTHoves_Bold_17_kernings: KerningTable = KerningTable {
+    index: &Font_TTHoves_Bold_17_kern_index,
+    pairs: &Font_TTHoves_Bold_17_kern_pairs,
+};
 
 /// FontInfo struct for forced uppercase usage
 pub const Font_TTHoves_Bold_17_upper_info: FontInfo = FontInfo {
@@ -325,4 +606,6 @@ pub const Font_TTHoves_Bold_17_upper_info: FontInfo = FontInfo {
     baseline: 4,
     glyph_data: &Font_TTHoves_Bold_17_upper,
     glyph_nonprintable: &Font_TTHoves_Bold_17_glyph_nonprintable,
+    #[cfg(feature = "ui_font_kerning")]
+    kernings: Some(&Font_TTHoves_Bold_17_kernings),
 };

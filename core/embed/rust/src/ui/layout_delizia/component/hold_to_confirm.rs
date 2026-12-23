@@ -1,33 +1,20 @@
-use crate::{
-    time::{Duration, ShortDuration},
-    translations::TR,
-    ui::{
-        component::{Component, Event, EventCtx},
-        display::Color,
-        geometry::{Alignment2D, Offset, Rect},
-        lerp::Lerp,
-        shape,
-        shape::Renderer,
-        util::animation_disabled,
-    },
-};
-
-use super::{
-    theme::{self, TITLE_HEIGHT},
-    Button, ButtonContent, ButtonMsg,
-};
-
 #[cfg(feature = "haptic")]
-use crate::trezorhal::haptic::{self, HapticEffect};
-use crate::{
-    time::Stopwatch,
-    ui::{
-        component::Label,
-        constant::screen,
-        geometry::{Alignment, Point},
-    },
-};
+use io::haptic::{self, HapticEffect};
 use pareen;
+use sys::time::{Duration, ShortDuration};
+
+use super::theme::{self, TITLE_HEIGHT};
+use super::{Button, ButtonContent, ButtonMsg};
+use crate::time::Stopwatch;
+use crate::translations::TR;
+use crate::ui::component::{Component, Event, EventCtx, Label};
+use crate::ui::constant::screen;
+use crate::ui::display::Color;
+use crate::ui::geometry::{Alignment, Alignment2D, Offset, Point, Rect};
+use crate::ui::lerp::Lerp;
+use crate::ui::shape;
+use crate::ui::shape::Renderer;
+use crate::ui::util::animation_disabled;
 
 #[derive(Default, Clone)]
 struct HoldToConfirmAnim {
@@ -217,28 +204,24 @@ impl Component for HoldToConfirm {
     fn event(&mut self, ctx: &mut EventCtx, event: Event) -> Option<Self::Msg> {
         let btn_msg = self.button.event(ctx, event);
         match btn_msg {
-            Some(ButtonMsg::Pressed) => {
-                if !self.anim.is_locked() {
-                    self.anim.start();
-                    ctx.request_anim_frame();
-                    ctx.request_paint();
-                    ctx.disable_swipe();
-                    self.finalizing = false;
-                }
+            Some(ButtonMsg::Pressed) if !self.anim.is_locked() => {
+                self.anim.start();
+                ctx.request_anim_frame();
+                ctx.request_paint();
+                ctx.disable_swipe();
+                self.finalizing = false;
             }
-            Some(ButtonMsg::Released) => {
-                if !self.anim.is_locked() {
-                    self.anim.reset();
-                    ctx.request_anim_frame();
-                    ctx.request_paint();
-                    ctx.enable_swipe();
-                    self.finalizing = false;
-                }
+            Some(ButtonMsg::Released) if !self.anim.is_locked() => {
+                self.anim.reset();
+                ctx.request_anim_frame();
+                ctx.request_paint();
+                ctx.enable_swipe();
+                self.finalizing = false;
             }
             Some(ButtonMsg::Clicked) => {
                 if animation_disabled() {
                     #[cfg(feature = "haptic")]
-                    haptic::play(HapticEffect::HoldToConfirm);
+                    let _ = haptic::play(HapticEffect::HoldToConfirm);
                     return Some(());
                 }
                 if !self.anim.is_locked() {
@@ -264,7 +247,7 @@ impl Component for HoldToConfirm {
                 if self.anim.is_locked() && !self.finalizing {
                     self.finalizing = true;
                     #[cfg(feature = "haptic")]
-                    haptic::play(HapticEffect::HoldToConfirm);
+                    let _ = haptic::play(HapticEffect::HoldToConfirm);
                 }
             } else if self.anim.is_locked() {
                 return Some(());
@@ -354,7 +337,7 @@ impl Component for HoldToConfirm {
         {
             let hap = self.anim.get_haptic(elapsed);
             if hap > 0 && !self.anim.is_locked() {
-                haptic::play_custom(hap as i8, 100);
+                let _ = haptic::play_custom(hap as i8, 100);
             }
         }
     }

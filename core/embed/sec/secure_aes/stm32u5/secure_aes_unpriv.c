@@ -24,8 +24,6 @@
 
 #include <sec/secure_aes.h>
 
-#include <stm32u5xx_hal_cryp.h>
-
 #include "secure_aes_unpriv.h"
 
 #include "memzero.h"
@@ -90,7 +88,7 @@ __attribute((no_stack_protector)) void saes_unpriv_callback(void) {
     SET_BIT(SAES->ICR, CRYP_CLEAR_CCF);
 
     /* Read the output block from the output FIFO */
-    for (int i = 0U; i < 4U; i++) {
+    for (size_t i = 0U; i < 4U; i++) {
       saes_unpriv_output[j * 4 + i] = SAES->DOUTR;
     }
   }
@@ -108,14 +106,14 @@ __attribute((no_stack_protector)) void saes_unpriv_callback(void) {
 // -----------------------------------------------------------------------
 // Code running privileged mode
 
-#ifdef KERNEL
+#if defined(USE_APPLETS) && defined(SECURE_MODE)
 
 #include <sys/coreapp.h>
 #include <sys/mpu.h>
 #include <sys/systask.h>
 
 #ifdef USE_TRUSTZONE
-#include <sys/trustzone.h>
+#include <sec/tz_periph.h>
 #endif
 
 static void *secure_aes_unpriv_applet = NULL;
@@ -140,7 +138,6 @@ secbool secure_aes_unpriv_encrypt(const uint8_t *input, size_t size,
 
 #ifdef USE_TRUSTZONE
   tz_set_saes_unpriv(true);
-  tz_set_tamper_unpriv(true);
 #endif  // USE_TRUSTZONE
 
   applet_t *applet = secure_aes_unpriv_applet;
@@ -179,9 +176,8 @@ secbool secure_aes_unpriv_encrypt(const uint8_t *input, size_t size,
 
 #ifdef USE_TRUSTZONE
   tz_set_saes_unpriv(false);
-  tz_set_tamper_unpriv(false);
 #endif  // USE_TRUSTZONE
 
   return retval;
 }
-#endif  // KERNEL
+#endif  // USE_APPLETS && SECURE_MODE

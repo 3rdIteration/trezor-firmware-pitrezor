@@ -1,41 +1,29 @@
 #[cfg(feature = "haptic")]
-use crate::trezorhal::haptic::{play, HapticEffect};
+use io::haptic::{play, HapticEffect};
+use sys::time::{Duration, Instant};
 
-use crate::{
-    error::Error,
-    io::BinaryData,
-    strutil::TString,
-    time::{Duration, Instant, Stopwatch},
-    translations::TR,
-    trezorhal::usb::usb_configured,
-    ui::{
-        component::{Component, Event, EventCtx, Timer},
-        display::{image::ImageInfo, Color},
-        event::TouchEvent,
-        geometry::{Alignment, Alignment2D, Insets, Offset, Point, Rect},
-        layout::util::get_user_custom_image,
-        notification::{Notification, NotificationLevel},
-        shape::{self, Renderer},
-    },
-};
-
-use crate::ui::{
-    component::{base::AttachType, Label},
-    constant::{screen, HEIGHT, WIDTH},
-    lerp::Lerp,
-    shape::{render_on_canvas, ImageBuffer, Rgb565Canvas},
-    util::animation_disabled,
-};
-
-use super::{
-    super::{
-        cshape::{self, UnlockOverlay},
-        fonts,
-    },
-    constant,
-    theme::{self, GREY_LIGHT, HOMESCREEN_ICON, ICON_KEY},
-    Loader, LoaderMsg,
-};
+use super::super::cshape::{self, UnlockOverlay};
+use super::super::fonts;
+use super::theme::{self, GREY_LIGHT, HOMESCREEN_ICON, ICON_KEY};
+use super::{constant, Loader, LoaderMsg};
+use crate::io::BinaryData;
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::time::Stopwatch;
+use crate::translations::TR;
+use crate::trezorhal::usb::usb_configured;
+use crate::ui::component::base::AttachType;
+use crate::ui::component::{Component, Event, EventCtx, Label, Timer};
+use crate::ui::constant::{screen, HEIGHT, WIDTH};
+use crate::ui::display::image::ImageInfo;
+use crate::ui::display::Color;
+use crate::ui::event::TouchEvent;
+use crate::ui::geometry::{Alignment, Alignment2D, Insets, Offset, Point, Rect};
+use crate::ui::layout::util::get_user_custom_image;
+use crate::ui::lerp::Lerp;
+use crate::ui::notification::{Notification, NotificationLevel};
+use crate::ui::shape::{self, render_on_canvas, ImageBuffer, Renderer, Rgb565Canvas};
+use crate::ui::util::animation_disabled;
 
 const AREA: Rect = constant::screen();
 const AREA_TAP_TO_UNLOCK: Rect =
@@ -265,7 +253,7 @@ impl AttachAnimation {
                 }
             }
             Event::Attach(AttachType::Resume) => {
-                let start_opacity = resume.opacity as f32 / 255.0;
+                let start_opacity = f32::from(resume.opacity) / 255.0;
                 let duration = start_opacity * Self::DURATION_MS as f32;
                 self.start_opacity = start_opacity;
                 self.duration = Duration::from_millis(duration as u32);
@@ -575,6 +563,7 @@ impl Homescreen {
             Some(Notification {
                 text: TR::homescreen__title_no_usb_connection.into(),
                 level: NotificationLevel::Alert,
+                actionable: false,
             })
         } else {
             self.notification.clone()
@@ -796,14 +785,12 @@ impl LockscreenAnim {
                     ctx.request_anim_frame();
                 }
             }
-            Event::Timer(EventCtx::ANIM_FRAME_TIMER) => {
-                if !animation_disabled() {
-                    if !self.timer.is_running() {
-                        self.timer.start();
-                    }
-                    ctx.request_anim_frame();
-                    ctx.request_paint();
+            Event::Timer(EventCtx::ANIM_FRAME_TIMER) if !animation_disabled() => {
+                if !self.timer.is_running() {
+                    self.timer.start();
                 }
+                ctx.request_anim_frame();
+                ctx.request_paint();
             }
             _ => {}
         }
@@ -900,7 +887,7 @@ impl Component for Lockscreen {
             // Always dismiss on TouchEnd in the middle area
             Event::Touch(TouchEvent::TouchEnd(pos)) if middle(pos) => {
                 #[cfg(feature = "haptic")]
-                play(HapticEffect::ButtonPress);
+                let _ = play(HapticEffect::ButtonPress);
                 return Some(HomescreenMsg::Dismissed);
             }
             // Do nothing on TouchStart in the middle area
@@ -991,6 +978,7 @@ impl Component for Lockscreen {
             let notif = Notification {
                 text: TR::homescreen__title_coinjoin_authorized.into(),
                 level: NotificationLevel::Success,
+                actionable: false,
             };
 
             render_notif(notif, NOTIFICATION_LOCKSCREEN_TOP, target);

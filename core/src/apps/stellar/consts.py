@@ -13,6 +13,7 @@ if TYPE_CHECKING:
         StellarClaimClaimableBalanceOp,
         StellarCreateAccountOp,
         StellarCreatePassiveSellOfferOp,
+        StellarInvokeHostFunctionOp,
         StellarManageBuyOfferOp,
         StellarManageDataOp,
         StellarManageSellOfferOp,
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
         | StellarPaymentOp
         | StellarSetOptionsOp
         | StellarClaimClaimableBalanceOp
+        | StellarInvokeHostFunctionOp
     )
 
 
@@ -59,6 +61,7 @@ op_codes: dict[int, int] = {
     MessageType.StellarPaymentOp: 1,
     MessageType.StellarSetOptionsOp: 5,
     MessageType.StellarClaimClaimableBalanceOp: 15,
+    MessageType.StellarInvokeHostFunctionOp: 24,
 }
 
 
@@ -66,15 +69,24 @@ op_codes: dict[int, int] = {
 # https://github.com/stellar/go/blob/3d2c1defe73dbfed00146ebe0e8d7e07ce4bb1b6/amount/main.go#L23
 AMOUNT_DECIMALS = const(7)
 
-# https://github.com/stellar/go/blob/master/network/main.go
+# https://developers.stellar.org/docs/networks
 NETWORK_PASSPHRASE_PUBLIC = "Public Global Stellar Network ; September 2015"
 NETWORK_PASSPHRASE_TESTNET = "Test SDF Network ; September 2015"
+NETWORK_PASSPHRASE_FUTURENET = "Test SDF Future Network ; October 2022"
 
 # https://www.stellar.org/developers/guides/concepts/accounts.html#flags
 FLAG_AUTH_REQUIRED = const(1)
 FLAG_AUTH_REVOCABLE = const(2)
 FLAG_AUTH_IMMUTABLE = const(4)
 FLAGS_MAX_SIZE = const(7)
+
+# The HashIDPreimage variant contract IDs are derived from (CAP-46-02)
+# https://github.com/stellar/stellar-xdr/blob/v28.0/Stellar-ledger-entries.x#L666
+ENVELOPE_TYPE_CONTRACT_ID = const(8)
+
+# SCSymbol is a string with a maximum length of 32
+# https://github.com/stellar/stellar-xdr/blob/v26.0/Stellar-contract.x#L211
+SCSYMBOL_MAX_SIZE = const(32)
 
 
 def get_op_code(msg: protobuf.MessageType) -> int:

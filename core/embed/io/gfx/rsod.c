@@ -22,20 +22,17 @@
 #include <io/display.h>
 #include <io/rsod.h>
 #include <io/terminal.h>
+#include <rtl/scm_revision.h>
+#include <rtl/strutils.h>
 #include <sec/rsod_special.h>
 #include <sys/bootutils.h>
 #include <sys/system.h>
-
-#include <rtl/strutils.h>
-
-#ifdef SCM_REVISION_INIT
-#include <rtl/scm_revision.h>
-#endif
 
 #define RSOD_DEFAULT_TITLE "Internal error";
 #define RSOD_DEFAULT_MESSAGE "Unspecified";
 #define RSOD_DEFAULT_FOOTER "Please visit trezor.io/rsod";
 #define RSOD_EXIT_MESSAGE "Exit "  // followed by exit code
+#define RSOD_WATCHDOG_MESSAGE "Watchdog timeout"
 
 #ifdef KERNEL_MODE
 
@@ -83,6 +80,10 @@ void rsod_terminal(const systask_postmortem_t* pminfo) {
     case TASK_TERM_REASON_FAULT:
       message = system_fault_message(&pminfo->fault);
       break;
+
+    case TASK_TERM_REASON_WATCHDOG:
+      message = RSOD_WATCHDOG_MESSAGE;
+      break;
   }
 
   if (title != NULL) {
@@ -104,12 +105,10 @@ void rsod_terminal(const systask_postmortem_t* pminfo) {
     term_print("\n");
   }
 
-#ifdef SCM_REVISION_INIT
-  char rev[10 + 1];
-  cstr_encode_hex(rev, sizeof(rev), SCM_REVISION, (sizeof(rev) - 1) / 2);
+  char rev[8 + 1];
+  cstr_encode_hex(rev, sizeof(rev), SCM_REVISION_SHORT, (sizeof(rev) - 1) / 2);
   term_print("rev : ");
   term_print(rev);
-#endif
 
   if (footer != NULL) {
     term_print("\n");
@@ -124,7 +123,11 @@ void rsod_terminal(const systask_postmortem_t* pminfo) {
 
 #ifdef FANCY_FATAL_ERROR
 
-#include "rust_ui_common.h"
+// `display_rsod_rust` is implemented in Rust and called from C.
+// TODO: This jumps from a lower layer to a higher one. Consider registering
+// a callback instead of calling in the reverse direction.
+extern void display_rsod_rust(const char* title, const char* message,
+                              const char* footer);
 
 void rsod_gui(const systask_postmortem_t* pminfo) {
   const char* title = RSOD_DEFAULT_TITLE;
@@ -169,6 +172,10 @@ void rsod_gui(const systask_postmortem_t* pminfo) {
 
     case TASK_TERM_REASON_FAULT:
       message = system_fault_message(&pminfo->fault);
+      break;
+
+    case TASK_TERM_REASON_WATCHDOG:
+      message = RSOD_WATCHDOG_MESSAGE;
       break;
   }
 

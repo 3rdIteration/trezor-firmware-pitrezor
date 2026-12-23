@@ -16,7 +16,9 @@ class PlutusSigner(Signer):
     validation rules are less strict, but more tx items/warnings are shown to the user.
     """
 
-    SIGNING_MODE_TITLE = TR.cardano__confirming_a_plutus_transaction
+    @property
+    def signing_mode_title(self) -> str:
+        return TR.cardano__confirming_a_plutus_transaction
 
     async def _show_tx_init(self) -> None:
         await super()._show_tx_init()
@@ -69,7 +71,7 @@ class PlutusSigner(Signer):
             show_both_credentials,
         )
 
-    def _should_show_output(self, output: messages.CardanoTxOutput) -> bool:
+    async def _should_show_output(self, output: messages.CardanoTxOutput) -> bool:
         # super() omitted intentionally
         # All outputs need to be shown (even device-owned), because they might influence
         # the script evaluation.

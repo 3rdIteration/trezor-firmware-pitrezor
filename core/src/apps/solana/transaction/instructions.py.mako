@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING
 
 from trezor.wire import DataError
 
-from apps.common.readers import read_uint32_le, read_uint64_le
+from apps.common.readers import read_int64_le, read_uint32_le, read_uint64_le
 
 from ..types import PropertyTemplate, UIProperty
 from ..format import (
@@ -61,13 +61,42 @@ from .parse import (
 )
 
 if TYPE_CHECKING:
-    from typing import Any, Type, TypeGuard
+    from typing import Any, TypeGuard
 
     from ..types import Account, InstructionId, InstructionData
 
 % for program in programs["programs"]:
 ${getProgramId(program)} = "${program["id"]}"
 % endfor
+
+<%
+    from trezorlib.tools import b58decode
+
+    # Make sure that every `*_sysvar` reference has a known account to check against.
+    sysvars = programs["sysvars"]
+    for name, sysvar in sysvars.items():
+        if not name.endswith("_sysvar"):
+            raise Exception(f"Sysvar \"{name}\" must be named \"*_sysvar\".")
+        if len(b58decode(sysvar)) != 32:
+            raise Exception(f"Sysvar \"{name}\" has an invalid account \"{sysvar}\".")
+    for program in programs["programs"]:
+        for instruction in program["instructions"]:
+            has_sysvar = False
+            for reference in instruction["references"]:
+                if reference.endswith("_sysvar"):
+                    has_sysvar = True
+                    if reference not in sysvars:
+                        raise Exception(f"Instruction \"{instruction['name']}\" references an unknown sysvar \"{reference}\".")
+            # Whether a sysvar may be loaded from an address lookup table has to be decided for each instruction.
+            if has_sysvar != ("allow_alt_sysvars" in instruction):
+                raise Exception(f"Instruction \"{instruction['name']}\" must set \"allow_alt_sysvars\" if and only if it references a sysvar.")
+%>
+# Accounts that the `*_sysvar` references must hold.
+SYSVAR_ACCOUNTS: dict[str, bytes] = {
+% for name, sysvar in sysvars.items():
+    "${name}": ${repr(b58decode(sysvar))},
+% endfor
+}
 
 % for program in programs["programs"]:
     % for instruction in program["instructions"]:
@@ -106,7 +135,7 @@ def is_atap_account_creation(instruction: Instruction) -> bool:
     )
 
 
-def __getattr__(name: str) -> Type[Instruction]:
+def __getattr__(name: str) -> type[Instruction]:
     def get_id(name: str) -> tuple[str, InstructionId]:
     %for program in programs["programs"]:
         %for instruction in program["instructions"]:
@@ -227,8 +256,12 @@ def get_instruction(
                 True,
                 True,
                 ${instruction.get("is_ui_hidden", False)},
-                ${instruction["is_multisig"]},
+                ${instruction["trailing_references"]},
                 ${repr(instruction.get("is_deprecated_warning"))},
+                ${repr(instruction.get("trailing_accounts_warning"))},
+                % if "allow_alt_sysvars" in instruction:
+                allow_alt_sysvars=${instruction["allow_alt_sysvars"]},
+                % endif
             )
     % endfor
         return Instruction(

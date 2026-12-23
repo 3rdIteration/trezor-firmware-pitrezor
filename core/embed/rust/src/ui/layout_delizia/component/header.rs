@@ -1,20 +1,16 @@
-use crate::{
-    strutil::TString,
-    time::{Duration, Stopwatch},
-    ui::{
-        component::{text::TextStyle, Component, Event, EventCtx, FlowMsg, Label},
-        display::{Color, Icon},
-        geometry::{Alignment, Alignment2D, Insets, Offset, Rect},
-        lerp::Lerp,
-        shape::{self, Renderer},
-        util::animation_disabled,
-    },
-};
+use sys::time::Duration;
 
-use super::super::{
-    component::{Button, ButtonMsg, ButtonStyleSheet},
-    theme::{self, TITLE_HEIGHT},
-};
+use super::super::component::{Button, ButtonMsg, ButtonStyleSheet};
+use super::super::theme::{self, TITLE_HEIGHT};
+use crate::strutil::TString;
+use crate::time::Stopwatch;
+use crate::ui::component::text::TextStyle;
+use crate::ui::component::{Component, Event, EventCtx, FlowMsg, Label};
+use crate::ui::display::{Color, Icon};
+use crate::ui::geometry::{Alignment, Alignment2D, Insets, Offset, Rect};
+use crate::ui::lerp::Lerp;
+use crate::ui::shape::{self, Renderer};
+use crate::ui::util::animation_disabled;
 
 const ANIMATION_TIME_MS: u32 = 1000;
 
@@ -60,6 +56,7 @@ impl AttachAnimation {
 }
 
 const BUTTON_EXPAND_BORDER: i16 = 32;
+const ICON_SPACING: i16 = 6;
 
 #[derive(Clone, Copy)]
 pub enum HeaderMsg {
@@ -90,6 +87,19 @@ pub struct Header {
 }
 
 impl Header {
+    pub const fn left_aligned(title: TString<'static>) -> Self {
+        Self::new(Alignment::Start, title)
+    }
+
+    pub const fn centered(title: TString<'static>) -> Self {
+        Self::new(Alignment::Center, title)
+    }
+
+    pub const fn right_aligned(title: TString<'static>) -> Self {
+        Self::new(Alignment::End, title)
+    }
+
+    #[inline(never)]
     pub const fn new(alignment: Alignment, title: TString<'static>) -> Self {
         Self {
             area: Rect::zero(),
@@ -103,6 +113,35 @@ impl Header {
             button_msg: HeaderMsg::Cancelled,
         }
     }
+
+    pub fn with_cancel_button(self) -> Self {
+        self.with_button(theme::ICON_CLOSE, true, HeaderMsg::Cancelled)
+    }
+
+    pub fn with_menu_button(self) -> Self {
+        self.with_button(theme::ICON_MENU, true, HeaderMsg::Info)
+    }
+
+    pub fn with_danger_menu_button(self) -> Self {
+        self.with_button(theme::ICON_MENU, true, HeaderMsg::Info)
+            .button_styled(theme::button_warning_high())
+    }
+
+    pub fn with_warning_low_icon(self) -> Self {
+        self.with_button(theme::ICON_WARNING, false, HeaderMsg::Info)
+            .button_styled(theme::button_warning_low())
+    }
+
+    pub fn with_danger_icon(self) -> Self {
+        self.with_button(theme::ICON_WARNING, false, HeaderMsg::Info)
+            .button_styled(theme::button_danger())
+    }
+
+    pub fn with_danger(self) -> Self {
+        self.button_styled(theme::button_danger())
+            .styled(theme::label_title_danger())
+    }
+
     #[inline(never)]
     pub fn with_subtitle(mut self, subtitle: TString<'static>) -> Self {
         let style = theme::TEXT_SUB_GREY;
@@ -168,6 +207,15 @@ impl Header {
         self
     }
 
+    /// Static icon left of the title, which wraps next to it.
+    #[inline(never)]
+    pub fn with_static_icon(mut self, icon: Icon, color: Color) -> Self {
+        self.anim = None;
+        self.icon = Some(icon);
+        self.color = Some(color);
+        self
+    }
+
     #[inline(never)]
     pub fn with_result_icon(mut self, icon: Icon, color: Color) -> Self {
         self.anim = Some(AttachAnimation::default());
@@ -193,6 +241,14 @@ impl Component for Header {
             bounds
         }
         .inset(Insets::sides(theme::SPACING));
+        // a static icon takes space from the title, the result icon is revealed
+        // by the title sliding away
+        let header_area = match self.icon {
+            Some(icon) if self.anim.is_none() => {
+                header_area.inset(Insets::left(icon.toif.width() + ICON_SPACING))
+            }
+            _ => header_area,
+        };
 
         if self.subtitle.is_some() {
             let title_area = self.title.place(header_area);
@@ -255,15 +311,22 @@ impl Component for Header {
 
         self.button.render(target);
 
-        target.in_clip(self.title.area().split_left(offset.x).0, &|target| {
-            if let Some(icon) = self.icon {
-                let color = self.color.unwrap_or(theme::GREEN);
-                shape::ToifImage::new(self.title.area().left_center(), icon.toif)
-                    .with_fg(color)
+        if let Some(icon) = self.icon {
+            let title_left = self.title.area().left_center();
+            let image = |pos| {
+                shape::ToifImage::new(pos, icon.toif)
+                    .with_fg(self.color.unwrap_or(theme::GREEN))
                     .with_align(Alignment2D::CENTER_LEFT)
-                    .render(target);
+            };
+            if self.anim.is_some() {
+                // revealed by the title sliding to the right
+                target.in_clip(self.title.area().split_left(offset.x).0, &|target| {
+                    image(title_left).render(target);
+                });
+            } else {
+                image(title_left - Offset::x(icon.toif.width() + ICON_SPACING)).render(target);
             }
-        });
+        }
 
         target.with_origin(offset, &|target| {
             self.title.render(target);

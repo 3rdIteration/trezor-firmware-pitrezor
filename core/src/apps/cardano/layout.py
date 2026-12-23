@@ -27,7 +27,8 @@ from .helpers.utils import (
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
-    from typing import Callable, Iterable, Literal
+    from collections.abc import Callable, Iterable
+    from typing import Literal
 
     from trezor import messages
     from trezor.enums import CardanoNativeScriptHashDisplayFormat
@@ -75,7 +76,6 @@ CERTIFICATE_TYPE_NAMES = {
 
 BRT_Other = ButtonRequestType.Other  # global_import_cache
 
-CVOTE_REWARD_ELIGIBILITY_WARNING = TR.cardano__reward_eligibility_warning
 
 _DEFAULT_MAX_DISPLAYED_CHUNK_SIZE = 56
 
@@ -101,20 +101,20 @@ async def show_native_script(
         indices = []
 
     async def confirm_native_script() -> None:
-        script_heading = "Script"
+        script_heading = TR.cardano__script
         if indices:
             script_heading += " " + ".".join(str(i) for i in indices)
 
-        script_type_name_suffix = ""
-        if script_type == CNST.PUB_KEY:
-            if key_path:
-                script_type_name_suffix = "path"
-            elif key_hash:
-                script_type_name_suffix = "hash"
+        if script_type == CNST.PUB_KEY and (key_path or key_hash):
+            script_type_label = (
+                TR.cardano__key_path if key_path else TR.cardano__key_hash
+            )
+        else:
+            script_type_label = SCRIPT_TYPE_NAMES[script_type]
 
         props: list[StrPropertyType] = [
             (
-                f"{script_heading} - {SCRIPT_TYPE_NAMES[script_type]} {script_type_name_suffix}",
+                f"{script_heading} - {script_type_label}",
                 None,
                 None,
             ),
@@ -205,11 +205,11 @@ async def show_script_hash(
         )
 
 
-async def show_tx_init(title: str) -> bool:
+async def should_show_details(intro: str) -> bool:
     should_show_details = await layouts.should_show_more(
         TR.cardano__confirm_transaction,
         (
-            (title, False),
+            (intro, False),
             (TR.cardano__choose_level_of_details, False),
         ),
         TR.buttons__show_all,
@@ -447,7 +447,9 @@ async def show_cvote_registration_payment_credentials(
         payment_credential, intro_text, purpose="cvote_reg_payment_address"
     )
     if show_both_credentials or show_payment_warning:
-        extra_text = CVOTE_REWARD_ELIGIBILITY_WARNING if show_payment_warning else None
+        extra_text = (
+            TR.cardano__reward_eligibility_warning if show_payment_warning else None
+        )
         await _show_credential(
             stake_credential,
             intro_text,
@@ -476,11 +478,12 @@ async def _show_credential(
     # and reward address payment credential. In that case we don't want to
     # show some of the "props".
     if credential.is_set():
-        credential_title = credential.get_title()
-        # TODO: handle translation
+        credential_description = TR.cardano__credential_intro_template.format(
+            credential.type_name, credential.get_title()
+        )
         append(
             (
-                f"{intro_text} {credential.type_name} credential is a {credential_title}",
+                f"{intro_text} {credential_description}",
                 None,
                 None,
             )
@@ -624,7 +627,7 @@ async def confirm_tx(
     total_amount = format_coin_amount(spending, network_id)
     fee_amount = format_coin_amount(fee, network_id)
     items: Iterable[StrPropertyType] = (
-        (TR.cardano__network, protocol_magics.to_ui_string(protocol_magic), True),
+        (TR.words__network, protocol_magics.to_ui_string(protocol_magic), True),
         (
             TR.cardano__valid_since,
             format_optional_int(validity_interval_start),
@@ -674,7 +677,7 @@ async def confirm_tx_details(
     if is_network_id_verifiable:
         append(
             (
-                TR.cardano__network,
+                TR.words__network,
                 protocol_magics.to_ui_string(protocol_magic),
                 None,
             )
@@ -728,7 +731,7 @@ async def confirm_certificate(
         assert certificate.deposit is not None  # validate_certificate
         props.append(
             (
-                TR.cardano__deposit,
+                TR.words__deposit,
                 format_coin_amount(certificate.deposit, network_id),
                 False,
             )
@@ -864,7 +867,7 @@ async def confirm_stake_pool_registration_final(
         TR.cardano__confirm_transaction,
         (
             (None, TR.cardano__confirm_signing_stake_pool, None),
-            (TR.cardano__network, protocol_magics.to_ui_string(protocol_magic), True),
+            (TR.words__network, protocol_magics.to_ui_string(protocol_magic), True),
             (
                 TR.cardano__valid_since,
                 format_optional_int(validity_interval_start),
@@ -960,14 +963,16 @@ def _format_drep(drep: messages.CardanoDRep) -> PropertyType:
         assert drep.key_hash is not None  # validate_drep
         return (
             TR.cardano__delegating_to_key_hash,
-            bech32.encode(bech32.HRP_DREP_KEY_HASH, drep.key_hash),
+            bech32.encode(bech32.HRP_DREP, bech32.DREP_HEADER_KEY_HASH + drep.key_hash),
             True,
         )
     elif drep.type == CardanoDRepType.SCRIPT_HASH:
         assert drep.script_hash is not None  # validate_drep
         return (
             TR.cardano__delegating_to_script,
-            bech32.encode(bech32.HRP_DREP_SCRIPT_HASH, drep.script_hash),
+            bech32.encode(
+                bech32.HRP_DREP, bech32.DREP_HEADER_SCRIPT_HASH + drep.script_hash
+            ),
             True,
         )
     elif drep.type == CardanoDRepType.ABSTAIN:
@@ -988,7 +993,7 @@ async def confirm_cvote_registration_delegation(
         (TR.cardano__delegating_to, public_key, True),
     ]
     if weight is not None:
-        props.append((TR.cardano__weight, str(weight), True))
+        props.append((TR.words__weight, str(weight), True))
 
     await confirm_properties(
         "confirm_cvote_registration_delegation",
@@ -1007,7 +1012,7 @@ async def confirm_cvote_registration_payment_address(
         (TR.cardano__rewards_go_to, payment_address, True),
     ]
     if should_show_payment_warning:
-        props.append((None, CVOTE_REWARD_ELIGIBILITY_WARNING, None))
+        props.append((None, TR.cardano__reward_eligibility_warning, None))
     await confirm_properties(
         "confirm_cvote_registration_payment_address",
         title=TR.cardano__confirm_transaction,

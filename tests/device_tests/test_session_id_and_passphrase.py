@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -20,14 +20,13 @@ import random
 
 import pytest
 
-from trezorlib import device, exceptions, messages
+from trezorlib import device, exceptions, messages, models
 from trezorlib.debuglink import LayoutType, TrezorTestContext
 from trezorlib.exceptions import TrezorFailure
 from trezorlib.messages import FailureType, SafetyCheckLevel
 from trezorlib.protocol_v1 import SessionV1, TrezorClientV1
+from trezorlib.testing import translations as TR
 from trezorlib.tools import parse_path
-
-from .. import translations as TR
 
 pytestmark = pytest.mark.protocol("v1")
 
@@ -401,14 +400,17 @@ def test_passphrase_length(test_ctx: TrezorTestContext):
             assert expected_result is False, "Call should have succeeded"
             assert e.code == FailureType.DataError
 
-    # 50 is ok
-    call(passphrase="A" * 50, expected_result=True)
-    # 51 is not
-    call(passphrase="A" * 51, expected_result=False)
-    # "š" has two bytes - 48x A and "š" should be fine (50 bytes)
-    call(passphrase="A" * 48 + "š", expected_result=True)
-    # "š" has two bytes - 49x A and "š" should not (51 bytes)
-    call(passphrase="A" * 49 + "š", expected_result=False)
+    max_size = test_ctx.features.max_passphrase_len
+    assert max_size == (50 if test_ctx.model in models.LEGACY_MODELS else 128)
+
+    # the exact limit (N) should work
+    call(passphrase="A" * max_size, expected_result=True)
+    # (N+1) should fail
+    call(passphrase="A" * (max_size + 1), expected_result=False)
+    # "š" has two bytes - (N-2) x A and "š" should be fine (N bytes)
+    call(passphrase="A" * (max_size - 2) + "š", expected_result=True)
+    # "š" has two bytes - (N-1) x A and "š" should not (N+1 bytes)
+    call(passphrase="A" * (max_size - 1) + "š", expected_result=False)
 
 
 @pytest.mark.models("core")
@@ -445,7 +447,6 @@ def test_hide_passphrase_from_host(test_ctx: TrezorTestContext):
             else:
                 raise KeyError
 
-        test_ctx.watch_layout()
         test_ctx.set_input_flow(input_flow)
         test_ctx.set_expected_responses(
             [
@@ -483,14 +484,13 @@ def test_hide_passphrase_from_host(test_ctx: TrezorTestContext):
             assert any(
                 needle in title
                 for needle in [
-                    TR.passphrase__hidden_wallet,
+                    TR.passphrase__wallet,
                     TR.passphrase__title_confirm,
                 ]
             )
             assert passphrase in test_ctx.debug.read_layout().text_content()
             test_ctx.debug.press_yes()
 
-        test_ctx.watch_layout()
         test_ctx.set_input_flow(input_flow)
         test_ctx.set_expected_responses(
             [

@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -25,19 +25,50 @@ from trezorlib.exceptions import TrezorFailure
 
 from ...common import EXTERNAL_ENTROPY, MNEMONIC12, MOCK_GET_ENTROPY, generate_entropy
 from ...input_flows import (
+    FlowAdapter,
     InputFlowBip39ResetBackup,
     InputFlowBip39ResetFailedCheck,
     InputFlowBip39ResetPIN,
+    normal,
+    try_to_cancel,
 )
 
 pytestmark = pytest.mark.models("core")
 
+# Internal entropy of the final ResetDevice round, per model, after
+# random.reseed(MOCK_SEED).
+# Generated with:
+#   tools/gen_rng_mock_vectors.py --model MODEL --seed 3735928559 --mcu-offset 6
+# Unrelated firmware code consumes 48 words of plain RNG between the reseed and
+# the final round. If the vectors fail unexpectedly, that consumption probably
+# changed, shifting the stream; regenerate with the matching --mcu-offset.
+MOCK_SEED = 0xDEADBEEF
+MOCK_INTERNAL_ENTROPY = {
+    "T2T1": "3f23f500a7890ccce4d155d762b32f1945cdf3341917f444c0fbbe553a6bb618",
+    "T2B1": "ab347f0f69415b32f942f5bbe3884800e87025a70ab99c7fc910d91b20524b5c",
+    "T3B1": "ab347f0f69415b32f942f5bbe3884800e87025a70ab99c7fc910d91b20524b5c",
+    "T3T1": "ab347f0f69415b32f942f5bbe3884800e87025a70ab99c7fc910d91b20524b5c",
+    "T3W1": "c548d5685b1996e777094285b4ae74a50fc3a83be0a5424e483e13c65f626c2a",
+}
 
-def reset_device(session: Session, strength: int):
+FLOW_ADAPTERS = [
+    normal,
+    try_to_cancel(
+        {
+            "setup_device",
+            "confirm_setup_device",
+            "backup_device",
+            "success_backup",
+        }
+    ),
+]
+
+
+def reset_device(session: Session, strength: int, adapt_flow: FlowAdapter):
     debug = session.debug
     with session.test_ctx as client:
         IF = InputFlowBip39ResetBackup(session)
-        client.set_input_flow(IF.get())
+        client.set_input_flow(adapt_flow(session, IF.get()))
 
         # No PIN, no passphrase, don't display random
         device.setup(
@@ -76,13 +107,15 @@ def reset_device(session: Session, strength: int):
 
 
 @pytest.mark.setup_client(uninitialized=True)
-def test_reset_device(session: Session):
-    reset_device(session, 128)  # 12 words
+@pytest.mark.parametrize("adapt_flow", FLOW_ADAPTERS, ids=lambda f: f.__name__)
+def test_reset_device(session: Session, adapt_flow: FlowAdapter):
+    reset_device(session, 128, adapt_flow)  # 12 words
 
 
 @pytest.mark.setup_client(uninitialized=True)
-def test_reset_device_192(session: Session):
-    reset_device(session, 192)  # 18 words
+@pytest.mark.parametrize("adapt_flow", FLOW_ADAPTERS, ids=lambda f: f.__name__)
+def test_reset_device_192(session: Session, adapt_flow: FlowAdapter):
+    reset_device(session, 192, adapt_flow)  # 18 words
 
 
 @pytest.mark.setup_client(uninitialized=True)
@@ -169,6 +202,53 @@ def test_reset_entropy_check(test_ctx: TrezorTestContext):
     for path, xpub in path_xpubs:
         res = get_public_node(session, path)
         assert res.xpub == xpub
+
+
+@pytest.mark.emulator
+@pytest.mark.setup_client(uninitialized=True)
+def test_reset_entropy_mock_streams(session: Session):
+    """Verify that the seed's internal entropy is exactly what the model's
+    deterministic emulator entropy sources produce together, proving on the
+    running firmware that every source contributed at every byte position. A
+    dropped source, a lost strong=True, a truncated buffer each give a
+    different value."""
+    STRENGTH = 128
+    MOCK_ENTROPY_CHECK_COUNT = 1
+    debug = session.debug
+    model = session.features.internal_model
+    calls = 0
+
+    def get_entropy() -> bytes:
+        nonlocal calls
+        calls += 1
+        if calls == MOCK_ENTROPY_CHECK_COUNT:
+            debug.reseed(MOCK_SEED)
+        return EXTERNAL_ENTROPY
+
+    with session.test_ctx as client:
+        IF = InputFlowBip39ResetBackup(session)
+        client.set_input_flow(IF.get())
+        device.setup(
+            session,
+            strength=STRENGTH,
+            passphrase_protection=False,
+            pin_protection=False,
+            label="test",
+            entropy_check_count=MOCK_ENTROPY_CHECK_COUNT,
+            backup_type=messages.BackupType.Bip39,
+            _get_entropy=get_entropy,
+        )
+
+    assert calls == MOCK_ENTROPY_CHECK_COUNT + 1
+
+    internal_entropy = debug.state().reset_entropy
+    assert internal_entropy is not None
+
+    expected = MOCK_INTERNAL_ENTROPY.get(model)
+    assert internal_entropy.hex() == expected
+
+    entropy = generate_entropy(STRENGTH, internal_entropy, EXTERNAL_ENTROPY)
+    assert IF.mnemonic == Mnemonic("english").to_mnemonic(entropy)
 
 
 @pytest.mark.setup_client(uninitialized=True)
@@ -302,6 +382,29 @@ def test_entropy_check(session: Session):
             passphrase_protection=False,
             _get_entropy=MOCK_GET_ENTROPY,
         )
+
+
+@pytest.mark.setup_client(uninitialized=True)
+@pytest.mark.parametrize("entropy_check", [True, False])
+def test_insufficient_external_entropy(session: Session, entropy_check: bool):
+    strength = 128
+    with session.test_ctx:
+        session.call(
+            messages.ResetDevice(
+                strength=strength,
+                pin_protection=False,
+                passphrase_protection=False,
+                skip_backup=True,
+                backup_type=messages.BackupType.Bip39,
+                entropy_check=entropy_check,
+            ),
+            expect=messages.EntropyRequest,
+        )
+
+        # Provide external entropy that is one byte short of the required strength.
+        ext_entropy = EXTERNAL_ENTROPY[: strength // 8 - 1]
+        with pytest.raises(TrezorFailure, match="Insufficient external entropy"):
+            session.call(messages.EntropyAck(entropy=ext_entropy))
 
 
 @pytest.mark.setup_client(uninitialized=True)

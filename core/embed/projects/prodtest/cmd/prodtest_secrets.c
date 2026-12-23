@@ -17,6 +17,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#ifdef USE_SECRET
+
 #include <trezor_model.h>
 
 #include <string.h>
@@ -25,6 +27,10 @@
 #include <sec/rng_strong.h>
 #include <sec/secret.h>
 #include <sec/secret_keys.h>
+#ifdef USE_MCU_ATTESTATION
+#include <mldsa_native.h>
+#include <sec/mcu_attestation.h>
+#endif
 
 #include "common.h"
 #include "memzero.h"
@@ -46,8 +52,6 @@
 #include <trezor_model.h>
 #endif
 
-#include <../vendor/mldsa-native/mldsa/sign.h>
-
 secbool set_random_secret(uint8_t slot, size_t length) {
   uint8_t secret[length];
   uint8_t secret_read[length];
@@ -61,9 +65,7 @@ secbool set_random_secret(uint8_t slot, size_t length) {
     goto cleanup;
   }
 
-  if (!rng_fill_buffer_strong(secret, sizeof(secret))) {
-    goto cleanup;
-  }
+  rng_fill_buffer_strong(secret, sizeof(secret));
 
   if (secret_key_set(slot, secret, sizeof(secret)) != sectrue) {
     goto cleanup;
@@ -95,7 +97,8 @@ static void prodtest_secrets_init(cli_t* cli) {
   // Make sure that the secrets sector isn't locked so that we don't overwrite
   // the MCU's nRF pairing secret.
   if (secfalse != secret_is_locked()) {
-    cli_error(cli, CLI_ERROR, "Secret sector is already locked");
+    cli_error(cli, PRODTEST_ERR_SECRETS_SECTOR_ALREADY_LOCKED,
+              "Secret sector is already locked");
     return;
   }
 #endif
@@ -106,7 +109,8 @@ static void prodtest_secrets_init(cli_t* cli) {
   optiga_locked_status optiga_status = get_optiga_locked_status(cli);
 
   if (optiga_status == OPTIGA_LOCKED_TRUE) {
-    cli_error(cli, CLI_ERROR, "Optiga is already locked");
+    cli_error(cli, PRODTEST_ERR_SECRETS_OPTIGA_ALREADY_LOCKED,
+              "Optiga is already locked");
     return;
   }
 
@@ -121,16 +125,26 @@ static void prodtest_secrets_init(cli_t* cli) {
   // MCU's pairing secrets.
   curve25519_key tropic_public = {0};
   if (secret_key_tropic_public(tropic_public) == sectrue) {
-    cli_error(cli, CLI_ERROR, "Tropic pairing has already started.");
+    cli_error(cli, PRODTEST_ERR_SECRETS_TROPIC_PAIRING_STARTED,
+              "Tropic pairing has already started.");
+    return;
+  }
+
+  // Make sure the Tropic chip is initialized
+  if (tropic_prodtest_init_and_get_handle(cli) == NULL) {
+    cli_error(cli, PRODTEST_ERR_TROPIC_INIT, "`tropic_init()` failed");
     return;
   }
 
   // Ensure that a session with Tropic is established so that we can include
   // randomness from the chip when generating the secrets. At this point in
   // provisioning the factory pairing key should still be valid.
-  if (tropic_custom_session_start(cli, TROPIC_FACTORY_PAIRING_KEY_SLOT) !=
-      LT_OK) {
-    cli_error(cli, CLI_ERROR, "`tropic_custom_session_start()` failed.");
+  lt_ret_t ret =
+      tropic_custom_session_start(cli, TROPIC_FACTORY_PAIRING_KEY_SLOT);
+  if (ret != LT_OK) {
+    cli_error(cli, PRODTEST_ERR_SECRETS_TROPIC_SESSION,
+              "`tropic_custom_session_start()` failed with error '%s'",
+              lt_ret_verbose(ret));
     return;
   }
 #endif
@@ -138,7 +152,7 @@ static void prodtest_secrets_init(cli_t* cli) {
 #ifdef SECRET_PRIVILEGED_MASTER_KEY_SLOT
   if (set_random_secret(SECRET_PRIVILEGED_MASTER_KEY_SLOT,
                         SECRET_MASTER_KEY_SLOT_SIZE) != sectrue) {
-    cli_error(cli, CLI_ERROR,
+    cli_error(cli, PRODTEST_ERR_SECRETS_MASTER_KEY_PRIV,
               "`set_random_secret` failed for privileged master key.");
     return;
   }
@@ -147,7 +161,7 @@ static void prodtest_secrets_init(cli_t* cli) {
 #ifdef SECRET_UNPRIVILEGED_MASTER_KEY_SLOT
   if (set_random_secret(SECRET_UNPRIVILEGED_MASTER_KEY_SLOT,
                         SECRET_MASTER_KEY_SLOT_SIZE) != sectrue) {
-    cli_error(cli, CLI_ERROR,
+    cli_error(cli, PRODTEST_ERR_SECRETS_MASTER_KEY_UNPRIV,
               "`set_random_secret` failed for unprivileged master key.");
     return;
   }
@@ -157,7 +171,7 @@ static void prodtest_secrets_init(cli_t* cli) {
 #ifdef SECRET_OPTIGA_SLOT
   if (set_random_secret(SECRET_OPTIGA_SLOT, OPTIGA_PAIRING_SECRET_SIZE) !=
       sectrue) {
-    cli_error(cli, CLI_ERROR,
+    cli_error(cli, PRODTEST_ERR_SECRETS_OPTIGA_PAIRING,
               "`set_random_secret` failed for optiga pairing secret.");
     return;
   }
@@ -167,7 +181,7 @@ static void prodtest_secrets_init(cli_t* cli) {
   cli_ok(cli, "");
 }
 
-#ifdef SECRET_MASTER_KEY_SLOT_SIZE
+#ifdef USE_MCU_ATTESTATION
 static void prodtest_secrets_get_mcu_device_key(cli_t* cli) {
   if (cli_arg_count(cli) > 0) {
     cli_error_arg_count(cli);
@@ -176,22 +190,25 @@ static void prodtest_secrets_get_mcu_device_key(cli_t* cli) {
 
   uint8_t seed[MLDSA_SEEDBYTES] = {0};
   if (secret_key_mcu_device_auth(seed) != sectrue) {
-    cli_error(cli, CLI_ERROR, "`secret_key_mcu_device_auth()` failed.");
+    cli_error(cli, PRODTEST_ERR_SECRETS_DEVICE_KEY_AUTH,
+              "`secret_key_mcu_device_auth()` failed.");
     goto cleanup;
   }
 
-  uint8_t mcu_public[CRYPTO_PUBLICKEYBYTES] = {0};
-  uint8_t mcu_private[CRYPTO_SECRETKEYBYTES] = {0};
-  if (crypto_sign_keypair_internal(mcu_public, mcu_private, seed) != 0) {
-    cli_error(cli, CLI_ERROR, "`crypto_sign_keypair_internal()` failed.");
+  uint8_t mcu_public[MCU_ATTESTATION_PUBKEY_SIZE] = {0};
+  uint8_t mcu_private[MCU_ATTESTATION_PRIVKEY_SIZE] = {0};
+  if (mldsa_keypair_internal(mcu_public, mcu_private, seed) != 0) {
+    cli_error(cli, PRODTEST_ERR_SECRETS_DEVICE_KEY_KEYPAIR,
+              "`mldsa_keypair_internal()` failed.");
     goto cleanup;
   }
 
-  uint8_t output[sizeof(mcu_public) + NOISE_TAG_SIZE] = {0};
+  uint8_t output[sizeof(mcu_public) + NOISE_KK1_TAG_SIZE] = {0};
   if (!secure_channel_encrypt(mcu_public, sizeof(mcu_public), NULL, 0,
                               output)) {
     // `secure_channel_handshake_2()` might not have been called
-    cli_error(cli, CLI_ERROR, "`secure_channel_encrypt()` failed.");
+    cli_error(cli, PRODTEST_ERR_SECRETS_DEVICE_KEY_ENCRYPT,
+              "`secure_channel_encrypt()` failed.");
     goto cleanup;
   }
 
@@ -202,21 +219,22 @@ cleanup:
   memzero(mcu_private, sizeof(mcu_private));
 }
 
-#ifndef TREZOR_EMULATOR
 static bool check_device_cert_chain(cli_t* cli, const uint8_t* chain,
                                     size_t chain_size) {
   bool ret = false;
 
   uint8_t seed[MLDSA_SEEDBYTES] = {0};
   if (secret_key_mcu_device_auth(seed) != sectrue) {
-    cli_error(cli, CLI_ERROR, "`secret_key_mcu_device_auth()` failed.");
+    cli_error(cli, PRODTEST_ERR_SECRETS_CERT_CHAIN_AUTH,
+              "`secret_key_mcu_device_auth()` failed.");
     goto cleanup;
   }
 
-  uint8_t mcu_public[CRYPTO_PUBLICKEYBYTES] = {0};
-  uint8_t mcu_private[CRYPTO_SECRETKEYBYTES] = {0};
-  if (crypto_sign_keypair_internal(mcu_public, mcu_private, seed) != 0) {
-    cli_error(cli, CLI_ERROR, "`crypto_sign_keypair_internal()` failed.");
+  uint8_t mcu_public[MCU_ATTESTATION_PUBKEY_SIZE] = {0};
+  uint8_t mcu_private[MCU_ATTESTATION_PRIVKEY_SIZE] = {0};
+  if (mldsa_keypair_internal(mcu_public, mcu_private, seed) != 0) {
+    cli_error(cli, PRODTEST_ERR_SECRETS_CERT_CHAIN_KEYPAIR,
+              "`mldsa_keypair_internal()` failed.");
     goto cleanup;
   }
 
@@ -226,17 +244,17 @@ static bool check_device_cert_chain(cli_t* cli, const uint8_t* chain,
   // The challenge is intentionally constant zero.
   const uint8_t ENCODED_EMPTY_CONTEXT_STRING[] = {0, 0};
   uint8_t challenge[CHALLENGE_SIZE] = {0};
-  uint8_t signature[CRYPTO_BYTES] = {0};
-  size_t siglen = 0;
-  if (crypto_sign_signature_internal(
-          signature, &siglen, challenge, sizeof(challenge),
-          ENCODED_EMPTY_CONTEXT_STRING, sizeof(ENCODED_EMPTY_CONTEXT_STRING),
-          rnd, mcu_private, 0) != 0) {
-    cli_error(cli, CLI_ERROR, "`crypto_sign_signature()` failed.");
+  uint8_t signature[MCU_ATTESTATION_SIG_SIZE] = {0};
+  if (mldsa_signature_internal(
+          signature, challenge, sizeof(challenge), ENCODED_EMPTY_CONTEXT_STRING,
+          sizeof(ENCODED_EMPTY_CONTEXT_STRING), rnd, mcu_private, 0) != 0) {
+    cli_error(cli, PRODTEST_ERR_SECRETS_SIGN_SIGNATURE,
+              "`mldsa_signature_internal()` failed.");
     goto cleanup;
   }
 
-  if (!check_cert_chain(cli, chain, chain_size, signature, siglen, challenge)) {
+  if (!check_cert_chain(cli, chain, chain_size, signature, sizeof(signature),
+                        challenge)) {
     // Error returned by check_cert_chain().
     goto cleanup;
   }
@@ -249,7 +267,6 @@ cleanup:
   memzero(rnd, sizeof(rnd));
   return ret;
 }
-#endif
 
 static void prodtest_secrets_certdev_write(cli_t* cli) {
   if (cli_arg_count(cli) != 1) {
@@ -257,42 +274,39 @@ static void prodtest_secrets_certdev_write(cli_t* cli) {
     return;
   }
 
-#ifdef TREZOR_EMULATOR
-  cli_error(cli, CLI_ERROR, "Not implemented");
-#else
-  const size_t prefix_length = 2;
   size_t certificate_length = 0;
-  uint8_t prefixed_certificate[SECRET_MCU_DEVICE_CERT_SIZE] = {0};
-  if (!cli_arg_hex(cli, "hex-data", prefixed_certificate + prefix_length,
-                   sizeof(prefixed_certificate) - prefix_length,
+  uint8_t certificate[MCU_ATTESTATION_MAX_CERT_SIZE] = {0};
+  if (!cli_arg_hex(cli, "hex-data", certificate, sizeof(certificate),
                    &certificate_length)) {
-    if (certificate_length == sizeof(prefixed_certificate) - prefix_length) {
-      cli_error(cli, CLI_ERROR, "Certificate too long.");
+    if (certificate_length == sizeof(certificate)) {
+      cli_error(cli, PRODTEST_ERR_SECRETS_CERT_TOO_LONG,
+                "Certificate too long.");
     } else {
-      cli_error(cli, CLI_ERROR, "Hexadecimal decoding error.");
+      cli_error(cli, PRODTEST_ERR_SECRETS_CERT_HEX_DECODE,
+                "Hexadecimal decoding error.");
     }
     return;
   }
-  prefixed_certificate[0] = (certificate_length >> 8) & 0xFF;
-  prefixed_certificate[1] = certificate_length & 0xFF;
 
-  if (!check_device_cert_chain(cli, &prefixed_certificate[prefix_length],
-                               certificate_length)) {
+  if (!check_device_cert_chain(cli, certificate, certificate_length)) {
     // Error returned by check_device_cert_chain().
     return;
   }
 
-  secbool result =
-      secret_write(prefixed_certificate, SECRET_MCU_DEVICE_CERT_OFFSET,
-                   sizeof(prefixed_certificate));
-
-  if (sectrue != result) {
-    cli_error(cli, CLI_ERROR, "secret_write() failed.");
+  if (secret_mcu_device_cert_write(certificate, certificate_length) !=
+      sectrue) {
+    cli_error(cli, PRODTEST_ERR_SECRETS_WRITE,
+              "secret_mcu_device_cert_write() failed.");
     return;
   }
 
+#ifdef TREZOR_EMULATOR
+  cli_trace(cli,
+            "The certificate is not persistent, it will be wiped after "
+            "reboot");
+#endif  // TREZOR_EMULATOR
+
   cli_ok(cli, "");
-#endif
 }
 
 static void prodtest_secrets_certdev_read(cli_t* cli) {
@@ -301,29 +315,19 @@ static void prodtest_secrets_certdev_read(cli_t* cli) {
     return;
   }
 
-#ifdef TREZOR_EMULATOR
-  cli_error(cli, CLI_ERROR, "Not implemented");
-#else
-  const size_t prefix_length = 2;
-  uint8_t prefixed_certificate[SECRET_MCU_DEVICE_CERT_SIZE] = {0};
+  uint8_t certificate[MCU_ATTESTATION_MAX_CERT_SIZE] = {0};
+  size_t certificate_length = 0;
 
-  if (secret_read(prefixed_certificate, SECRET_MCU_DEVICE_CERT_OFFSET,
-                  sizeof(prefixed_certificate)) != sectrue) {
-    cli_error(cli, CLI_ERROR, "`secret_read()` failed.");
+  if (secret_mcu_device_cert_read(certificate, sizeof(certificate),
+                                  &certificate_length) != sectrue) {
+    cli_error(cli, PRODTEST_ERR_SECRETS_READ,
+              "secret_mcu_device_cert_read() failed.");
     return;
   }
 
-  size_t certificate_length =
-      prefixed_certificate[0] << 8 | prefixed_certificate[1];
-
-  if (certificate_length > sizeof(prefixed_certificate) - prefix_length) {
-    cli_error(cli, CLI_ERROR, "Invalid certificate data.");
-    return;
-  }
-  cli_ok_hexdata(cli, prefixed_certificate + prefix_length, certificate_length);
-#endif
+  cli_ok_hexdata(cli, certificate, certificate_length);
 }
-#endif
+#endif  // USE_MCU_ATTESTATION
 
 #ifdef SECRET_LOCK_SLOT_OFFSET
 static void prodtest_secrets_lock(cli_t* cli) {
@@ -339,11 +343,25 @@ static void prodtest_secrets_lock(cli_t* cli) {
   }
 
   if (sectrue != secret_lock()) {
-    cli_error(cli, CLI_ERROR, "Failed to lock secret sector");
+    cli_error(cli, PRODTEST_ERR_SECRETS_SECTOR_LOCK,
+              "Failed to lock secret sector");
     return;
   }
 
   cli_trace(cli, "Lock successful");
+  cli_ok(cli, "");
+}
+#endif
+
+#if !PRODUCTION
+static void prodtest_secrets_reset(cli_t* cli) {
+  if (cli_arg_count(cli) > 0) {
+    cli_error_arg_count(cli);
+    return;
+  }
+
+  secret_erase();
+
   cli_ok(cli, "");
 }
 #endif
@@ -357,7 +375,7 @@ PRODTEST_CLI_CMD(
   .args = ""
 );
 
-#ifdef SECRET_MASTER_KEY_SLOT_SIZE
+#ifdef USE_MCU_ATTESTATION
 PRODTEST_CLI_CMD(
   .name = "secrets-get-mcu-device-key",
   .func = prodtest_secrets_get_mcu_device_key,
@@ -378,7 +396,7 @@ PRODTEST_CLI_CMD(
   .info = "Read the device's X.509 certificate from flash",
   .args = ""
 );
-#endif
+#endif  // USE_MCU_ATTESTATION
 
 #ifdef SECRET_LOCK_SLOT_OFFSET
 PRODTEST_CLI_CMD(
@@ -387,4 +405,15 @@ PRODTEST_CLI_CMD(
   .info = "Locks the secret sector",
   .args = ""
 );
+#endif
+
+#if !PRODUCTION
+PRODTEST_CLI_CMD(
+  .name = "secrets-reset",
+  .func = prodtest_secrets_reset,
+  .info = "Erase the whole secret sector",
+  .args = ""
+);
+
+#endif
 #endif

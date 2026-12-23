@@ -116,21 +116,24 @@ LDLIBS   += -ltrezor -lemulator
 LIBDEPS  += $(TOP_DIR)/libtrezor.a $(TOP_DIR)emulator/libemulator.a
 
 ifdef PIZERO
-CFLAGS   += -DPIZERO=1 -DRAND_PLATFORM_INDEPENDENT=1
+# PiTrezor runs on real hardware: random_buffer() comes from emulator/pizero,
+# never from the insecure emulator PRNG.
+CFLAGS   += -DPIZERO=1
 LDFLAGS  += -L$(TOP_DIR)emulator/pizero
 LIBDEPS  += $(TOP_DIR)emulator/pizero/libpizero.a
 LDLIBS   += -lpizero -lbcm2835 -pthread
 ifeq ($(ARCH_BITS),32)
-CFLAGS += -DSECP256K1_CONTEXT_SIZE=180
+CFLAGS   += -DSECP256K1_CONTEXT_SIZE=180
 else
-CFLAGS += -DSECP256K1_CONTEXT_SIZE=208
+CFLAGS   += -DSECP256K1_CONTEXT_SIZE=208
 endif
+CFLAGS   += $(shell pkg-config --cflags sdl2)
+LDLIBS   += $(shell pkg-config --libs sdl2)
 else
 CFLAGS   += -DUSE_INSECURE_PRNG=1
+CFLAGS   += $(shell pkg-config --cflags sdl3)
+LDLIBS   += $(shell pkg-config --libs sdl3)
 endif
-
-CFLAGS   += $(shell pkg-config --cflags sdl2 SDL2_image)
-LDLIBS   += $(shell pkg-config --libs sdl2 SDL2_image)
 
 else
 ifdef APPVER
@@ -168,6 +171,16 @@ CFLAGS += -DBITCOIN_ONLY=0
 CFLAGS += -DU2F_ENABLED=1
 endif
 
+# PiTrezor is an emulator build used as a real device, so it stays PRODUCTION.
+ifndef PIZERO
+ifeq ($(EMULATOR), 1)
+ifeq ($(PRODUCTION), 1)
+$(error EMULATOR=1 cannot be combined with PRODUCTION=1)
+endif
+PRODUCTION := 0
+endif
+endif
+
 ifeq ($(PRODUCTION), 0)
 CFLAGS   += -DPRODUCTION=0
 CPUFLAGS += -DPRODUCTION=0
@@ -202,7 +215,7 @@ else
 CFLAGS += -DDEBUG_T1_SIGNATURES=0
 endif
 
-#../vendor/trezor-crypto/%.o: CFLAGS += -ftrivial-auto-var-init=zero
+../vendor/trezor-crypto/%.o: CFLAGS += -ftrivial-auto-var-init=zero
 
 all: $(NAME).bin
 

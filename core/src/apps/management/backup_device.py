@@ -4,13 +4,14 @@ import storage.device as storage_device
 from trezor.enums import BackupType
 
 if TYPE_CHECKING:
-    from typing import Sequence
+    from collections.abc import Sequence
 
-    from trezor.messages import BackupDevice, Success
+    from trezor.messages import BackupDevice, BackupMethod, Success
 
 
 async def perform_backup(
     is_repeated_backup: bool,
+    method: BackupMethod | None,
     group_threshold: int | None = None,
     groups: Sequence[tuple[int, int]] = (),
 ) -> None:
@@ -53,15 +54,28 @@ async def perform_backup(
     backup.deactivate_repeated_backup()
     storage_device.set_backed_up()
 
+    # Choose backup handler (prompt the user if method is `None`)
+    handler = await layout.choose_backup_handler(method)
+
     if group_threshold is not None:
         # Parameters provided from host side.
         assert backup_types.is_slip39_backup_type(backup_type)
         extendable = backup_types.is_extendable_backup_type(backup_type)
         # Run the backup process directly.
-        await backup_slip39_custom(mnemonic_secret, group_threshold, groups, extendable)
+        await backup_slip39_custom(
+            handler=handler,
+            encrypted_master_secret=mnemonic_secret,
+            group_threshold=group_threshold,
+            groups=groups,
+            extendable=extendable,
+        )
     else:
         # No parameters provided, allow the user to configure them on screen.
-        await backup_seed(backup_type, mnemonic_secret)
+        await backup_seed(
+            handler=handler,
+            backup_type=backup_type,
+            mnemonic_secret=mnemonic_secret,
+        )
 
     # If the backup was successful, clear the unfinished flag and show success.
 
@@ -75,17 +89,19 @@ async def perform_backup(
 
 async def backup_device(msg: BackupDevice) -> Success:
     from trezor import wire
+    from trezor.crypto import slip39
     from trezor.messages import Success
 
     from apps.common import backup, mnemonic
+    from apps.common.seed import raise_if_not_initialized
 
     # do this early before we show any UI
     # the homescreen will clear the flag right after its own UI is gone
     repeated_backup_enabled = backup.repeated_backup_enabled()
     is_repeated_backup = repeated_backup_enabled and not storage_device.needs_backup()
 
-    if not storage_device.is_initialized():
-        raise wire.NotInitialized("Device is not initialized")
+    raise_if_not_initialized()
+
     if not storage_device.needs_backup() and not repeated_backup_enabled:
         raise wire.ProcessError("Seed already backed up")
 
@@ -98,13 +114,29 @@ async def backup_device(msg: BackupDevice) -> Success:
             raise wire.DataError("group_threshold must be a positive integer")
         if len(groups) < group_threshold:
             raise wire.DataError("Not enough groups provided for group_threshold")
+        if len(groups) > slip39.MAX_GROUP_COUNT:
+            raise wire.DataError(
+                f"Too many groups provided, max is {slip39.MAX_GROUP_COUNT}"
+            )
         if mnemonic.is_bip39():
             raise wire.ProcessError("Expected SLIP39 backup")
+
+        for n, (member_threshold, member_count) in enumerate(groups):
+            try:
+                slip39.check_member_parameters(member_threshold, member_count)
+            except ValueError:
+                raise wire.DataError(f"Invalid group {n}")
+
     elif len(groups) > 0:
         raise wire.DataError("group_threshold is missing")
 
     # avoid failing backup process due to I/O-related errors
     with wire.context.continue_on_errors("Backup in progress"):
-        await perform_backup(is_repeated_backup, group_threshold, groups)
+        await perform_backup(
+            is_repeated_backup=is_repeated_backup,
+            method=msg.backup_method,
+            group_threshold=group_threshold,
+            groups=groups,
+        )
 
     return Success(message="Seed successfully backed up")

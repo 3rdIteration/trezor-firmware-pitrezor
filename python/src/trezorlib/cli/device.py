@@ -24,9 +24,9 @@ import typing as t
 import click
 import requests
 
-from .. import authentication, debuglink, device, exceptions, messages, ui
+from .. import authentication, debuglink, device, exceptions, messages, models
 from ..tools import format_path
-from . import ChoiceType, with_session
+from . import ChoiceType, ui, with_session
 
 if t.TYPE_CHECKING:
     from ..client import Session
@@ -42,6 +42,11 @@ BACKUP_TYPE = {
     "single": messages.BackupType.Slip39_Single_Extendable,
     "shamir": messages.BackupType.Slip39_Basic,
     "advanced": messages.BackupType.Slip39_Advanced,
+}
+
+BACKUP_METHOD = {
+    "display": messages.BackupMethod.Display,
+    "k1n1": messages.BackupMethod.K1N1,
 }
 
 SD_PROTECT_OPERATIONS = {
@@ -66,7 +71,7 @@ def cli() -> None:
     is_flag=True,
 )
 @with_session(seedless=True)
-def wipe(session: "Session", bootloader: bool) -> None:
+def wipe(session: Session, bootloader: bool) -> None:
     """Reset device to factory defaults and remove all private data."""
     features = session.features
     if bootloader:
@@ -107,7 +112,7 @@ def wipe(session: "Session", bootloader: bool) -> None:
 @click.option("-n", "--no-backup", is_flag=True)
 @with_session(seedless=True)
 def load(
-    session: "Session",
+    session: Session,
     mnemonic: t.Sequence[str],
     pin: str,
     passphrase_protection: bool,
@@ -169,24 +174,33 @@ def load(
     "-t",
     "--type",
     type=ChoiceType(RECOVERY_DEVICE_INPUT_METHOD),
-    default="scrambled",
+    default=None,
 )
+@click.option("-m", "--backup-method", type=ChoiceType(BACKUP_METHOD))
 @click.option("-d", "--dry-run", is_flag=True)
 @click.option("-b", "--unlock-repeated-backup", is_flag=True)
 @with_session(seedless=True)
 def recover(
-    session: "Session",
+    session: Session,
     words: str,
     expand: bool,
     pin_protection: bool,
     passphrase_protection: bool,
     label: str | None,
     u2f_counter: int,
-    input_method: messages.RecoveryDeviceInputMethod,
+    input_method: messages.RecoveryDeviceInputMethod | None,
+    backup_method: messages.BackupMethod | None,
     dry_run: bool,
     unlock_repeated_backup: bool,
 ) -> None:
     """Start safe recovery workflow."""
+    word_count = int(words)
+    if input_method is None:
+        input_method = messages.RecoveryDeviceInputMethod.ScrambledWords
+        if word_count < 24:
+            # `ScrambledWords` is disabled by default for shorter mnemonics.
+            input_method = messages.RecoveryDeviceInputMethod.Matrix
+
     if input_method == messages.RecoveryDeviceInputMethod.ScrambledWords:
         input_callback = ui.mnemonic_words(expand)
     else:
@@ -204,13 +218,14 @@ def recover(
 
     device.recover(
         session,
-        word_count=int(words),
+        word_count=word_count,
         passphrase_protection=passphrase_protection,
         pin_protection=pin_protection,
         label=label,
         u2f_counter=u2f_counter,
         input_callback=input_callback,
         input_method=input_method,
+        backup_method=backup_method,
         type=type,
     )
 
@@ -224,10 +239,11 @@ def recover(
 @click.option("-s", "--skip-backup", is_flag=True)
 @click.option("-n", "--no-backup", is_flag=True)
 @click.option("-b", "--backup-type", type=ChoiceType(BACKUP_TYPE))
+@click.option("-m", "--backup-method", type=ChoiceType(BACKUP_METHOD))
 @click.option("-e", "--entropy-check-count", type=click.IntRange(0))
 @with_session(seedless=True)
 def setup(
-    session: "Session",
+    session: Session,
     strength: int | None,
     passphrase_protection: bool,
     pin_protection: bool,
@@ -236,6 +252,7 @@ def setup(
     skip_backup: bool,
     no_backup: bool,
     backup_type: messages.BackupType | None,
+    backup_method: messages.BackupMethod | None,
     entropy_check_count: int | None,
 ) -> None:
     """Perform device setup and generate new seed."""
@@ -267,6 +284,7 @@ def setup(
         skip_backup=skip_backup,
         no_backup=no_backup,
         backup_type=backup_type,
+        backup_method=backup_method,
         entropy_check_count=entropy_check_count,
     )
 
@@ -277,23 +295,49 @@ def setup(
 
 
 @cli.command()
-@click.option("-t", "--group-threshold", type=int)
-@click.option("-g", "--group", "groups", type=(int, int), multiple=True, metavar="T N")
+@click.option(
+    "-t",
+    "--group-threshold",
+    type=int,
+    help="How many groups are needed to recover the wallet.",
+)
+@click.option(
+    "-g",
+    "--group",
+    "groups",
+    type=(int, int),
+    multiple=True,
+    metavar="T N",
+    help="One group as 'T N' (threshold, member count). Repeat for each group (advanced Shamir only), "
+    "e.g. '-g 2 3 -g 1 1'.",
+)
+@click.option("-m", "--method", "method", type=ChoiceType(BACKUP_METHOD))
 @with_session(seedless=True)
 def backup(
-    session: "Session",
+    session: Session,
     group_threshold: int | None = None,
     groups: t.Sequence[tuple[int, int]] = (),
+    method: messages.BackupMethod = messages.BackupMethod.Display,
 ) -> None:
-    """Perform device seed backup."""
+    """Perform device seed backup.
 
-    device.backup(session, group_threshold, groups)
+    For an advanced Shamir backup with multiple groups, specify the group
+    threshold with -t and repeat -g for each group:
+
+    \b
+    trezorctl device backup -t 1 -g 2 3 -g 1 1
+
+    This creates two groups (a 2-of-3 and a 1-of-1 share group), of which 1
+    group is required to recover the wallet.
+    """
+
+    device.backup(session, group_threshold, groups, method)
 
 
 @cli.command()
 @click.argument("operation", type=ChoiceType(SD_PROTECT_OPERATIONS))
 @with_session(seedless=True)
-def sd_protect(session: "Session", operation: messages.SdProtectOperationType) -> None:
+def sd_protect(session: Session, operation: messages.SdProtectOperationType) -> None:
     """Secure the device with SD card protection.
 
     When SD card protection is enabled, a randomly generated secret is stored
@@ -314,7 +358,7 @@ def sd_protect(session: "Session", operation: messages.SdProtectOperationType) -
 
 @cli.command()
 @click.pass_obj
-def reboot_to_bootloader(obj: "TrezorConnection") -> None:
+def reboot_to_bootloader(obj: TrezorConnection) -> None:
     """Reboot device into bootloader mode."""
     # avoid using @with_session because it closes the session afterwards,
     # which triggers double prompt on device
@@ -324,14 +368,14 @@ def reboot_to_bootloader(obj: "TrezorConnection") -> None:
 
 @cli.command()
 @with_session(seedless=True)
-def tutorial(session: "Session") -> None:
+def tutorial(session: Session) -> None:
     """Show on-device tutorial."""
     device.show_device_tutorial(session)
 
 
 @cli.command()
 @with_session(seedless=True)
-def unlock_bootloader(session: "Session") -> None:
+def unlock_bootloader(session: Session) -> None:
     """Unlocks bootloader. Irreversible."""
     device.unlock_bootloader(session)
 
@@ -345,7 +389,7 @@ def unlock_bootloader(session: "Session") -> None:
     help="Dialog expiry in seconds.",
 )
 @with_session(seedless=True)
-def set_busy(session: "Session", enable: bool | None, expiry: int | None) -> None:
+def set_busy(session: Session, enable: bool | None, expiry: int | None) -> None:
     """Show a "Do not disconnect" dialog."""
     if enable is False:
         device.set_busy(session, None)
@@ -382,6 +426,9 @@ def _print_auth_data(signature: bytes, certificates: t.Sequence[bytes]) -> None:
     "--ed25519-root", type=click.File("rb"), help="Custom root Ed25519 public key."
 )
 @click.option(
+    "--mldsa44-root", type=click.File("rb"), help="Custom root ML-DSA-44 public key."
+)
+@click.option(
     "-r", "--raw", is_flag=True, help="Print raw cryptographic data and exit."
 )
 @click.option(
@@ -390,14 +437,22 @@ def _print_auth_data(signature: bytes, certificates: t.Sequence[bytes]) -> None:
     is_flag=True,
     help="Do not check intermediate certificates against the online whitelist/CRL.",
 )
+@click.option(
+    "-d",
+    "--devel",
+    is_flag=True,
+    help="Allow devices provisioned with development keys.",
+)
 @with_session(seedless=True)
 def authenticate(
-    session: "Session",
+    session: Session,
     hex_challenge: str | None,
     p256_root: t.BinaryIO | None,
     ed25519_root: t.BinaryIO | None,
+    mldsa44_root: t.BinaryIO | None,
     raw: bool | None,
     offline: bool | None,
+    devel: bool | None,
 ) -> None:
     """Verify the authenticity of the device.
 
@@ -407,7 +462,27 @@ def authenticate(
     authenticity. By default, it will also check the public keys against a
     whitelist or CRL downloaded from Trezor servers. You can skip this check
     with the --offline option.
+
+    Development devices are rejected unless the --devel option is given.
     """
+    # Models which do not support authentication.
+    UNSUPPORTED_MODELS = (
+        models.T1B1,
+        models.T2T1,
+        models.D001,
+        models.D002,
+        models.D003,
+    )
+    if session.model in UNSUPPORTED_MODELS:
+        raise click.ClickException(
+            f"Device authentication is not supported on Trezor {session.model.name}."
+        )
+    if not authentication.roots_for_model(session.model):
+        raise click.ClickException(
+            f"This version of trezorlib cannot authenticate Trezor {session.model.name}. "
+            "Please update trezorlib."
+        )
+
     if hex_challenge is None:
         hex_challenge = secrets.token_hex(32)
 
@@ -420,6 +495,8 @@ def authenticate(
         _print_auth_data(msg.optiga_signature, msg.optiga_certificates)
         if msg.tropic_signature is not None:
             _print_auth_data(msg.tropic_signature, msg.tropic_certificates)
+        if msg.mcu_signature is not None:
+            _print_auth_data(msg.mcu_signature, msg.mcu_certificates)
         return
 
     if p256_root is not None:
@@ -431,6 +508,11 @@ def authenticate(
         ed25519_root_bytes = ed25519_root.read()
     else:
         ed25519_root_bytes = None
+
+    if mldsa44_root is not None:
+        mldsa44_root_bytes = mldsa44_root.read()
+    else:
+        mldsa44_root_bytes = None
 
     class ColoredFormatter(logging.Formatter):
         LEVELS = {
@@ -465,26 +547,40 @@ def authenticate(
             allowlist = authentication.AllowList(req.json())
         except Exception as e:
             raise click.ClickException(
-                f"Failed to download allow list: {e}"
-                "\nUse --offline to skip the check."
+                f"Failed to download allow list: {e}\nUse --offline to skip the check."
             ) from e
 
     try:
-        authentication.authenticate_device(
+        root = authentication.authenticate_device(
             session,
             challenge,
             p256_root_pubkey=p256_root_bytes,
             ed25519_root_pubkey=ed25519_root_bytes,
+            mldsa44_root_pubkey=mldsa44_root_bytes,
             allowlist=allowlist,
+            allow_development_devices=devel,
         )
     except authentication.DeviceNotAuthentic:
-        click.echo("Device is not authentic.")
+        click.echo(f"Device is {click.style('NOT authentic', bold=True)}.")
         sys.exit(5)
+    except exceptions.OutdatedFirmwareError as e:
+        click.echo(e.message)
+        sys.exit(5)
+    else:
+        if root is None:
+            result = "authentic (custom root)"
+        elif root.devel:
+            result = "DEVEL"
+        else:
+            result = "authentic"
+
+        model_name = click.style(f"Trezor {session.model.name}", bold=True)
+        click.echo(f"Device {model_name} is {click.style(result, bold=True)}.")
 
 
 @cli.command()
 @with_session(seedless=True)
-def serial_number(session: "Session") -> str:
+def serial_number(session: Session) -> str:
     """Get serial number."""
     return device.get_serial_number(session)
 
@@ -492,7 +588,7 @@ def serial_number(session: "Session") -> str:
 @cli.command()
 @click.option("--all", is_flag=True, help="Forget all devices.")
 @click.pass_obj
-def forget(obj: "TrezorConnection", all: bool) -> None:
+def forget(obj: TrezorConnection, all: bool) -> None:
     """Forget a THP pairing key.
 
     Forgets the THP pairing key for the currently connected device.

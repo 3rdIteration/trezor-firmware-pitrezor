@@ -23,7 +23,7 @@
 #include <sys/flash_otp.h>
 #include <sys/mpu.h>
 
-#ifdef KERNEL_MODE
+#ifdef SECURE_MODE
 
 #pragma GCC optimize( \
     "no-stack-protector")  // applies to all functions in this file
@@ -33,7 +33,7 @@
 #define WANT_WRP_SECTORS (OB_WRP_SECTOR_0 | OB_WRP_SECTOR_1 | OB_WRP_SECTOR_2)
 #else
 #define WANT_RDP_LEVEL (OB_RDP_LEVEL_0)
-#define WANT_WRP_SECTORS (0)
+#define WANT_WRP_SECTORS (0U)
 #endif
 
 // BOR LEVEL 3: Reset level threshold is around 2.5 V
@@ -65,15 +65,15 @@
    FLASH_SR_WRPERR | FLASH_SR_SOP | FLASH_SR_EOP)
 
 static uint32_t flash_wait_and_clear_status_flags(void) {
-  while (FLASH->SR & FLASH_SR_BSY)
-    ;  // wait for all previous flash operations to complete
+  while (FLASH->SR & FLASH_SR_BSY);  // wait for all previous flash
+                                     // operations to complete
   const uint32_t result =
       FLASH->SR & FLASH_STATUS_ALL_FLAGS;  // get the current status flags
   FLASH->SR |= FLASH_STATUS_ALL_FLAGS;     // clear all status flags
   return result;
 }
 
-secbool flash_check_option_bytes(void) {
+static secbool flash_check_option_bytes(void) {
   flash_wait_and_clear_status_flags();
   // check values stored in flash interface registers
   if ((FLASH->OPTCR & ~3) !=
@@ -107,11 +107,11 @@ secbool flash_check_option_bytes(void) {
   return sectrue;
 }
 
-void flash_lock_option_bytes(void) {
+static void flash_lock_option_bytes(void) {
   FLASH->OPTCR |= FLASH_OPTCR_OPTLOCK;  // lock the option bytes
 }
 
-void flash_unlock_option_bytes(void) {
+static void flash_unlock_option_bytes(void) {
   if ((FLASH->OPTCR & FLASH_OPTCR_OPTLOCK) == 0) {
     return;  // already unlocked
   }
@@ -119,11 +119,11 @@ void flash_unlock_option_bytes(void) {
   // write the special sequence to unlock
   FLASH->OPTKEYR = FLASH_OPT_KEY1;
   FLASH->OPTKEYR = FLASH_OPT_KEY2;
-  while (FLASH->OPTCR & FLASH_OPTCR_OPTLOCK)
-    ;  // wait until the flash option control register is unlocked
+  while (FLASH->OPTCR & FLASH_OPTCR_OPTLOCK);  // wait until the flash option
+                                               // control register is unlocked
 }
 
-uint32_t flash_set_option_bytes(void) {
+static uint32_t flash_set_option_bytes(void) {
   // reference RM0090 section 3.7.2
   flash_wait_and_clear_status_flags();
   flash_unlock_option_bytes();
@@ -140,7 +140,7 @@ uint32_t flash_set_option_bytes(void) {
   return result;
 }
 
-secbool flash_configure_option_bytes(void) {
+secbool option_bytes_configure(void) {
   if (sectrue == flash_check_option_bytes()) {
     return sectrue;  // we DID NOT have to change the option bytes
   }
@@ -152,4 +152,4 @@ secbool flash_configure_option_bytes(void) {
   return secfalse;  // notify that we DID have to change the option bytes
 }
 
-#endif  // #ifdef KERNEL_MODE
+#endif  // #ifdef SECURE_MODE

@@ -1,29 +1,21 @@
-use crate::{
-    error,
-    strutil::TString,
-    translations::TR,
-    ui::{
-        button_request::ButtonRequestCode,
-        component::{
-            swipe_detect::SwipeSettings,
-            text::paragraphs::{Paragraph, ParagraphSource, ParagraphVecShort, Paragraphs},
-            ButtonRequestExt, ComponentExt, EventCtx, Paginate as _,
-        },
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow,
-        },
-        geometry::Direction,
-    },
-};
 use heapless::Vec;
 
-use super::super::{
-    component::{
-        Footer, Frame, Header, InternallySwipableContent, PromptScreen, ShareWords, SwipeContent,
-    },
-    theme,
+use super::super::component::{
+    Footer, Frame, Header, InternallySwipableContent, PromptScreen, ShareWords, SwipeContent,
 };
+use super::super::theme;
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::button_request::ButtonRequestCode;
+use crate::ui::component::swipe_detect::SwipeSettings;
+use crate::ui::component::text::paragraphs::{
+    Paragraph, ParagraphSource, ParagraphVecShort, Paragraphs,
+};
+use crate::ui::component::{ButtonRequestExt, ComponentExt, EventCtx, Paginate as _};
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow};
+use crate::ui::geometry::Direction;
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub enum ShowShareWords {
@@ -83,48 +75,46 @@ pub fn new_show_share_words(
     text_footer: Option<TString<'static>>,
     text_confirm: TString<'static>,
     text_check: TString<'static>,
-) -> Result<SwipeFlow, error::Error> {
+) -> Result<SwipeFlow, Error> {
     let nwords = share_words_vec.len() as u16;
     let paragraphs_spacing = 8;
     let title = TR::reset__recovery_wallet_backup_title.into();
 
-    let content_instruction = Frame::left_aligned(
-        title,
+    let content_instruction = Frame::with_header(
+        Header::left_aligned(title).with_subtitle(TR::words__instructions.into()),
         SwipeContent::new(
             instructions_paragraphs
                 .into_paragraphs()
                 .with_spacing(paragraphs_spacing),
         ),
     )
-    .with_subtitle(TR::words__instructions.into())
     .with_swipeup_footer(text_footer)
     .map_to_button_msg()
     .one_button_request(ButtonRequestCode::ResetDevice.with_name("share_words"))
     .with_pages(move |_| nwords + 2);
 
-    let content_words = Frame::left_aligned(
-        title,
+    let content_words = Frame::with_header(
+        Header::left_aligned(title).with_subtitle(subtitle),
         InternallySwipableContent::new(ShareWords::new(share_words_vec, subtitle)),
     )
     .with_swipe(Direction::Up, SwipeSettings::Default)
     .with_swipe(Direction::Down, SwipeSettings::Default)
     .with_vertical_pages()
-    .with_subtitle(subtitle)
     .register_header_update_fn(header_updating_func)
     .with_footer_counter(TR::instructions__tap_to_continue.into())
     .register_footer_update_fn(footer_updating_func)
     .map_to_button_msg();
 
-    let content_confirm = Frame::left_aligned(
-        text_confirm,
+    let content_confirm = Frame::with_header(
+        Header::left_aligned(text_confirm),
         SwipeContent::new(PromptScreen::new_hold_to_confirm()),
     )
     .with_footer(TR::instructions__hold_to_confirm.into(), None)
     .with_swipe(Direction::Down, SwipeSettings::Default)
     .map(|_| Some(FlowMsg::Confirmed));
 
-    let content_check_backup_intro = Frame::left_aligned(
-        TR::reset__check_wallet_backup_title.into(),
+    let content_check_backup_intro = Frame::with_header(
+        Header::left_aligned(TR::reset__check_wallet_backup_title.into()),
         SwipeContent::new(Paragraphs::new(Paragraph::new(
             &theme::TEXT_MAIN_GREY_LIGHT,
             text_check,
@@ -133,7 +123,7 @@ pub fn new_show_share_words(
     .with_swipeup_footer(None)
     .map(|_| Some(FlowMsg::Confirmed));
 
-    let mut res = SwipeFlow::new(&ShowShareWords::Instruction)?;
+    let mut res = SwipeFlow::new(&ShowShareWords::Instruction);
     res.add_page(&ShowShareWords::Instruction, content_instruction)?
         .add_page(&ShowShareWords::Words, content_words)?
         .add_page(&ShowShareWords::Confirm, content_confirm)?

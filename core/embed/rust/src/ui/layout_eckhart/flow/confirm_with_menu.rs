@@ -1,28 +1,21 @@
 use heapless::Vec;
 
-use crate::{
-    error,
-    maybe_trace::MaybeTrace,
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::ComponentExt,
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow,
-        },
-        geometry::Direction,
-    },
+use super::super::component::Button;
+use super::super::firmware::{
+    ActionBar, AllowedTextContent, Header, Hint, ShortMenuVec, TextScreen, TextScreenMsg,
+    VerticalMenu, VerticalMenuScreen, VerticalMenuScreenMsg,
 };
-
-use super::super::{
-    component::Button,
-    firmware::{
-        ActionBar, AllowedTextContent, Header, Hint, ShortMenuVec, TextScreen, TextScreenMsg,
-        VerticalMenu, VerticalMenuScreen, VerticalMenuScreenMsg,
-    },
-    theme::{self, gradient::Gradient},
-};
+use super::super::theme::gradient::Gradient;
+use super::super::theme::{self};
+use super::util::single_page;
+use crate::maybe_trace::MaybeTrace;
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::ComponentExt;
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow};
+use crate::ui::geometry::Direction;
 
 const TIMEOUT_MS: u32 = 2000;
 const MENU_ITEM_CANCEL: usize = 0;
@@ -66,7 +59,8 @@ pub fn new_confirm_with_menu<T: AllowedTextContent + MaybeTrace + 'static>(
     hold: bool,
     extra_menu_label: Option<TString<'static>>,
     cancel_menu_label: Option<TString<'static>>,
-) -> Result<SwipeFlow, error::Error> {
+    external_menu: bool,
+) -> Result<SwipeFlow, Error> {
     // Value
     let confirm_button = if hold {
         let verb = verb.unwrap_or(TR::buttons__hold_to_confirm.into());
@@ -85,7 +79,9 @@ pub fn new_confirm_with_menu<T: AllowedTextContent + MaybeTrace + 'static>(
     let mut value_screen = TextScreen::new(content)
         .with_header(Header::new(title).with_menu_button())
         .with_action_bar(ActionBar::new_single(confirm_button))
-        .with_subtitle(subtitle.unwrap_or(TString::empty()));
+        .with_subtitle(subtitle.unwrap_or(TString::empty()))
+        .with_external_menu(external_menu);
+
     if let Some(hint) = hint {
         value_screen = value_screen.with_hint(Hint::new_instruction(hint, Some(theme::ICON_INFO)));
     }
@@ -94,7 +90,13 @@ pub fn new_confirm_with_menu<T: AllowedTextContent + MaybeTrace + 'static>(
         TextScreenMsg::Cancelled => Some(FlowMsg::Cancelled),
         TextScreenMsg::Menu => Some(FlowMsg::Info),
     });
-
+    if external_menu {
+        // TODO: will eventually replace the internal menu
+        if extra_menu_label.is_some() || cancel_menu_label.is_some() {
+            return Err(Error::NotImplementedError);
+        }
+        return single_page(content_value);
+    }
     // Menu
     let mut menu = VerticalMenu::<ShortMenuVec>::empty();
     let mut menu_items = Vec::<usize, 2>::new();
@@ -123,7 +125,7 @@ pub fn new_confirm_with_menu<T: AllowedTextContent + MaybeTrace + 'static>(
             _ => None,
         });
 
-    let mut res = SwipeFlow::new(&ConfirmWithMenu::Value)?;
+    let mut res = SwipeFlow::new(&ConfirmWithMenu::Value);
     res.add_page(&ConfirmWithMenu::Value, content_value)?
         .add_page(&ConfirmWithMenu::Menu, content_menu)?;
     Ok(res)

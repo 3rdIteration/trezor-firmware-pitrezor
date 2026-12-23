@@ -33,7 +33,10 @@
 #include "sha2.h"
 #include "string.h"
 
-#include <../vendor/mldsa-native/mldsa/sign.h>
+#ifdef USE_MCU_ATTESTATION
+#include <mldsa_native.h>
+#include <sec/mcu_attestation.h>
+#endif
 
 // HSM root certification authority public keys.
 const uint8_t ROOT_KEYS_P256[][ECDSA_PUBLIC_KEY_SIZE] = {
@@ -45,6 +48,9 @@ const uint8_t ROOT_KEYS_P256[][ECDSA_PUBLIC_KEY_SIZE] = {
     DEV_AUTH_ROOT_PROD_BACKUP_P256,
 #endif
 #else
+#ifdef DEV_AUTH_ROOT_DEBUG_P256_OLD
+    DEV_AUTH_ROOT_DEBUG_P256_OLD,
+#endif
 #ifdef DEV_AUTH_ROOT_DEBUG_P256
     DEV_AUTH_ROOT_DEBUG_P256,
 #endif
@@ -72,7 +78,8 @@ const ed25519_public_key ROOT_KEYS_ED25519[] = {
 #endif
 };
 
-const uint8_t ROOT_KEYS_MLDSA44[][CRYPTO_PUBLICKEYBYTES] = {
+#ifdef USE_MCU_ATTESTATION
+const uint8_t ROOT_KEYS_MLDSA44[][MCU_ATTESTATION_PUBKEY_SIZE] = {
 #if PRODUCTION
 #ifdef DEV_AUTH_ROOT_PROD_MLDSA44
     DEV_AUTH_ROOT_PROD_MLDSA44,
@@ -89,6 +96,7 @@ const uint8_t ROOT_KEYS_MLDSA44[][CRYPTO_PUBLICKEYBYTES] = {
 #endif
 #endif
 };
+#endif  // USE_MCU_ATTESTATION
 
 // Identifier of context-specific constructed tag 3, which is used for
 // extensions in X.509.
@@ -219,7 +227,7 @@ static bool get_authority_key_digest(cli_t* cli, DER_ITEM* tbs_cert,
                                      const uint8_t** authority_key_digest) {
   DER_ITEM extensions = {0};
   if (!get_cert_extensions(tbs_cert, &extensions)) {
-    cli_error(cli, CLI_ERROR,
+    cli_error(cli, PRODTEST_ERR_COMMON_CERT_EXTENSIONS,
               "get_authority_key_digest, extensions not found.");
     return false;
   }
@@ -229,7 +237,7 @@ static bool get_authority_key_digest(cli_t* cli, DER_ITEM* tbs_cert,
   if (!get_extension_value(OID_AUTHORITY_KEY_IDENTIFIER,
                            sizeof(OID_AUTHORITY_KEY_IDENTIFIER), &extensions,
                            &extension_value)) {
-    cli_error(cli, CLI_ERROR,
+    cli_error(cli, PRODTEST_ERR_COMMON_CERT_AUTH_KEY_NOT_FOUND,
               "get_authority_key_digest, authority key identifier extension "
               "not found.");
     return false;
@@ -239,7 +247,7 @@ static bool get_authority_key_digest(cli_t* cli, DER_ITEM* tbs_cert,
   DER_ITEM auth_key_id = {0};
   if (!der_read_item_expected(&extension_value.buf, DER_SEQUENCE,
                               &auth_key_id)) {
-    cli_error(cli, CLI_ERROR,
+    cli_error(cli, PRODTEST_ERR_COMMON_CERT_AUTH_KEY_EXTNVALUE,
               "get_authority_key_digest, failed to open authority key "
               "identifier extnValue.");
     return false;
@@ -249,7 +257,7 @@ static bool get_authority_key_digest(cli_t* cli, DER_ITEM* tbs_cert,
   DER_ITEM key_id = {0};
   if (!der_read_item_expected(&auth_key_id.buf, DER_X509_KEY_IDENTIFIER,
                               &key_id)) {
-    cli_error(cli, CLI_ERROR,
+    cli_error(cli, PRODTEST_ERR_COMMON_CERT_AUTH_KEY_FIELD,
               "get_authority_key_digest, failed to find keyIdentifier field.");
     return false;
   }
@@ -257,7 +265,7 @@ static bool get_authority_key_digest(cli_t* cli, DER_ITEM* tbs_cert,
   // Return the pointer to the keyIdentifier data.
   if (buffer_remaining(&key_id.buf) != SHA1_DIGEST_LENGTH ||
       !buffer_ptr(&key_id.buf, authority_key_digest)) {
-    cli_error(cli, CLI_ERROR,
+    cli_error(cli, PRODTEST_ERR_COMMON_CERT_AUTH_KEY_LEN,
               "get_authority_key_digest, invalid length of keyIdentifier.");
     return false;
   }
@@ -345,18 +353,20 @@ static bool verify_signature(alg_id_t alg_id, const uint8_t* pub_key,
     return true;
   }
 
+#ifdef USE_MCU_ATTESTATION
   if (alg_id == ALG_ID_MLDSA44) {
-    if (pub_key_size != CRYPTO_PUBLICKEYBYTES) {
+    if (pub_key_size != MCU_ATTESTATION_PUBKEY_SIZE ||
+        sig_size != MCU_ATTESTATION_SIG_SIZE) {
       return false;
     }
 
-    if (crypto_sign_verify(sig, sig_size, msg, msg_size, (const uint8_t*)"", 0,
-                           pub_key) != 0) {
+    if (mldsa_verify(sig, msg, msg_size, (const uint8_t*)"", 0, pub_key) != 0) {
       return false;
     }
 
     return true;
   }
+#endif  // USE_MCU_ATTESTATION
 
   return false;
 }
@@ -378,11 +388,13 @@ static bool get_root_public_key(
       root_key_count = sizeof(ROOT_KEYS_ED25519) / sizeof(ROOT_KEYS_ED25519[0]);
       root_key_size = sizeof(ROOT_KEYS_ED25519[0]);
       break;
+#ifdef USE_MCU_ATTESTATION
     case ALG_ID_MLDSA44:
       root_keys = (const uint8_t*)ROOT_KEYS_MLDSA44;
       root_key_count = sizeof(ROOT_KEYS_MLDSA44) / sizeof(ROOT_KEYS_MLDSA44[0]);
       root_key_size = sizeof(ROOT_KEYS_MLDSA44[0]);
       break;
+#endif  // USE_MCU_ATTESTATION
     default:
       return false;
   }
@@ -433,7 +445,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
     cert_count += 1;
     DER_ITEM cert = {0};
     if (!der_read_item_expected(&chain_reader, DER_SEQUENCE, &cert)) {
-      cli_error(cli, CLI_ERROR,
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_READ_CERT,
                 "check_device_cert_chain, der_read_item 1, cert %d.",
                 cert_count);
       return false;
@@ -442,7 +454,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
     // Read the tbsCertificate.
     DER_ITEM tbs_cert = {0};
     if (!der_read_item_expected(&cert.buf, DER_SEQUENCE, &tbs_cert)) {
-      cli_error(cli, CLI_ERROR,
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_READ_TBS,
                 "check_device_cert_chain, der_read_item 2, cert %d.",
                 cert_count);
       return false;
@@ -452,7 +464,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
     DER_ITEM der_item = {0};
     for (int i = 0; i < 5; ++i) {
       if (!der_read_item(&tbs_cert.buf, &der_item)) {
-        cli_error(cli, CLI_ERROR,
+        cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_READ_TBS_PRELUDE,
                   "check_device_cert_chain, der_read_item 3, cert %d.",
                   cert_count);
         return false;
@@ -462,7 +474,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
     // Read the subject.
     DER_ITEM subject = {0};
     if (!der_read_item_expected(&tbs_cert.buf, DER_SEQUENCE, &subject)) {
-      cli_error(cli, CLI_ERROR,
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_READ_SUBJECT,
                 "check_device_cert_chain, der_read_item 4, cert %d.",
                 cert_count);
       return false;
@@ -478,7 +490,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
           common_name_size != sizeof(SUBJECT_COMMON_NAME) ||
           memcmp(common_name, SUBJECT_COMMON_NAME,
                  sizeof(SUBJECT_COMMON_NAME)) != 0) {
-        cli_error(cli, CLI_ERROR,
+        cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_COMMON_NAME,
                   "check_device_cert_chain, invalid common name.");
         return false;
       }
@@ -490,7 +502,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
       if (!unit_properties_get_sn(device_sn, sizeof(device_sn),
                                   &device_sn_size) ||
           device_sn_size == 0) {
-        cli_error(cli, CLI_ERROR,
+        cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_DEVICE_SN,
                   "check_device_cert_chain, device_sn not set.");
       }
 
@@ -499,13 +511,13 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
       if (!get_name_attribute(&subject, OID_SERIAL_NUMBER,
                               sizeof(OID_SERIAL_NUMBER), &subject_sn,
                               &subject_sn_size)) {
-        cli_error(cli, CLI_ERROR,
+        cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_SERIAL_NUM,
                   "check_device_cert_chain, serialNumber not set.");
       }
 
       if (subject_sn_size != device_sn_size ||
           memcmp(subject_sn, device_sn, device_sn_size) != 0) {
-        cli_error(cli, CLI_ERROR,
+        cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_SN_MISMATCH,
                   "check_device_cert_chain, serial number mismatch.");
         return false;
       }
@@ -515,7 +527,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
     // Read the Subject Public Key Info.
     DER_ITEM pub_key_info = {0};
     if (!der_read_item_expected(&tbs_cert.buf, DER_SEQUENCE, &pub_key_info)) {
-      cli_error(cli, CLI_ERROR,
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_READ_SPKI,
                 "check_device_cert_chain, der_read_item 5, cert %d.",
                 cert_count);
       return false;
@@ -525,7 +537,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
     DER_ITEM alg = {0};
     if (!der_read_item_expected(&pub_key_info.buf, DER_SEQUENCE, &alg) ||
         !get_algorithm(&alg, &alg_id)) {
-      cli_error(cli, CLI_ERROR,
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_ALGORITHM,
                 "check_device_cert_chain, reading algorithm, cert %d.",
                 cert_count);
       return false;
@@ -536,7 +548,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
     uint8_t unused_bits = 0;
     if (!der_read_item_expected(&pub_key_info.buf, DER_BIT_STRING,
                                 &pub_key_val)) {
-      cli_error(cli, CLI_ERROR,
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_READ_PUBKEY_BITS,
                 "check_device_cert_chain, der_read_item 6, cert %d.",
                 cert_count);
       return false;
@@ -544,7 +556,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
 
     if (!buffer_get(&pub_key_val.buf, &unused_bits) ||
         !buffer_ptr(&pub_key_val.buf, &pub_key)) {
-      cli_error(cli, CLI_ERROR,
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_PUBKEY,
                 "check_device_cert_chain, reading public key, cert %d.",
                 cert_count);
       return false;
@@ -554,7 +566,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
     // Verify the previous signature.
     if (!verify_signature(alg_id, pub_key, pub_key_size, sig, sig_size, message,
                           message_size)) {
-      cli_error(cli, CLI_ERROR,
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_VERIFY_SIG,
                 "check_device_cert_chain, verify_signature, cert %d.",
                 cert_count);
       return false;
@@ -574,8 +586,8 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
     // skip the signatureAlgorithm
     DER_ITEM sig_alg = {0};
     if (!der_read_item_expected(&cert.buf, DER_SEQUENCE, &sig_alg)) {
-      cli_error(cli, CLI_ERROR,
-                "check_device_cert_chain, der_read_item 7, cert %d.", "%d.",
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_READ_SIG_ALG,
+                "check_device_cert_chain, der_read_item 7, cert %d.",
                 cert_count);
       return false;
     }
@@ -585,7 +597,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
     if (!der_read_item_expected(&cert.buf, DER_BIT_STRING, &sig_val) ||
         !buffer_get(&sig_val.buf, &unused_bits) || unused_bits != 0 ||
         !buffer_ptr(&sig_val.buf, &sig)) {
-      cli_error(cli, CLI_ERROR,
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_SIG_VALUE,
                 "check_device_cert_chain, reading signatureValue, cert %d.",
                 cert_count);
       return false;
@@ -603,7 +615,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
 
     uint8_t decoded_sig[64] = {0};
     if (ecdsa_sig_from_der(sig, sig_size, decoded_sig) != 0) {
-      cli_error(cli, CLI_ERROR,
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_ECDSA_DER,
                 "check_device_cert_chain, ecdsa_sig_from_der root.");
       return false;
     }
@@ -623,7 +635,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
       }
     }
     if (!matches) {
-      cli_error(cli, CLI_ERROR,
+      cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_ECDSA_ROOT,
                 "check_device_cert_chain, ecdsa_verify_digest root.");
       return false;
     }
@@ -634,7 +646,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
     const char msg[] =
         "check_device_cert_chain, failed to get root public key.";
 #if PRODUCTION
-    cli_error(cli, CLI_ERROR, msg);
+    cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_ROOT_KEY, msg);
     return false;
 #else
     // In non-production mode we succeed and write the certificate even if the
@@ -647,7 +659,7 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
   // Verify the last signature.
   if (!verify_signature(alg_id, pub_key, pub_key_size, sig, sig_size, message,
                         message_size)) {
-    cli_error(cli, CLI_ERROR,
+    cli_error(cli, PRODTEST_ERR_COMMON_CERT_CHAIN_ROOT_SIG,
               "check_device_cert_chain, verify_signature, cert %d.",
               cert_count);
     return false;
@@ -663,8 +675,13 @@ bool check_cert_chain(cli_t* cli, const uint8_t* chain, size_t chain_size,
 #define BINARY_MAXSIZE BOOTLOADER_MAXSIZE
 #endif
 
-__attribute__((section(".buf"),
-               aligned(4))) static uint8_t binary_buffer[BINARY_MAXSIZE];
+#ifndef TREZOR_EMULATOR
+__attribute__((section(".buf"), aligned(4)))
+#else
+__attribute__((aligned(4)))
+#endif
+static uint8_t binary_buffer[BINARY_MAXSIZE];
+
 static size_t binary_len = 0;
 static bool binary_update_in_progress = false;
 
@@ -699,7 +716,8 @@ void binary_update(cli_t* cli, bool (*finalize)(uint8_t* data, size_t len)) {
     }
 
     if (!binary_update_in_progress) {
-      cli_error(cli, CLI_ERROR, "Update not started. Use 'begin' first.");
+      cli_error(cli, PRODTEST_ERR_COMMON_UPDATE_NOT_STARTED,
+                "Update not started. Use 'begin' first.");
       goto cleanup;
     }
 
@@ -723,13 +741,14 @@ void binary_update(cli_t* cli, bool (*finalize)(uint8_t* data, size_t len)) {
     }
 
     if (binary_len == 0) {
-      cli_error(cli, CLI_ERROR, "No data received");
+      cli_error(cli, PRODTEST_ERR_COMMON_UPDATE_NO_DATA, "No data received");
       goto cleanup;
     }
 
     if (!finalize(binary_buffer, binary_len)) {
       binary_len = 0;
-      cli_error(cli, CLI_ERROR, "Error while finalizing the update");
+      cli_error(cli, PRODTEST_ERR_COMMON_UPDATE_FINALIZE,
+                "Error while finalizing the update");
       goto cleanup;
     }
 
@@ -741,7 +760,8 @@ void binary_update(cli_t* cli, bool (*finalize)(uint8_t* data, size_t len)) {
     binary_update_in_progress = false;
 
   } else {
-    cli_error(cli, CLI_ERROR, "Unknown phase '%s' (begin|chunk|end)", phase);
+    cli_error(cli, PRODTEST_ERR_COMMON_UPDATE_UNKNOWN_PHASE,
+              "Unknown phase '%s' (begin|chunk|end)", phase);
     goto cleanup;
   }
 

@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "bip39.h"
+#include "consteq.h"
 #include "hmac.h"
 #include "memzero.h"
 #include "options.h"
@@ -52,7 +53,7 @@ void bip39_cache_clear(void) {
 
 static CONFIDENTIAL char mnemo[24 * 10];
 
-const char *mnemonic_from_data(const uint8_t *data, int len) {
+const char *mnemonic_from_data(const uint8_t *data, size_t len) {
   if (len % 4 || len < 16 || len > 32) {
     return 0;
   }
@@ -65,9 +66,10 @@ const char *mnemonic_from_data(const uint8_t *data, int len) {
   // data
   memcpy(bits, data, len);
 
-  int mlen = len * 3 / 4;
+  size_t mlen = len * 3 / 4;
 
-  int i = 0, j = 0, idx = 0;
+  size_t i = 0, j = 0;
+  int idx = 0;
   char *p = mnemo;
   for (i = 0; i < mlen; i++) {
     idx = 0;
@@ -87,7 +89,7 @@ const char *mnemonic_from_data(const uint8_t *data, int len) {
 
 void mnemonic_clear(void) { memzero(mnemo, sizeof(mnemo)); }
 
-int mnemonic_to_bits(const char *mnemonic_orig, uint8_t *bits) {
+size_t mnemonic_to_bits(const char *mnemonic_orig, uint8_t *bits) {
   if (!mnemonic_orig) {
     return 0;
   }
@@ -98,7 +100,7 @@ int mnemonic_to_bits(const char *mnemonic_orig, uint8_t *bits) {
   // robust and easier to analyze.
   char mnemonic[BIP39_MAX_MNEMONIC_LEN + BIP39_MAX_WORD_LEN + 1] = {0};
   uint8_t result[32 + 1] = {0};
-  int result_bits = 0;
+  size_t result_bits = 0;
 
   size_t mnemonic_len = strlen(mnemonic_orig);
   if (mnemonic_len > BIP39_MAX_MNEMONIC_LEN) {
@@ -169,13 +171,13 @@ cleanup:
 
 int mnemonic_check(const char *mnemonic) {
   uint8_t bits[32 + 1] = {0};
-  int mnemonic_bits_len = mnemonic_to_bits(mnemonic, bits);
+  size_t mnemonic_bits_len = mnemonic_to_bits(mnemonic, bits);
   if (mnemonic_bits_len != (12 * BIP39_BITS_PER_WORD) &&
       mnemonic_bits_len != (18 * BIP39_BITS_PER_WORD) &&
       mnemonic_bits_len != (24 * BIP39_BITS_PER_WORD)) {
     return 0;
   }
-  int words = mnemonic_bits_len / BIP39_BITS_PER_WORD;
+  size_t words = mnemonic_bits_len / BIP39_BITS_PER_WORD;
 
   uint8_t checksum = bits[words * 4 / 3];
   sha256_Raw(bits, words * 4 / 3, bits);
@@ -194,8 +196,8 @@ void mnemonic_to_seed(const char *mnemonic, const char *passphrase,
                       uint8_t seed[512 / 8],
                       void (*progress_callback)(uint32_t current,
                                                 uint32_t total)) {
-  int mnemoniclen = strlen(mnemonic);
-  int passphraselen = strnlen(passphrase, 256);
+  size_t mnemoniclen = strlen(mnemonic);
+  size_t passphraselen = strnlen(passphrase, 256);
 #if USE_BIP39_CACHE
   // check cache
   if (mnemoniclen < 256 && passphraselen < 64) {
@@ -218,7 +220,7 @@ void mnemonic_to_seed(const char *mnemonic, const char *passphrase,
   if (progress_callback) {
     progress_callback(0, BIP39_PBKDF2_ROUNDS);
   }
-  for (int i = 0; i < 16; i++) {
+  for (uint32_t i = 0; i < 16; i++) {
     pbkdf2_hmac_sha512_Update(&pctx, BIP39_PBKDF2_ROUNDS / 16);
     if (progress_callback) {
       progress_callback((i + 1) * BIP39_PBKDF2_ROUNDS / 16,
@@ -240,23 +242,6 @@ void mnemonic_to_seed(const char *mnemonic, const char *passphrase,
 }
 
 /**
- * @brief Constant-time memory comparison.
- * Compares 'n' bytes, but unlike memcmp, it does not short-circuit,
- * thus preventing timing attacks.
- * @return `true` if the memory areas are equal, `false` otherwise.
- */
-static bool constant_time_memeq(const void *s1, const void *s2, size_t n) {
-  const unsigned char *p1 = s1;
-  const unsigned char *p2 = s2;
-  int diff = 0;
-  for (size_t i = 0; i < n; i++) {
-    // Accumulate differences using OR to prevent early termination
-    diff |= p1[i] ^ p2[i];
-  }
-  return diff == 0;
-}
-
-/**
  * @brief Constant-time linear search for a mnemonic word. Make sure the `word`
  * argument is provided within at least 9 characters big buffer to avoid
  * out-of-bounds reads.
@@ -268,7 +253,7 @@ found_word mnemonic_find_word(const char *word) {
     const char *dict_word = BIP39_WORDLIST_ENGLISH[i];
     size_t dict_word_len = strlen(dict_word);
     bool is_match =  // 0 or 1 - 1 is match
-        constant_time_memeq(word, dict_word, dict_word_len + 1);
+        consteq(word, dict_word, dict_word_len + 1);
     int8_t match_mask = -is_match;  // 0x00 or 0xFF - 0xFF is match
     result_index =
         (match_mask & i) + (~match_mask & result_index);  // take one of the two
@@ -278,7 +263,7 @@ found_word mnemonic_find_word(const char *word) {
   return (found_word){.index = result_index, .length = result_length};
 }
 
-const char *mnemonic_complete_word(const char *prefix, int len) {
+const char *mnemonic_complete_word(const char *prefix, size_t len) {
   // we need to perform linear search,
   // because we want to return the first match
   for (int i = 0; i < BIP39_WORD_COUNT; i++) {
@@ -297,8 +282,8 @@ const char *mnemonic_get_word(int index) {
   }
 }
 
-uint32_t mnemonic_word_completion_mask(const char *prefix, int len) {
-  if (len <= 0) {
+uint32_t mnemonic_word_completion_mask(const char *prefix, size_t len) {
+  if (len == 0) {
     return 0x3ffffff;  // all letters (bits 1-26 set)
   }
   uint32_t res = 0;

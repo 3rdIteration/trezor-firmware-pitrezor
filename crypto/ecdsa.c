@@ -405,6 +405,18 @@ void point_jacobian_double(jacobian_curve_point *p, const ecdsa_curve *curve) {
   bn_fast_mod(&p->y, prime);
 }
 
+// res = table[index] for index < 8, reading every entry, so that the
+// addresses read do not depend on index
+static void point_select(const curve_point table[8], size_t index,
+                         curve_point *res) {
+  assert(index < 8);
+  *res = (curve_point){0};
+  for (size_t i = 0; i < 8; i++) {
+    bn_cmov(&res->x, i == index, &table[i].x, &res->x);
+    bn_cmov(&res->y, i == index, &table[i].y, &res->y);
+  }
+}
+
 // res = k * p
 // returns 0 on success
 int point_multiply(const ecdsa_curve *curve, const bignum256 *k,
@@ -426,6 +438,7 @@ int point_multiply(const ecdsa_curve *curve, const bignum256 *k,
   uint32_t bits = {0}, sign = {0}, nsign = {0};
   LOCAL_CONFIDENTIAL jacobian_curve_point jres;
   curve_point pmult[8] = {0};
+  LOCAL_CONFIDENTIAL curve_point selected = {0};
   const bignum256 *prime = &curve->prime;
 
   // is_even = 0xffffffff if k is even, 0 otherwise.
@@ -488,7 +501,8 @@ int point_multiply(const ecdsa_curve *curve, const bignum256 *k,
   sign = (bits >> 4) - 1;
   bits ^= sign;
   bits &= 15;
-  curve_to_jacobian(&pmult[bits >> 1], &jres, prime);
+  point_select(pmult, bits >> 1, &selected);
+  curve_to_jacobian(&selected, &jres, prime);
   for (i = 62; i >= 0; i--) {
     // sign = sign(a[i+1])  (0xffffffff for negative, 0 for positive)
     // invariant jres = (-1)^sign sum_{j=i+1..63} (a[j] * 16^{j-i-1} * p)
@@ -521,13 +535,15 @@ int point_multiply(const ecdsa_curve *curve, const bignum256 *k,
     bn_cnegate((sign ^ nsign) & 1, &jres.z, prime);
 
     // add odd factor
-    point_jacobian_add(&pmult[bits >> 1], &jres, curve);
+    point_select(pmult, bits >> 1, &selected);
+    point_jacobian_add(&selected, &jres, curve);
     sign = nsign;
   }
   bn_cnegate(sign & 1, &jres.z, prime);
   jacobian_to_curve(&jres, res, prime);
   memzero(&a, sizeof(a));
   memzero(&jres, sizeof(jres));
+  memzero(&selected, sizeof(selected));
 
   return 0;
 }
@@ -548,6 +564,7 @@ int scalar_multiply(const ecdsa_curve *curve, const bignum256 *k,
   uint32_t is_even = (k->val[0] & 1) - 1;
   uint32_t lowbits = 0;
   LOCAL_CONFIDENTIAL jacobian_curve_point jres;
+  LOCAL_CONFIDENTIAL curve_point selected = {0};
   const bignum256 *prime = &curve->prime;
 
   // is_even = 0xffffffff if k is even, 0 otherwise.
@@ -595,7 +612,8 @@ int scalar_multiply(const ecdsa_curve *curve, const bignum256 *k,
   lowbits = a.val[0] & ((1 << 5) - 1);
   lowbits ^= (lowbits >> 4) - 1;
   lowbits &= 15;
-  curve_to_jacobian(&curve->cp[0][lowbits >> 1], &jres, prime);
+  point_select(curve->cp[0], lowbits >> 1, &selected);
+  curve_to_jacobian(&selected, &jres, prime);
   for (i = 1; i < 64; i++) {
     // invariant res = sign(a[i-1]) sum_{j=0..i-1} (a[j] * 16^j * G)
 
@@ -616,12 +634,14 @@ int scalar_multiply(const ecdsa_curve *curve, const bignum256 *k,
     bn_cnegate(~lowbits & 1, &jres.y, prime);
 
     // add odd factor
-    point_jacobian_add(&curve->cp[i][lowbits >> 1], &jres, curve);
+    point_select(curve->cp[i], lowbits >> 1, &selected);
+    point_jacobian_add(&selected, &jres, curve);
   }
   bn_cnegate(~(a.val[0] >> 4) & 1, &jres.y, prime);
   jacobian_to_curve(&jres, res, prime);
   memzero(&a, sizeof(a));
   memzero(&jres, sizeof(jres));
+  memzero(&selected, sizeof(selected));
 
   return 0;
 }
@@ -646,6 +666,7 @@ int tc_ecdh_multiply(const ecdsa_curve *curve, const uint8_t *priv_key,
   bn_read_be(priv_key, &k);
   if (bn_is_zero(&k) || !bn_is_less(&k, &curve->order)) {
     // Invalid private key.
+    memzero(&k, sizeof(k));
     return 2;
   }
 
@@ -682,10 +703,10 @@ int ecdsa_sign(const ecdsa_curve *curve, HasherType hasher_sign,
 int tc_ecdsa_sign_digest(const ecdsa_curve *curve, const uint8_t *priv_key,
                          const uint8_t *digest, uint8_t *sig, uint8_t *pby,
                          int (*is_canonical)(uint8_t by, uint8_t sig[64])) {
+  int ret = -1;
   int i = 0;
   curve_point R = {0};
-  bignum256 k = {0}, z = {0}, randk = {0};
-  bignum256 *s = &R.y;
+  bignum256 k = {0}, z = {0}, randk = {0}, s = {0};
   uint8_t by;  // signature recovery byte
 
 #if USE_RFC6979
@@ -699,7 +720,8 @@ int tc_ecdsa_sign_digest(const ecdsa_curve *curve, const uint8_t *priv_key,
     // so this is most likely an indication of a bug. Furthermore, the signature
     // has no value, because in this case it can be easily forged for any public
     // key, see ecdsa_verify_digest().
-    return 1;
+    ret = 1;
+    goto cleanup;
   }
 
   for (i = 0; i < 10000; i++) {
@@ -728,34 +750,35 @@ int tc_ecdsa_sign_digest(const ecdsa_curve *curve, const uint8_t *priv_key,
       continue;
     }
 
-    bn_read_be(priv_key, s);
-    if (bn_is_zero(s) || !bn_is_less(s, &curve->order)) {
+    bn_read_be(priv_key, &s);
+    if (bn_is_zero(&s) || !bn_is_less(&s, &curve->order)) {
       // Invalid private key.
-      return 2;
+      ret = 2;
+      goto cleanup;
     }
 
     // randomize operations to counter side-channel attacks
     generate_k_random(&randk, &curve->order);
     bn_multiply(&randk, &k, &curve->order);  // k*rand
     bn_inverse(&k, &curve->order);           // (k*rand)^-1
-    bn_multiply(&R.x, s, &curve->order);     // R.x*priv
-    bn_add(s, &z);                           // R.x*priv + z
-    bn_multiply(&k, s, &curve->order);       // (k*rand)^-1 (R.x*priv + z)
-    bn_multiply(&randk, s, &curve->order);   // k^-1 (R.x*priv + z)
-    bn_mod(s, &curve->order);
+    bn_multiply(&R.x, &s, &curve->order);    // R.x*priv
+    bn_add(&s, &z);                          // R.x*priv + z
+    bn_multiply(&k, &s, &curve->order);      // (k*rand)^-1 (R.x*priv + z)
+    bn_multiply(&randk, &s, &curve->order);  // k^-1 (R.x*priv + z)
+    bn_mod(&s, &curve->order);
     // if s is zero, we retry
-    if (bn_is_zero(s)) {
+    if (bn_is_zero(&s)) {
       continue;
     }
 
     // if S > order/2 => S = -S
-    if (bn_is_less(&curve->order_half, s)) {
-      bn_subtract(&curve->order, s, s);
+    if (bn_is_less(&curve->order_half, &s)) {
+      bn_subtract(&curve->order, &s, &s);
       by ^= 1;
     }
     // we are done, R.x and s is the result signature
     bn_write_be(&R.x, sig);
-    bn_write_be(s, sig + 32);
+    bn_write_be(&s, sig + 32);
 
     // check if the signature is acceptable or retry
     if (is_canonical && !is_canonical(by, sig)) {
@@ -765,23 +788,22 @@ int tc_ecdsa_sign_digest(const ecdsa_curve *curve, const uint8_t *priv_key,
     if (pby) {
       *pby = by;
     }
-
-    memzero(&k, sizeof(k));
-    memzero(&randk, sizeof(randk));
-#if USE_RFC6979
-    memzero(&rng, sizeof(rng));
-#endif
-    return 0;
+    ret = 0;
+    goto cleanup;
   }
 
   // Too many retries without a valid signature
   // -> fail with an error
+cleanup:
+  memzero(&R, sizeof(R));
   memzero(&k, sizeof(k));
   memzero(&randk, sizeof(randk));
+  memzero(&z, sizeof(z));
+  memzero(&s, sizeof(s));
 #if USE_RFC6979
   memzero(&rng, sizeof(rng));
 #endif
-  return -1;
+  return ret;
 }
 
 // returns 0 on success
@@ -793,6 +815,7 @@ int tc_ecdsa_get_public_key33(const ecdsa_curve *curve, const uint8_t *priv_key,
   bn_read_be(priv_key, &k);
   if (bn_is_zero(&k) || !bn_is_less(&k, &curve->order)) {
     // Invalid private key.
+    memzero(&k, sizeof(k));
     memzero(pub_key, 33);
     return -1;
   }
@@ -818,6 +841,7 @@ int tc_ecdsa_get_public_key65(const ecdsa_curve *curve, const uint8_t *priv_key,
   bn_read_be(priv_key, &k);
   if (bn_is_zero(&k) || !bn_is_less(&k, &curve->order)) {
     // Invalid private key.
+    memzero(&k, sizeof(k));
     memzero(pub_key, 65);
     return -1;
   }
@@ -873,7 +897,7 @@ void ecdsa_get_address_raw(const uint8_t *pub_key, uint32_t version,
 
 void ecdsa_get_address(const uint8_t *pub_key, uint32_t version,
                        HasherType hasher_pubkey, HasherType hasher_base58,
-                       char *addr, int addrsize) {
+                       char *addr, size_t addrsize) {
   uint8_t raw[MAX_ADDR_RAW_SIZE] = {0};
   size_t prefix_len = address_prefix_bytes_len(version);
   ecdsa_get_address_raw(pub_key, version, hasher_pubkey, raw);
@@ -897,7 +921,7 @@ void ecdsa_get_address_segwit_p2sh_raw(const uint8_t *pub_key, uint32_t version,
 void ecdsa_get_address_segwit_p2sh(const uint8_t *pub_key, uint32_t version,
                                    HasherType hasher_pubkey,
                                    HasherType hasher_base58, char *addr,
-                                   int addrsize) {
+                                   size_t addrsize) {
   uint8_t raw[MAX_ADDR_RAW_SIZE] = {0};
   size_t prefix_len = address_prefix_bytes_len(version);
   ecdsa_get_address_segwit_p2sh_raw(pub_key, version, hasher_pubkey, raw);
@@ -906,7 +930,7 @@ void ecdsa_get_address_segwit_p2sh(const uint8_t *pub_key, uint32_t version,
 }
 
 void ecdsa_get_wif(const uint8_t *priv_key, uint32_t version,
-                   HasherType hasher_base58, char *wif, int wifsize) {
+                   HasherType hasher_base58, char *wif, size_t wifsize) {
   uint8_t wif_raw[MAX_WIF_RAW_SIZE] = {0};
   size_t prefix_len = address_prefix_bytes_len(version);
   address_write_prefix_bytes(version, wif_raw);
@@ -921,7 +945,7 @@ void ecdsa_get_wif(const uint8_t *priv_key, uint32_t version,
 int ecdsa_address_decode(const char *addr, uint32_t version,
                          HasherType hasher_base58, uint8_t *out) {
   if (!addr) return 0;
-  int prefix_len = address_prefix_bytes_len(version);
+  size_t prefix_len = address_prefix_bytes_len(version);
   return base58_decode_check(addr, hasher_base58, out, 20 + prefix_len) ==
              20 + prefix_len &&
          address_check_prefix(out, version);
@@ -932,18 +956,45 @@ void compress_coords(const curve_point *cp, uint8_t *compressed) {
   bn_write_be(&cp->x, compressed + 1);
 }
 
-void uncompress_coords(const ecdsa_curve *curve, uint8_t odd,
-                       const bignum256 *x, bignum256 *y) {
+// Computes the y coordinate with the given parity of the curve point with the
+// given x coordinate. On success (x, y) is a valid public key, in case of
+// failure y is set to zero.
+int uncompress_coords(const ecdsa_curve *curve, uint8_t odd, const bignum256 *x,
+                      bignum256 *y) {
+  bignum256 y_2 = {0}, y_2_check = {0};
+
+  // verify x is in range [0,p-1]
+  if (!bn_is_less(x, &curve->prime)) {
+    bn_zero(y);
+    return 0;
+  }
+
   // y^2 = x^3 + a*x + b
-  memcpy(y, x, sizeof(bignum256));       // y is x
-  bn_multiply(x, y, &curve->prime);      // y is x^2
-  bn_subi(y, -curve->a, &curve->prime);  // y is x^2 + a
-  bn_multiply(x, y, &curve->prime);      // y is x^3 + ax
-  bn_add(y, &curve->b);                  // y is x^3 + ax + b
-  bn_sqrt(y, &curve->prime);             // y = sqrt(y)
+  memcpy(&y_2, x, sizeof(bignum256));         // y_2 is x
+  bn_multiply(x, &y_2, &curve->prime);        // y_2 is x^2
+  bn_subi(&y_2, -curve->a, &curve->prime);    // y_2 is x^2 + a
+  bn_multiply(x, &y_2, &curve->prime);        // y_2 is x^3 + ax
+  bn_addmod(&y_2, &curve->b, &curve->prime);  // y_2 is x^3 + ax + b
+  bn_mod(&y_2, &curve->prime);
+
+  bn_copy(&y_2, y);
+  bn_sqrt(y, &curve->prime);  // y = sqrt(y_2)
+
+  // bn_sqrt() returns a meaningless value if y_2 is not a quadratic residue
+  bn_copy(y, &y_2_check);
+  bn_multiply(y, &y_2_check, &curve->prime);  // y_2_check is y^2
+  bn_mod(&y_2_check, &curve->prime);
+  if (!bn_is_equal(&y_2_check, &y_2)) {
+    // x is invalid (x^3 + ax + b is a non-residue)
+    bn_zero(y);
+    return 0;
+  }
+
   if ((odd & 0x01) != (y->val[0] & 1)) {
     bn_subtract(&curve->prime, y, y);  // y = -y
   }
+
+  return 1;
 }
 
 int ecdsa_read_pubkey(const ecdsa_curve *curve, const uint8_t *pub_key,
@@ -958,8 +1009,8 @@ int ecdsa_read_pubkey(const ecdsa_curve *curve, const uint8_t *pub_key,
   }
   if (pub_key[0] == 0x02 || pub_key[0] == 0x03) {  // compute missing y coords
     bn_read_be(pub_key + 1, &(pub->x));
-    uncompress_coords(curve, pub_key[0], &(pub->x), &(pub->y));
-    return ecdsa_validate_pubkey(curve, pub);
+    // uncompress_coords validates the resulting point
+    return uncompress_coords(curve, pub_key[0], &(pub->x), &(pub->y));
   }
   // error
   return 0;
@@ -1041,13 +1092,9 @@ int tc_ecdsa_recover_pub_from_sig(const ecdsa_curve *curve, uint8_t *pub_key,
   memcpy(&cp.x, &r, sizeof(bignum256));
   if (recid & 2) {
     bn_add(&cp.x, &curve->order);
-    if (!bn_is_less(&cp.x, &curve->prime)) {
-      return 1;
-    }
   }
-  // compute y from x
-  uncompress_coords(curve, recid & 1, &cp.x, &cp.y);
-  if (!ecdsa_validate_pubkey(curve, &cp)) {
+  // compute y from x and validate the point
+  if (!uncompress_coords(curve, recid & 1, &cp.x, &cp.y)) {
     return 1;
   }
   // e = -digest
@@ -1204,7 +1251,7 @@ int ecdsa_sig_to_der(const uint8_t *sig, uint8_t *der) {
   i = 0;
   while (i < 31 && sig[i] == 0) {
     i++;
-  }                      // skip leading zeroes
+  }  // skip leading zeroes
   if (sig[i] >= 0x80) {  // put zero in output if MSB set
     *p = 0x00;
     p++;
@@ -1227,7 +1274,7 @@ int ecdsa_sig_to_der(const uint8_t *sig, uint8_t *der) {
   i = 32;
   while (i < 63 && sig[i] == 0) {
     i++;
-  }                      // skip leading zeroes
+  }  // skip leading zeroes
   if (sig[i] >= 0x80) {  // put zero in output if MSB set
     *p = 0x00;
     p++;

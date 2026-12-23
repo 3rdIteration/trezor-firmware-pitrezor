@@ -24,9 +24,6 @@
 // ---------------------------------------------------------------------
 #include <sys/bootargs.h>
 
-void bootargs_set__verified(boot_command_t command, const void *args,
-                            size_t args_size);
-
 void bootargs_get_args__verified(boot_args_t *args);
 
 // ---------------------------------------------------------------------
@@ -36,6 +33,11 @@ void bootargs_get_args__verified(boot_args_t *args);
 bool boot_image_check__verified(const boot_image_t *image);
 
 void boot_image_replace__verified(const boot_image_t *image);
+
+// ---------------------------------------------------------------------
+#include <sec/board_capabilities.h>
+
+void get_boardloader_version__verified(boardloader_version_t *version);
 
 // ---------------------------------------------------------------------
 #include <sys/bootutils.h>
@@ -73,11 +75,25 @@ bool __wur optiga_read_sec__verified(uint8_t *sec);
 
 // ---------------------------------------------------------------------
 
+#ifdef USE_SECRET_KEYS
 #include <sec/secret_keys.h>
 
 secbool secret_key_delegated_identity__verified(
-    uint8_t dest[ECDSA_PRIVATE_KEY_SIZE]);
+    uint16_t rotation_index, uint8_t dest[ECDSA_PRIVATE_KEY_SIZE]);
 
+#endif
+
+#ifdef USE_MCU_ATTESTATION
+#include <sec/mcu_attestation.h>
+secbool mcu_attestation_cert_size__verified(size_t *cert_size);
+
+secbool mcu_attestation_cert_read__verified(uint8_t *cert, size_t max_cert_size,
+                                            size_t *cert_size);
+
+secbool mcu_attestation_sign__verified(const uint8_t *challenge,
+                                       size_t challenge_size,
+                                       uint8_t *signature);
+#endif
 // ---------------------------------------------------------------------
 
 #include <sec/storage.h>
@@ -111,20 +127,22 @@ secbool storage_next_counter__verified(const uint16_t key, uint32_t *count);
 
 void rng_fill_buffer__verified(void *buffer, size_t buffer_size);
 
-bool rng_fill_buffer_strong__verified(void *buffer, size_t buffer_size);
+void rng_fill_buffer_strong__verified(void *buffer, size_t buffer_size);
 
 // ---------------------------------------------------------------------
 #include <sec/fwutils.h>
 
-int firmware_hash_start__verified(const uint8_t *challenge,
-                                  size_t challenge_len);
+ts_t firmware_hash_start__verified(const uint8_t *challenge,
+                                   size_t challenge_len);
 
-int firmware_hash_continue__verified(uint8_t *hash, size_t hash_len);
+ts_t firmware_hash_continue__verified(firmware_hash_t *hash, int32_t *progress);
 
-secbool firmware_get_vendor__verified(char *buff, size_t buff_size);
+ts_t firmware_get_vendor__verified(char *buff, size_t buff_size);
 
 // ---------------------------------------------------------------------
 #ifdef USE_TROPIC
+
+#include <sec/tropic.h>
 
 bool tropic_ping__verified(const uint8_t *msg_out, uint8_t *msg_in,
                            uint16_t msg_len);
@@ -136,6 +154,10 @@ bool tropic_ecc_sign__verified(uint16_t key_slot_index, const uint8_t *dig,
 
 bool tropic_data_read__verified(uint16_t udata_slot, uint8_t *data,
                                 uint16_t *size);
+
+secbool tropic_ensure_fw_updated__verified(void);
+
+tropic_fw_update_state_t tropic_get_update_state__verified(void);
 
 #endif
 
@@ -173,5 +195,19 @@ secbool secret_validate_nrf_pairing__verified(const uint8_t *message,
 bool telemetry_get__verified(telemetry_data_t *out);
 
 #endif  // USE_TELEMETRY
+
+// ---------------------------------------------------------------------
+// mldsa44
+// ---------------------------------------------------------------------
+
+#ifdef USE_MLDSA44
+
+#include <sec/mldsa44.h>
+
+ts_t mldsa44_verify__verified(const mldsa44_signature_t *sig, const void *m,
+                              size_t mlen, const mldsa44_public_key_t *pk,
+                              secbool *valid);
+
+#endif  // USE_MLDSA44
 
 #endif  // SECMON

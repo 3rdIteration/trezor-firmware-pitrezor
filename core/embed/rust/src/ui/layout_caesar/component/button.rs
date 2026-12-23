@@ -1,20 +1,20 @@
-use crate::{
-    strutil::TString,
-    time::Duration,
-    ui::{
-        component::{Component, Event, EventCtx, Never},
-        constant,
-        display::{Color, Font, Icon},
-        event::PhysicalButton,
-        geometry::{Alignment2D, Offset, Point, Rect},
-        shape,
-        shape::Renderer,
-    },
-};
+use sys::time::Duration;
 
-use super::{super::fonts, loader::DEFAULT_DURATION_MS, theme};
+use super::super::fonts;
+use super::loader::DEFAULT_DURATION_MS;
+use super::theme;
+use crate::strutil::TString;
+use crate::ui::component::{Component, Event, EventCtx, Never};
+use crate::ui::display::{Font, Icon};
+use crate::ui::event::PhysicalButton;
+use crate::ui::geometry::{Alignment2D, Offset, Point, Rect};
+use crate::ui::shape::Renderer;
+use crate::ui::{constant, shape};
 
 const HALF_SCREEN_BUTTON_WIDTH: i16 = constant::WIDTH / 2 - 1;
+
+/// How long the left button has to be held to engage "Shift".
+pub const SHIFT_HOLD_MS: u32 = 200;
 
 #[derive(Copy, Clone, Eq, PartialEq)]
 pub enum ButtonPos {
@@ -37,47 +37,31 @@ pub struct Button {
     bounds: Rect,
     pos: ButtonPos,
     content: ButtonContent,
-    styles: ButtonStyleSheet,
+    font: Font,
+    decoration: Option<Decoration>,
+    fixed_width: Option<i16>,
+    offset: Offset,
+    pressed_arm: Option<ButtonPos>,
     state: State,
 }
 
 impl Button {
-    pub fn new(pos: ButtonPos, content: ButtonContent, styles: ButtonStyleSheet) -> Self {
+    pub fn new(pos: ButtonPos, btn_details: ButtonDetails) -> Self {
         Self {
             pos,
-            content,
-            styles,
+            content: btn_details.content,
+            font: btn_details.font,
+            decoration: btn_details.decoration,
+            fixed_width: btn_details.fixed_width,
+            offset: btn_details.offset,
+            pressed_arm: btn_details.pressed_arm,
             bounds: Rect::zero(),
             state: State::Released,
         }
     }
 
-    pub fn from_button_details(pos: ButtonPos, btn_details: ButtonDetails) -> Self {
-        // Deciding between text and icon
-        let style = btn_details.style();
-        match btn_details.content {
-            ButtonContent::Text(text) => Self::with_text(pos, text, style),
-            ButtonContent::Icon(icon) => Self::with_icon(pos, icon, style),
-        }
-    }
-
-    pub fn with_text(pos: ButtonPos, text: TString<'static>, styles: ButtonStyleSheet) -> Self {
-        Self::new(pos, ButtonContent::Text(text), styles)
-    }
-
-    pub fn with_icon(pos: ButtonPos, image: Icon, styles: ButtonStyleSheet) -> Self {
-        Self::new(pos, ButtonContent::Icon(image), styles)
-    }
-
     pub fn content(&self) -> &ButtonContent {
         &self.content
-    }
-
-    fn style(&self) -> &ButtonStyle {
-        match self.state {
-            State::Released => &self.styles.normal,
-            State::Pressed => &self.styles.active,
-        }
     }
 
     /// Changing the icon content of the button.
@@ -111,26 +95,22 @@ impl Button {
     /// Return the full area of the button according
     /// to its current style, content and position.
     fn get_current_area(&self) -> Rect {
-        let style = self.style();
-
         // Button width may be forced. Otherwise calculate it.
-        let button_width = if let Some(width) = style.fixed_width {
+        let button_width = if let Some(width) = self.fixed_width {
             width
         } else {
             match &self.content {
                 ButtonContent::Text(text) => {
-                    let text_width = text.map(|t| style.font.visible_text_width(t));
-                    if style.with_outline {
-                        text_width + 2 * theme::BUTTON_OUTLINE
-                    } else if style.with_arms {
-                        text_width + 2 * theme::ARMS_MARGIN
-                    } else {
-                        text_width
+                    let text_width = text.map(|t| self.font.visible_text_width(t));
+                    match self.decoration {
+                        Some(Decoration::Outline) => text_width + 2 * theme::BUTTON_OUTLINE,
+                        Some(Decoration::Arms) => text_width + 2 * theme::ARMS_MARGIN,
+                        None => text_width,
                     }
                 }
                 ButtonContent::Icon(icon) => {
                     // When Icon does not have outline, hardcode its width
-                    if style.with_outline {
+                    if matches!(self.decoration, Some(Decoration::Outline)) {
                         icon.toif.width() + 2 * theme::BUTTON_OUTLINE
                     } else {
                         theme::BUTTON_ICON_WIDTH
@@ -140,7 +120,7 @@ impl Button {
         };
 
         // Arms should connect to the center, therefore decreasing the height
-        let button_height = if style.with_arms {
+        let button_height = if matches!(self.decoration, Some(Decoration::Arms)) {
             theme::BUTTON_HEIGHT - 2
         } else {
             theme::BUTTON_HEIGHT
@@ -154,21 +134,19 @@ impl Button {
     }
 
     /// Determine baseline point for the text.
-    fn get_text_baseline(&self, style: &ButtonStyle) -> Point {
+    fn get_text_baseline(&self) -> Point {
         // Arms and outline require the text to be elevated.
         // Moving text to the right and elevating it for arms and outline.
-        let (mut offset_x, offset_y) = if style.with_outline {
-            (theme::BUTTON_OUTLINE, theme::BUTTON_OUTLINE)
-        } else if style.with_arms {
-            (theme::ARMS_MARGIN, theme::ARMS_MARGIN)
-        } else {
-            (0, 0)
+        let (mut offset_x, offset_y) = match self.decoration {
+            Some(Decoration::Outline) => (theme::BUTTON_OUTLINE, theme::BUTTON_OUTLINE),
+            Some(Decoration::Arms) => (theme::ARMS_MARGIN, theme::ARMS_MARGIN),
+            None => (0, 0),
         };
 
         // Centering the text in case of fixed width.
         if let ButtonContent::Text(text) = &self.content {
-            if let Some(fixed_width) = style.fixed_width {
-                let diff = fixed_width - text.map(|t| style.font.visible_text_width(t));
+            if let Some(fixed_width) = self.fixed_width {
+                let diff = fixed_width - text.map(|t| self.font.visible_text_width(t));
                 offset_x = diff / 2;
             }
         }
@@ -191,8 +169,10 @@ impl Component for Button {
     }
 
     fn render<'s>(&'s self, target: &mut impl Renderer<'s>) {
-        let style = self.style();
-        let fg_color = style.text_color;
+        let fg_color = match self.state {
+            State::Released => theme::FG,
+            State::Pressed => theme::BG,
+        };
         let bg_color = fg_color.negate();
         let area = self.get_current_area();
         let inversed_colors = bg_color != theme::BG;
@@ -203,7 +183,7 @@ impl Component for Button {
                 .with_radius(3)
                 .with_bg(bg_color)
                 .render(target);
-        } else if style.with_outline {
+        } else if matches!(self.decoration, Some(Decoration::Outline)) {
             shape::Bar::new(area)
                 .with_radius(3)
                 .with_fg(fg_color)
@@ -213,14 +193,31 @@ impl Component for Button {
         }
 
         // Optionally display "arms" at both sides of content - always in FG and BG
-        // colors (they are not inverted).
-        if style.with_arms {
-            shape::ToifImage::new(area.left_center(), theme::ICON_ARM_LEFT.toif)
+        // colors (they are not inverted). A pressed arm is dotted and one pixel
+        // shorter on the outer side.
+        if matches!(self.decoration, Some(Decoration::Arms)) {
+            let (left_arm, left_point) = if self.pressed_arm == Some(ButtonPos::Left) {
+                (
+                    theme::ICON_MID_BUTTON_PRESSED_L,
+                    area.left_center() - Offset::x(1),
+                )
+            } else {
+                (theme::ICON_ARM_LEFT, area.left_center())
+            };
+            shape::ToifImage::new(left_point, left_arm.toif)
                 .with_align(Alignment2D::TOP_RIGHT)
                 .with_fg(theme::FG)
                 .render(target);
 
-            shape::ToifImage::new(area.right_center(), theme::ICON_ARM_RIGHT.toif)
+            let (right_arm, right_point) = if self.pressed_arm == Some(ButtonPos::Right) {
+                (
+                    theme::ICON_MID_BUTTON_PRESSED_R,
+                    area.right_center() + Offset::x(1),
+                )
+            } else {
+                (theme::ICON_ARM_RIGHT, area.right_center())
+            };
+            shape::ToifImage::new(right_point, right_arm.toif)
                 .with_align(Alignment2D::TOP_LEFT)
                 .with_fg(theme::FG)
                 .render(target);
@@ -230,17 +227,17 @@ impl Component for Button {
         match &self.content {
             ButtonContent::Text(text) => text.map(|t| {
                 shape::Text::new(
-                    self.get_text_baseline(style) - Offset::x(style.font.start_x_bearing(t)),
+                    self.get_text_baseline() - Offset::x(self.font.start_x_bearing(t)),
                     t,
-                    style.font,
+                    self.font,
                 )
                 .with_fg(fg_color)
                 .render(target);
             }),
             ButtonContent::Icon(icon) => {
                 // Allowing for possible offset of the area from current style
-                let icon_area = area.translate(style.offset);
-                if style.with_outline {
+                let icon_area = area.translate(self.offset);
+                if matches!(self.decoration, Some(Decoration::Outline)) {
                     shape::ToifImage::new(icon_area.center(), icon.toif)
                         .with_align(Alignment2D::CENTER)
                         .with_fg(fg_color)
@@ -279,74 +276,16 @@ enum State {
     Pressed,
 }
 
+#[derive(Copy, Clone)]
+pub enum Decoration {
+    Outline,
+    Arms,
+}
+
 #[derive(Clone)]
 pub enum ButtonContent {
     Text(TString<'static>),
     Icon(Icon),
-}
-
-pub struct ButtonStyleSheet {
-    pub normal: ButtonStyle,
-    pub active: ButtonStyle,
-}
-
-pub struct ButtonStyle {
-    pub font: Font,
-    pub text_color: Color,
-    pub with_outline: bool,
-    pub with_arms: bool,
-    pub fixed_width: Option<i16>,
-    pub offset: Offset,
-}
-
-impl ButtonStyleSheet {
-    pub fn new(
-        font: Font,
-        normal_color: Color,
-        active_color: Color,
-        with_outline: bool,
-        with_arms: bool,
-        fixed_width: Option<i16>,
-        offset: Offset,
-    ) -> Self {
-        Self {
-            normal: ButtonStyle {
-                font,
-                text_color: normal_color,
-                with_outline,
-                with_arms,
-                fixed_width,
-                offset,
-            },
-            active: ButtonStyle {
-                font,
-                text_color: active_color,
-                with_outline,
-                with_arms,
-                fixed_width,
-                offset,
-            },
-        }
-    }
-
-    // White text in normal mode.
-    pub fn default(
-        font: Font,
-        with_outline: bool,
-        with_arms: bool,
-        fixed_width: Option<i16>,
-        offset: Offset,
-    ) -> Self {
-        Self::new(
-            font,
-            theme::FG,
-            theme::BG,
-            with_outline,
-            with_arms,
-            fixed_width,
-            offset,
-        )
-    }
 }
 
 /// Describing the button on the screen - only visuals.
@@ -355,11 +294,18 @@ pub struct ButtonDetails {
     pub content: ButtonContent,
     font: Font,
     pub duration: Option<Duration>,
-    with_outline: bool,
-    with_arms: bool,
+    decoration: Option<Decoration>,
     fixed_width: Option<i16>,
     offset: Offset,
     pub send_long_press: bool,
+    /// How long the button has to be held to send
+    /// `ButtonControllerMsg::LongPressed`. `None` means the default.
+    pub long_press_ms: Option<u32>,
+    /// Holding this (left) button acts as "Shift", turning the right button
+    /// into its secondary function.
+    pub shift: bool,
+    /// Arm drawn dotted, see `with_pressed_arm`.
+    pressed_arm: Option<ButtonPos>,
 }
 
 impl ButtonDetails {
@@ -369,11 +315,13 @@ impl ButtonDetails {
             content: ButtonContent::Text(text),
             font: fonts::FONT_NORMAL_UPPER,
             duration: None,
-            with_outline: true,
-            with_arms: false,
+            decoration: Some(Decoration::Outline),
             fixed_width: None,
             offset: Offset::zero(),
             send_long_press: false,
+            long_press_ms: None,
+            shift: false,
+            pressed_arm: None,
         }
     }
 
@@ -383,11 +331,13 @@ impl ButtonDetails {
             content: ButtonContent::Icon(icon),
             font: fonts::FONT_NORMAL_UPPER,
             duration: None,
-            with_outline: false,
-            with_arms: false,
+            decoration: None,
             fixed_width: None,
             offset: Offset::zero(),
             send_long_press: false,
+            long_press_ms: None,
+            shift: false,
+            pressed_arm: None,
         }
     }
 
@@ -398,7 +348,6 @@ impl ButtonDetails {
             "<" => Self::left_arrow_icon(),
             "^" => Self::up_arrow_icon(),
             "V" => Self::down_arrow_icon(),
-            "i" => Self::info_icon(),
             _ => Self::text(text),
         })
     }
@@ -408,16 +357,46 @@ impl ButtonDetails {
         Self::text(text).with_arms()
     }
 
-    /// Cross-style-icon cancel button with no outline.
+    /// Cross-style-icon cancel/close button with no outline.
     pub fn cancel_icon() -> Self {
-        Self::icon(theme::ICON_CANCEL).with_offset(Offset::new(3, -3))
+        Self::icon(theme::ICON_CLOSE).with_offset(Offset::new(3, -3))
     }
 
-    /// Info icon with an outline.
-    pub fn info_icon() -> Self {
-        Self::text("i".into())
-            .with_fixed_width(theme::BUTTON_ICON_WIDTH)
-            .with_font(fonts::FONT_NORMAL)
+    /// Hamburger icon opening the context menu. No outline.
+    pub fn menu_icon() -> Self {
+        Self::icon(theme::ICON_MENU).with_offset(Offset::new(3, -3))
+    }
+
+    /// Hamburger icon in brackets. Opens the context menu when pressed
+    /// briefly, engages "Shift" when held.
+    pub fn menu_shift_icon() -> Self {
+        Self::icon(theme::ICON_MENU_SHIFT)
+            .with_fixed_width(theme::ICON_MENU_SHIFT.toif.width())
+            .with_offset(Offset::new(0, -3))
+            .with_shift()
+    }
+
+    /// Cross in brackets. Cancels/closes the current screen when pressed
+    /// briefly, engages "Shift" when held.
+    pub fn cancel_shift_icon() -> Self {
+        Self::icon(theme::ICON_CLOSE_SHIFT)
+            .with_fixed_width(theme::ICON_CLOSE_SHIFT.toif.width())
+            .with_offset(Offset::new(0, -3))
+            .with_shift()
+    }
+
+    /// Dotted outline without content, showing that the right button does
+    /// nothing on its own. Used by the tutorial, on the screen teaching
+    /// "Shift".
+    pub fn ghost() -> Self {
+        Self::icon(theme::ICON_GHOST_BUTTON).with_fixed_width(theme::ICON_GHOST_BUTTON.toif.width())
+    }
+
+    /// Arrow glyph between arms, entering the selected menu item.
+    pub fn menu_select_icon() -> Self {
+        Self::icon(theme::ICON_MID_BUTTON_ARROW_DOWN)
+            .with_arms()
+            .with_fixed_width(theme::ARMED_ICON_WIDTH)
     }
 
     /// Left arrow to signal going back. No outline.
@@ -445,20 +424,35 @@ impl ButtonDetails {
     /// Down arrow to signal paginating forward. Takes half the screen's width
     pub fn down_arrow_icon_wide() -> Self {
         Self::icon(theme::ICON_ARROW_DOWN)
-            .with_outline(true)
+            .with_outline()
             .with_fixed_width(HALF_SCREEN_BUTTON_WIDTH)
     }
 
     /// Up arrow to signal paginating back. Takes half the screen's width
     pub fn up_arrow_icon_wide() -> Self {
         Self::icon(theme::ICON_ARROW_UP)
-            .with_outline(true)
+            .with_outline()
             .with_fixed_width(HALF_SCREEN_BUTTON_WIDTH)
     }
 
-    /// Possible outline around the button.
-    pub fn with_outline(mut self, outline: bool) -> Self {
-        self.with_outline = outline;
+    /// Scrolling down to the next page. Takes half the screen's width.
+    pub fn scroll_down_wide() -> Self {
+        Self::icon(theme::ICON_RIGHT_BUTTON_ARROW_DOWN)
+            .with_outline()
+            .with_fixed_width(HALF_SCREEN_BUTTON_WIDTH)
+    }
+
+    /// Scrolling up to the previous page - the secondary function of the
+    /// right button while "Shift" is held. Takes half the screen's width.
+    pub fn scroll_up_wide() -> Self {
+        Self::icon(theme::ICON_RIGHT_BUTTON_ARROW_UP)
+            .with_outline()
+            .with_fixed_width(HALF_SCREEN_BUTTON_WIDTH)
+    }
+
+    /// Outline around the button.
+    pub fn with_outline(mut self) -> Self {
+        self.decoration = Some(Decoration::Outline);
         self
     }
 
@@ -471,10 +465,8 @@ impl ButtonDetails {
     }
 
     /// Left and right "arms" around the button.
-    /// Automatically disabling the outline.
     pub fn with_arms(mut self) -> Self {
-        self.with_arms = true;
-        self.with_outline = false;
+        self.decoration = Some(Decoration::Arms);
         self
     }
 
@@ -502,15 +494,20 @@ impl ButtonDetails {
         self
     }
 
-    /// Button style that should be applied.
-    pub fn style(&self) -> ButtonStyleSheet {
-        ButtonStyleSheet::default(
-            self.font,
-            self.with_outline,
-            self.with_arms,
-            self.fixed_width,
-            self.offset,
-        )
+    /// Drawing the arm on the `pos` side dotted (armed buttons only). Used by
+    /// the tutorial to show which button was pressed alone, when both should
+    /// be pressed.
+    pub fn with_pressed_arm(mut self, pos: Option<ButtonPos>) -> Self {
+        self.pressed_arm = pos;
+        self
+    }
+
+    /// Holding the (left) button engages "Shift" after `SHIFT_HOLD_MS`.
+    pub fn with_shift(mut self) -> Self {
+        self.shift = true;
+        self.send_long_press = true;
+        self.long_press_ms = Some(SHIFT_HOLD_MS);
+        self
     }
 }
 
@@ -568,54 +565,6 @@ impl ButtonLayout {
         )
     }
 
-    /// Left text, armed text and right info icon/text.
-    pub fn text_armed_info(left: TString<'static>, middle: TString<'static>) -> Self {
-        Self::new(
-            Some(ButtonDetails::from_text_possible_icon(left)),
-            Some(ButtonDetails::armed_text(middle)),
-            Some(ButtonDetails::info_icon()),
-        )
-    }
-
-    /// Left text, armed text and right info text.
-    pub fn text_armed_text(
-        left: TString<'static>,
-        middle: TString<'static>,
-        right: TString<'static>,
-    ) -> Self {
-        Self::new(
-            Some(ButtonDetails::from_text_possible_icon(left)),
-            Some(ButtonDetails::armed_text(middle)),
-            if right.is_empty() {
-                None
-            } else {
-                Some(ButtonDetails::from_text_possible_icon(right))
-            },
-        )
-    }
-
-    /// Left cancel, armed text and right info icon.
-    pub fn cancel_armed_info(middle: TString<'static>) -> Self {
-        Self::new(
-            Some(ButtonDetails::cancel_icon()),
-            Some(ButtonDetails::armed_text(middle)),
-            Some(ButtonDetails::info_icon()),
-        )
-    }
-
-    /// Left cancel, armed text and right info icon/text.
-    pub fn cancel_armed_text(middle: TString<'static>, right: TString<'static>) -> Self {
-        Self::new(
-            Some(ButtonDetails::cancel_icon()),
-            Some(ButtonDetails::armed_text(middle)),
-            if right.is_empty() {
-                None
-            } else {
-                Some(ButtonDetails::from_text_possible_icon(right))
-            },
-        )
-    }
-
     /// Left cancel, armed text and blank on right.
     pub fn cancel_armed_none(middle: TString<'static>) -> Self {
         Self::new(
@@ -652,84 +601,12 @@ impl ButtonLayout {
         )
     }
 
-    /// Left text and WIDE right arrow.
-    pub fn text_none_arrow_wide(text: TString<'static>) -> Self {
-        Self::new(
-            Some(ButtonDetails::from_text_possible_icon(text)),
-            None,
-            Some(ButtonDetails::down_arrow_icon_wide()),
-        )
-    }
-
-    /// Only right text.
-    pub fn none_none_text(text: TString<'static>) -> Self {
-        Self::new(
-            None,
-            None,
-            Some(ButtonDetails::from_text_possible_icon(text)),
-        )
-    }
-
-    /// Left and right arrow icons for navigation.
-    pub fn arrow_none_arrow() -> Self {
-        Self::new(
-            Some(ButtonDetails::left_arrow_icon()),
-            None,
-            Some(ButtonDetails::right_arrow_icon()),
-        )
-    }
-
     /// Left arrow and right text.
     pub fn arrow_none_text(text: TString<'static>) -> Self {
         Self::new(
             Some(ButtonDetails::left_arrow_icon()),
             None,
             Some(ButtonDetails::from_text_possible_icon(text)),
-        )
-    }
-
-    /// Up arrow left and right text.
-    pub fn up_arrow_none_text(text: TString<'static>) -> Self {
-        Self::new(
-            Some(ButtonDetails::up_arrow_icon()),
-            None,
-            Some(ButtonDetails::from_text_possible_icon(text)),
-        )
-    }
-
-    /// Cancel cross on left and right arrow.
-    pub fn cancel_none_arrow() -> Self {
-        Self::new(
-            Some(ButtonDetails::cancel_icon()),
-            None,
-            Some(ButtonDetails::right_arrow_icon()),
-        )
-    }
-
-    /// Cancel cross on left and right arrow facing down.
-    pub fn cancel_none_arrow_wide() -> Self {
-        Self::new(
-            Some(ButtonDetails::cancel_icon()),
-            None,
-            Some(ButtonDetails::down_arrow_icon_wide()),
-        )
-    }
-
-    /// Up arrow on left and right arrow facing down.
-    pub fn up_arrow_none_arrow_wide() -> Self {
-        Self::new(
-            Some(ButtonDetails::up_arrow_icon()),
-            None,
-            Some(ButtonDetails::down_arrow_icon_wide()),
-        )
-    }
-
-    /// Up arrow on left, middle text and info on the right.
-    pub fn up_arrow_armed_info(text: TString<'static>) -> Self {
-        Self::new(
-            Some(ButtonDetails::up_arrow_icon()),
-            Some(ButtonDetails::armed_text(text)),
-            Some(ButtonDetails::info_icon()),
         )
     }
 
@@ -760,32 +637,25 @@ impl ButtonLayout {
         )
     }
 
-    /// Arrow back on left and hold-to-confirm text on the right.
-    pub fn arrow_none_htc(text: TString<'static>) -> Self {
-        Self::new(
-            Some(ButtonDetails::left_arrow_icon()),
-            None,
-            Some(ButtonDetails::text(text).with_default_duration()),
-        )
-    }
-
     /// Only armed text in the middle.
     pub fn none_armed_none(text: TString<'static>) -> Self {
         Self::new(None, Some(ButtonDetails::armed_text(text)), None)
     }
 
-    /// HTC on both sides.
-    pub fn htc_none_htc(left: TString<'static>, right: TString<'static>) -> Self {
+    /// Item of a context menu carousel: arrows to move and an arrow glyph to
+    /// enter the item. The first item has a cross closing the menu instead of
+    /// the left arrow, the last one has no right arrow.
+    pub fn menu_item(is_first: bool, is_last: bool) -> Self {
+        let btn_left = if is_first {
+            ButtonDetails::cancel_icon()
+        } else {
+            ButtonDetails::left_arrow_icon()
+        };
         Self::new(
-            Some(ButtonDetails::text(left).with_default_duration()),
-            None,
-            Some(ButtonDetails::text(right).with_default_duration()),
+            Some(btn_left),
+            Some(ButtonDetails::menu_select_icon()),
+            (!is_last).then(ButtonDetails::right_arrow_icon),
         )
-    }
-
-    /// Only left arrow.
-    pub fn arrow_none_none() -> Self {
-        Self::new(Some(ButtonDetails::left_arrow_icon()), None, None)
     }
 
     /// Only right arrow facing down.
@@ -811,8 +681,6 @@ pub enum ButtonAction {
     Cancel,
     /// Confirm the whole layout - send Msg::Confirmed
     Confirm,
-    /// Send INFO message from layout - send Msg::Info
-    Info,
 }
 
 /// Storing actions for all three possible buttons.
@@ -836,30 +704,12 @@ impl ButtonActions {
         }
     }
 
-    /// Going back with left, going further with right
-    pub fn prev_none_next() -> Self {
-        Self::new(
-            Some(ButtonAction::PrevPage),
-            None,
-            Some(ButtonAction::NextPage),
-        )
-    }
-
     /// Going back with left, going further with middle
     pub fn prev_next_none() -> Self {
         Self::new(
             Some(ButtonAction::PrevPage),
             Some(ButtonAction::NextPage),
             None,
-        )
-    }
-
-    /// Previous with left, confirming with right
-    pub fn prev_none_confirm() -> Self {
-        Self::new(
-            Some(ButtonAction::PrevPage),
-            None,
-            Some(ButtonAction::Confirm),
         )
     }
 
@@ -875,15 +725,6 @@ impl ButtonActions {
     /// Only confirming with middle
     pub fn none_confirm_none() -> Self {
         Self::new(None, Some(ButtonAction::Confirm), None)
-    }
-
-    /// Going to last page with left, to the next page with right
-    pub fn last_none_next() -> Self {
-        Self::new(
-            Some(ButtonAction::LastPage),
-            None,
-            Some(ButtonAction::NextPage),
-        )
     }
 
     /// Going to last page with left, to the next page with right and confirm
@@ -906,28 +747,9 @@ impl ButtonActions {
         )
     }
 
-    /// Cancelling with left, going to the next page with right
-    pub fn cancel_none_next() -> Self {
-        Self::new(
-            Some(ButtonAction::Cancel),
-            None,
-            Some(ButtonAction::NextPage),
-        )
-    }
-
     /// Only going to the next page with right
     pub fn none_none_next() -> Self {
         Self::new(None, None, Some(ButtonAction::NextPage))
-    }
-
-    /// Only going to the next page with middle
-    pub fn none_next_none() -> Self {
-        Self::new(None, Some(ButtonAction::NextPage), None)
-    }
-
-    /// Only going to the prev page with left
-    pub fn prev_none_none() -> Self {
-        Self::new(Some(ButtonAction::PrevPage), None, None)
     }
 
     /// Cancelling with left, confirming with right
@@ -945,42 +767,6 @@ impl ButtonActions {
             Some(ButtonAction::Cancel),
             Some(ButtonAction::Confirm),
             Some(ButtonAction::NextPage),
-        )
-    }
-
-    /// Cancelling with left and confirming with middle
-    pub fn cancel_confirm_none() -> Self {
-        Self::new(
-            Some(ButtonAction::Cancel),
-            Some(ButtonAction::Confirm),
-            None,
-        )
-    }
-
-    /// Cancelling with left, confirming with middle and info with right
-    pub fn cancel_confirm_info() -> Self {
-        Self::new(
-            Some(ButtonAction::Cancel),
-            Some(ButtonAction::Confirm),
-            Some(ButtonAction::Info),
-        )
-    }
-
-    /// Going to the beginning with left, confirming with right
-    pub fn beginning_none_confirm() -> Self {
-        Self::new(
-            Some(ButtonAction::FirstPage),
-            None,
-            Some(ButtonAction::Confirm),
-        )
-    }
-
-    /// Going to the beginning with left, cancelling with right
-    pub fn beginning_none_cancel() -> Self {
-        Self::new(
-            Some(ButtonAction::FirstPage),
-            None,
-            Some(ButtonAction::Cancel),
         )
     }
 
@@ -1024,7 +810,7 @@ impl crate::trace::Trace for ButtonDetails {
             }
         }
         if let Some(duration) = &self.duration {
-            t.int("hold_to_confirm", duration.to_millis() as i64);
+            t.int("hold_to_confirm", i64::from(duration.to_millis()));
         }
     }
 }

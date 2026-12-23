@@ -179,6 +179,10 @@ if TYPE_CHECKING:
         Slip39_Basic_Extendable = 4
         Slip39_Advanced_Extendable = 5
 
+    class BackupMethod(IntEnum):
+        Display = 0
+        K1N1 = 1
+
     class SafetyCheckLevel(IntEnum):
         Strict = 0
         PromptAlways = 1
@@ -235,11 +239,20 @@ if TYPE_CHECKING:
         BLE = 22
         NFC = 23
         Tron = 24
+        K1N1 = 25
+        TouchWakeup = 26
+        Ethereum_EIP7702 = 28
+        Miniscript = 29
 
     class SdProtectOperationType(IntEnum):
         DISABLE = 0
         ENABLE = 1
         REFRESH = 2
+
+    class AuthenticityProofType(IntEnum):
+        OPTIGA = 0
+        TROPIC = 1
+        MCU = 2
 
     class RecoveryDeviceInputMethod(IntEnum):
         ScrambledWords = 0
@@ -284,6 +297,58 @@ if TYPE_CHECKING:
         ETHEREUM_NETWORK = 0
         ETHEREUM_TOKEN = 1
         SOLANA_TOKEN = 2
+        ETHEREUM_DISPLAY_FORMAT = 3
+
+    class EthereumABIType(IntEnum):
+        ABI_ADDRESS = 0
+        ABI_UINT256 = 1
+        ABI_UINT248 = 2
+        ABI_UINT216 = 50
+        ABI_UINT160 = 3
+        ABI_UINT128 = 4
+        ABI_UINT120 = 5
+        ABI_UINT112 = 6
+        ABI_UINT96 = 7
+        ABI_UINT72 = 8
+        ABI_UINT64 = 9
+        ABI_UINT48 = 10
+        ABI_UINT40 = 11
+        ABI_UINT32 = 12
+        ABI_UINT24 = 13
+        ABI_UINT16 = 14
+        ABI_UINT8 = 15
+        ABI_BOOL = 16
+        ABI_INT160 = 17
+        ABI_INT128 = 18
+        ABI_INT64 = 19
+        ABI_INT32 = 40
+        ABI_INT24 = 41
+        ABI_INT256 = 42
+        ABI_BYTES32 = 20
+        ABI_BYTES16 = 21
+        ABI_BYTES8 = 22
+        ABI_BYTES4 = 23
+        ABI_BYTES20 = 24
+        ABI_BYTES = 30
+        ABI_STRING = 31
+
+    class EthereumERC7730FieldFormatterType(IntEnum):
+        FORMATTER_ADDRESS_NAME = 0
+        FORMATTER_AMOUNT = 1
+        FORMATTER_TOKEN_AMOUNT = 2
+        FORMATTER_UNIT = 3
+        FORMATTER_RAW = 4
+        FORMATTER_DATE = 5
+        FORMATTER_CALLDATA = 6
+        FORMATTER_ENUM = 7
+        FORMATTER_DURATION = 8
+        FORMATTER_NFT_NAME = 9
+
+    class EthereumERC7730ContainerPath(IntEnum):
+        FROM = 1
+        VALUE = 2
+        TO = 3
+        CHAIN_ID = 4
 
     class EthereumDataType(IntEnum):
         UINT = 1
@@ -300,22 +365,6 @@ if TYPE_CHECKING:
         TESTNET = 1
         STAGENET = 2
         FAKECHAIN = 3
-
-    class NEMMosaicLevy(IntEnum):
-        MosaicLevy_Absolute = 1
-        MosaicLevy_Percentile = 2
-
-    class NEMSupplyChangeType(IntEnum):
-        SupplyChange_Increase = 1
-        SupplyChange_Decrease = 2
-
-    class NEMModificationType(IntEnum):
-        CosignatoryModification_Add = 1
-        CosignatoryModification_Delete = 2
-
-    class NEMImportanceTransferMode(IntEnum):
-        ImportanceTransfer_Activate = 1
-        ImportanceTransfer_Deactivate = 2
 
     class StellarAssetType(IntEnum):
         NATIVE = 0
@@ -334,14 +383,47 @@ if TYPE_CHECKING:
         PRE_AUTH = 1
         HASH = 2
 
-    class TezosContractType(IntEnum):
-        Implicit = 0
-        Originated = 1
+    class StellarSCValType(IntEnum):
+        SCV_BOOL = 0
+        SCV_VOID = 1
+        SCV_U32 = 3
+        SCV_I32 = 4
+        SCV_U64 = 5
+        SCV_I64 = 6
+        SCV_TIMEPOINT = 7
+        SCV_DURATION = 8
+        SCV_U128 = 9
+        SCV_I128 = 10
+        SCV_U256 = 11
+        SCV_I256 = 12
+        SCV_BYTES = 13
+        SCV_STRING = 14
+        SCV_SYMBOL = 15
+        SCV_VEC = 16
+        SCV_MAP = 17
+        SCV_ADDRESS = 18
 
-    class TezosBallotType(IntEnum):
-        Yay = 0
-        Nay = 1
-        Pass = 2
+    class StellarContractIDPreimageType(IntEnum):
+        CONTRACT_ID_PREIMAGE_FROM_ADDRESS = 0
+
+    class StellarContractExecutableType(IntEnum):
+        CONTRACT_EXECUTABLE_WASM = 0
+
+    class StellarSorobanAuthorizedFunctionType(IntEnum):
+        SOROBAN_AUTHORIZED_FUNCTION_TYPE_CONTRACT_FN = 0
+        SOROBAN_AUTHORIZED_FUNCTION_TYPE_CREATE_CONTRACT_V2_HOST_FN = 2
+
+    class StellarHostFunctionType(IntEnum):
+        HOST_FUNCTION_TYPE_INVOKE_CONTRACT = 0
+        HOST_FUNCTION_TYPE_CREATE_CONTRACT_V2 = 3
+
+    class StellarSorobanCredentialsType(IntEnum):
+        SOROBAN_CREDENTIALS_SOURCE_ACCOUNT = 0
+        SOROBAN_CREDENTIALS_ADDRESS_V2 = 2
+        SOROBAN_CREDENTIALS_ADDRESS_WITH_DELEGATES = 3
+
+    class StellarSorobanAuthorizationEnvelopeType(IntEnum):
+        ENVELOPE_TYPE_SOROBAN_AUTHORIZATION_WITH_ADDRESS = 10
 
     class ThpMessageType(IntEnum):
         Cancel = 20
@@ -377,10 +459,14 @@ if TYPE_CHECKING:
 
     class TronRawContractType(IntEnum):
         TransferContract = 1
+        VoteWitnessContract = 4
+        WithdrawBalanceContract = 13
         TriggerSmartContract = 31
         FreezeBalanceV2Contract = 54
         UnfreezeBalanceV2Contract = 55
         WithdrawExpireUnfreezeContract = 56
+        DelegateResourceContract = 57
+        UnDelegateResourceContract = 58
 
     class MessageType(IntEnum):
         Initialize = 0
@@ -432,17 +518,18 @@ if TYPE_CHECKING:
         UnlockBootloader = 96
         AuthenticateDevice = 97
         AuthenticityProof = 98
+        AuthenticityProofSizes = 99
         ChangeLanguage = 990
         DataChunkRequest = 991
         DataChunkAck = 992
         SetBrightness = 993
         GetSerialNumber = 996
         SerialNumber = 997
+        GetAuthenticityProofChunk = 998
+        AuthenticityProofChunk = 999
         SetU2FCounter = 63
         GetNextU2FCounter = 80
         NextU2FCounter = 81
-        Deprecated_PassphraseStateRequest = 77
-        Deprecated_PassphraseStateAck = 78
         FirmwareErase = 6
         FirmwareUpload = 7
         FirmwareRequest = 8
@@ -491,6 +578,11 @@ if TYPE_CHECKING:
         DebugLinkGetPairingInfo = 9011
         DebugLinkPairingInfo = 9012
         DebugLinkSetLogFilter = 9013
+        DebugLinkK1N1Connected = 9014
+        DebugLinkK1N1Write = 9015
+        DebugLinkK1N1Read = 9016
+        DebugLinkK1N1Response = 9017
+        DebugLinkSetBatteryState = 9018
         EthereumGetPublicKey = 450
         EthereumPublicKey = 451
         EthereumGetAddress = 56
@@ -509,18 +601,8 @@ if TYPE_CHECKING:
         EthereumTypedDataValueAck = 468
         EthereumTypedDataSignature = 469
         EthereumSignTypedHash = 470
-        NEMGetAddress = 67
-        NEMAddress = 68
-        NEMSignTx = 69
-        NEMSignedTx = 70
-        NEMDecryptMessage = 75
-        NEMDecryptedMessage = 76
-        TezosGetAddress = 150
-        TezosAddress = 151
-        TezosSignTx = 152
-        TezosSignedTx = 153
-        TezosGetPublicKey = 154
-        TezosPublicKey = 155
+        EthereumDefinitionRequest = 471
+        EthereumDefinitionAck = 472
         StellarSignTx = 202
         StellarTxOpRequest = 203
         StellarGetAddress = 207
@@ -540,6 +622,11 @@ if TYPE_CHECKING:
         StellarPathPaymentStrictSendOp = 223
         StellarClaimClaimableBalanceOp = 225
         StellarSignedTx = 230
+        StellarInvokeHostFunctionOp = 235
+        StellarTxExtRequest = 238
+        StellarTxExt = 239
+        StellarSignSorobanAuthorization = 240
+        StellarSorobanAuthorizationSignature = 241
         CardanoGetPublicKey = 305
         CardanoPublicKey = 306
         CardanoGetAddress = 307
@@ -613,22 +700,20 @@ if TYPE_CHECKING:
         MoneroLiveRefreshStepAck = 555
         MoneroLiveRefreshFinalRequest = 556
         MoneroLiveRefreshFinalAck = 557
-        EosGetPublicKey = 600
-        EosPublicKey = 601
-        EosSignTx = 602
-        EosTxActionRequest = 603
-        EosTxActionAck = 604
-        EosSignedTx = 605
         WebAuthnListResidentCredentials = 800
         WebAuthnCredentials = 801
         WebAuthnAddResidentCredential = 802
         WebAuthnRemoveResidentCredential = 803
+        WebAuthnCredentialsAck = 804
         SolanaGetPublicKey = 900
         SolanaPublicKey = 901
         SolanaGetAddress = 902
         SolanaAddress = 903
         SolanaSignTx = 904
         SolanaTxSignature = 905
+        SolanaSignMessage = 906
+        SolanaMessageSignature = 907
+        SolanaVerifyMessage = 908
         ThpCreateNewSession = 1000
         ThpCredentialRequest = 1016
         ThpCredentialResponse = 1017
@@ -642,6 +727,8 @@ if TYPE_CHECKING:
         EvoluRegistrationRequest = 2103
         EvoluGetDelegatedIdentityKey = 2104
         EvoluDelegatedIdentityKey = 2105
+        EvoluIndexManagement = 2106
+        EvoluIndexManagementResponse = 2107
         TronGetAddress = 2200
         TronAddress = 2201
         TronSignTx = 2202
@@ -652,9 +739,23 @@ if TYPE_CHECKING:
         TronFreezeBalanceV2Contract = 2207
         TronUnfreezeBalanceV2Contract = 2208
         TronWithdrawUnfreeze = 2209
+        TronVoteWitnessContract = 2210
+        TronDelegateResourceContract = 2211
+        TronUnDelegateResourceContract = 2212
+        TronWithdrawBalance = 2213
         BenchmarkListNames = 9100
         BenchmarkNames = 9101
         BenchmarkRun = 9102
         BenchmarkResult = 9103
         TelemetryGet = 1100
         Telemetry = 1101
+        ExtAppLoad = 9200
+        ExtAppLoaded = 9201
+        ExtAppHeaderRequest = 9202
+        ExtAppHeaderAck = 9203
+        ExtAppRootPacketRequest = 9204
+        ExtAppRootPacketAck = 9205
+        ExtAppDataChunkRequest = 9206
+        ExtAppDataChunkAck = 9207
+        ExtAppMessage = 9208
+        ExtAppResponse = 9209

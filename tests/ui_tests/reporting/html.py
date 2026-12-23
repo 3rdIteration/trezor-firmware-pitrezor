@@ -1,9 +1,25 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 from __future__ import annotations
 
 import shutil
 import urllib.parse
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 from dominate import document
 from dominate.tags import a, i, img, span, table, td, th, tr
@@ -123,7 +139,7 @@ def collapsible_rows(rows, cur_dir):
 
 def diff_table(diff: Iterable[tuple[str | None, str | None]], cur_dir: Path) -> None:
     rows = list(diff)
-    has_diff = any(l != r for l, r in rows)
+    has_diff = any(left != right for left, right in rows)
 
     if (
         not has_diff or len(rows) <= _COLLAPSE_UNCHANGED_THRESHOLD

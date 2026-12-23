@@ -10,6 +10,9 @@ dist: doc clean
 doc:
 	$(PYTHON) helper-scripts/make-options-rst.py
 
+doc_check:
+	$(PYTHON) helper-scripts/make-options-rst.py --check
+
 clean: clean-build clean-pyc clean-test ## remove all build, test, coverage and Python artifacts
 
 clean-build: ## remove build artifacts
@@ -35,23 +38,22 @@ git-clean:
 	git clean -dfx -e $(EXCLUDES)
 
 style:
-	black $(STYLE_TARGETS)
-	isort $(STYLE_TARGETS)
-	autoflake -i --remove-all-unused-imports -r $(STYLE_TARGETS)
+	ruff check --fix $(STYLE_TARGETS)
+	ruff format $(STYLE_TARGETS)
 	flake8
 	make pyright
 
 style_check:
-	black --check $(STYLE_TARGETS)
-	isort --check-only $(STYLE_TARGETS)
+	ruff check $(STYLE_TARGETS)
+	ruff format --check $(STYLE_TARGETS)
 	flake8
 	make pyright
 
 style_quick_check:
-	black --check $(STYLE_TARGETS)
-	isort --check-only $(STYLE_TARGETS)
+	ruff format --check $(STYLE_TARGETS)
+	ruff check --select I $(STYLE_TARGETS)
 
-.PHONY: all build install clean style style_check git-clean clean-build clean-pyc clean-test
+.PHONY: all build install clean doc doc_check style style_check git-clean clean-build clean-pyc clean-test
 
 test:
 	pytest tests

@@ -1,28 +1,18 @@
-use crate::{
-    error,
-    translations::TR,
-    ui::{
-        button_request::ButtonRequestCode,
-        component::{
-            text::paragraphs::{Paragraph, ParagraphSource},
-            ButtonRequestExt, ComponentExt,
-        },
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow,
-        },
-        geometry::{Direction, LinearPlacement},
-    },
+use super::super::component::Button;
+use super::super::firmware::{
+    ActionBar, Header, Hint, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu,
+    VerticalMenuScreen, VerticalMenuScreenMsg,
 };
-
-use super::super::{
-    component::Button,
-    firmware::{
-        ActionBar, Header, Hint, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu,
-        VerticalMenuScreen, VerticalMenuScreenMsg,
-    },
-    theme::{self, gradient::Gradient},
-};
+use super::super::theme::gradient::Gradient;
+use super::super::theme::{self};
+use crate::micropython::Error;
+use crate::translations::TR;
+use crate::ui::button_request::ButtonRequestCode;
+use crate::ui::component::text::paragraphs::{Paragraph, ParagraphSource};
+use crate::ui::component::{ButtonRequestExt, ComponentExt};
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow};
+use crate::ui::geometry::{Direction, LinearPlacement};
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub enum ConfirmReset {
@@ -51,7 +41,7 @@ impl FlowController for ConfirmReset {
     }
 }
 
-pub fn new_confirm_reset(recovery: bool) -> Result<SwipeFlow, error::Error> {
+pub fn new_confirm_reset(recovery: bool) -> Result<SwipeFlow, Error> {
     let (title, br) = if recovery {
         (
             TR::recovery__title_recover.into(),
@@ -98,7 +88,7 @@ pub fn new_confirm_reset(recovery: bool) -> Result<SwipeFlow, error::Error> {
         _ => None,
     });
 
-    let mut res = SwipeFlow::new(&ConfirmReset::Intro)?;
+    let mut res = SwipeFlow::new(&ConfirmReset::Intro);
     res.add_page(&ConfirmReset::Intro, content_intro)?
         .add_page(&ConfirmReset::Menu, content_menu)?;
     Ok(res)

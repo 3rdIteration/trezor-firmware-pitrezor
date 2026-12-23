@@ -1,29 +1,21 @@
-use crate::{
-    error,
-    micropython::{buffer::StrBuffer, obj::Obj, util},
-    strutil::TString,
-    translations::TR,
-    ui::{
-        button_request::ButtonRequest,
-        component::{
-            swipe_detect::SwipeSettings,
-            text::paragraphs::{Paragraph, ParagraphSource, Paragraphs},
-            ButtonRequestExt, ComponentExt, Qr,
-        },
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow, SwipePage,
-        },
-        geometry::Direction,
-        layout::util::{ConfirmValueParams, ContentType, MAX_XPUBS},
-    },
-};
 use heapless::Vec;
 
-use super::super::{
-    component::{AddressDetails, Frame, PromptScreen, SwipeContent, VerticalMenu},
-    theme,
+use super::super::component::{
+    AddressDetails, Frame, Header, PromptScreen, SwipeContent, VerticalMenu,
 };
+use super::super::theme;
+use crate::micropython::buffer::StrBuffer;
+use crate::micropython::{util, Error, Obj};
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::button_request::ButtonRequest;
+use crate::ui::component::swipe_detect::SwipeSettings;
+use crate::ui::component::text::paragraphs::{Paragraph, ParagraphSource, Paragraphs};
+use crate::ui::component::{ButtonRequestExt, ComponentExt, Qr};
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow, SwipePage};
+use crate::ui::geometry::Direction;
+use crate::ui::layout::util::{ConfirmValueParams, ContentType, MAX_XPUBS};
 
 const QR_BORDER: i16 = 4;
 
@@ -86,7 +78,7 @@ pub fn new_receive(
     xpubs: Obj, // TODO: get rid of Obj
     br_code: u16,
     br_name: TString<'static>,
-) -> Result<SwipeFlow, error::Error> {
+) -> Result<SwipeFlow, Error> {
     let (content, cancel_title, cancel_content) = match content {
         ContentType::Address(address) => (
             address,
@@ -109,26 +101,29 @@ pub fn new_receive(
         extra_font: &theme::TEXT_DEMIBOLD,
     }
     .into_paragraphs();
-    let content_address =
-        Frame::left_aligned(title, SwipeContent::new(SwipePage::vertical(paragraphs)))
-            .with_menu_button()
-            .with_swipeup_footer(None)
-            .with_vertical_pages()
-            .map_to_button_msg()
-            .one_button_request(ButtonRequest::from_num(br_code, br_name))
-            // Count tap-to-confirm screen towards page count
-            .with_pages(|address_pages| address_pages + 1);
+    let content_address = Frame::with_header(
+        Header::left_aligned(title).with_menu_button(),
+        SwipeContent::new(SwipePage::vertical(paragraphs)),
+    )
+    .with_swipeup_footer(None)
+    .with_vertical_pages()
+    .map_to_button_msg()
+    .one_button_request(ButtonRequest::from_num(br_code, br_name))
+    // Count tap-to-confirm screen towards page count
+    .with_pages(|address_pages| address_pages + 1);
 
     // Tap
-    let content_tap =
-        Frame::left_aligned(title, SwipeContent::new(PromptScreen::new_tap_to_confirm()))
-            .with_footer(TR::instructions__tap_to_confirm.into(), None)
-            .with_swipe(Direction::Down, SwipeSettings::Default)
-            .map(super::util::map_to_confirm);
+    let content_tap = Frame::with_header(
+        Header::left_aligned(title),
+        SwipeContent::new(PromptScreen::new_tap_to_confirm()),
+    )
+    .with_footer(TR::instructions__tap_to_confirm.into(), None)
+    .with_swipe(Direction::Down, SwipeSettings::Default)
+    .map(super::util::map_to_confirm);
 
     // Menu
-    let content_menu = Frame::left_aligned(
-        "".into(),
+    let content_menu = Frame::with_header(
+        Header::left_aligned("".into()).with_cancel_button(),
         VerticalMenu::empty()
             .item(theme::ICON_QR_CODE, TR::address__qr_code.into())
             .item(
@@ -137,16 +132,14 @@ pub fn new_receive(
             )
             .cancel_item(cancel_title.into()),
     )
-    .with_cancel_button()
     .map(super::util::map_to_choice);
 
     // QrCode
-    let content_qr = Frame::left_aligned(
-        title,
+    let content_qr = Frame::with_header(
+        Header::left_aligned(title).with_cancel_button(),
         qr.map(|s| Qr::new(s, case_sensitive))?
             .with_border(QR_BORDER),
     )
-    .with_cancel_button()
     .map_to_button_msg();
 
     // AccountInfo
@@ -159,26 +152,26 @@ pub fn new_receive(
     let content_account = ad.map(|_| Some(FlowMsg::Cancelled));
 
     // Cancel
-    let content_cancel_info = Frame::left_aligned(
-        cancel_title.into(),
+    let content_cancel_info = Frame::with_header(
+        Header::left_aligned(cancel_title.into()).with_cancel_button(),
         SwipeContent::new(Paragraphs::new(Paragraph::new(
             &theme::TEXT_MAIN_GREY_LIGHT,
             cancel_content,
         ))),
     )
-    .with_cancel_button()
     .with_swipeup_footer(None)
     .map_to_button_msg();
 
     // CancelTap
-    let content_cancel_tap =
-        Frame::left_aligned(cancel_title.into(), PromptScreen::new_tap_to_cancel())
-            .with_cancel_button()
-            .with_footer(TR::instructions__tap_to_confirm.into(), None)
-            .with_swipe(Direction::Down, SwipeSettings::Default)
-            .map(super::util::map_to_confirm);
+    let content_cancel_tap = Frame::with_header(
+        Header::left_aligned(cancel_title.into()).with_cancel_button(),
+        PromptScreen::new_tap_to_cancel(),
+    )
+    .with_footer(TR::instructions__tap_to_confirm.into(), None)
+    .with_swipe(Direction::Down, SwipeSettings::Default)
+    .map(super::util::map_to_confirm);
 
-    let mut res = SwipeFlow::new(&Receive::Content)?;
+    let mut res = SwipeFlow::new(&Receive::Content);
     res.add_page(&Receive::Content, content_address)?
         .add_page(&Receive::Tap, content_tap)?
         .add_page(&Receive::Menu, content_menu)?

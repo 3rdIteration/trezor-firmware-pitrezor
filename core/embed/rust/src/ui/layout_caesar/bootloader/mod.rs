@@ -1,44 +1,40 @@
 use heapless::String;
-
-use crate::ui::{
-    component::{Label, LineBreaking::BreakWordsNoHyphen},
-    constant::{self, HEIGHT, SCREEN},
-    display::{self, Color, Icon},
-    geometry::{Alignment2D, Offset, Point},
-    layout::simplified::{show, ReturnToC},
-};
-
-use super::{
-    component::{
-        bl_confirm::{Confirm, ConfirmMsg},
-        ResultScreen, WelcomeScreen,
-    },
-    cshape, fonts,
-    theme::{
-        bootloader::{BLD_BG, BLD_FG, ICON_ALERT, ICON_SPINNER, ICON_SUCCESS},
-        ICON_ARM_LEFT, ICON_ARM_RIGHT, TEXT_BOLD, TEXT_NORMAL,
-    },
-    UICaesar,
-};
-
-use crate::{
-    bootloader::run,
-    ui::{display::toif::Toif, geometry::Alignment, shape, shape::render_on_display},
-};
-
 use ufmt::uwrite;
 
+mod buttons;
+mod confirm;
+mod connect;
 mod intro;
 mod menu;
+mod result;
 mod welcome;
 
-mod connect;
+use sys::time;
 
-use crate::{time::Duration, trezorhal::time, ui::ui_bootloader::BootloaderUI};
-use connect::Connect;
-use intro::Intro;
-use menu::Menu;
-use welcome::Welcome;
+use self::confirm::{Confirm, ConfirmMsg};
+use self::connect::Connect;
+use self::intro::Intro;
+use self::menu::{Menu, MenuMsg, MENU_ITEMS};
+use self::result::ResultScreen;
+use self::welcome::Welcome;
+use super::component::WelcomeScreen;
+use super::theme::bootloader::{
+    BLD_BG, BLD_FG, ICON_ALERT, ICON_ARM_LEFT, ICON_ARM_RIGHT, ICON_SPINNER, ICON_SUCCESS,
+    TEXT_BOLD, TEXT_NORMAL,
+};
+use super::{cshape, fonts, UICaesar};
+use crate::bootloader::run;
+use crate::ui::component::LineBreaking::BreakWordsNoHyphen;
+use crate::ui::component::{ComponentExt, Label};
+use crate::ui::constant::{self, HEIGHT, SCREEN};
+use crate::ui::display::toif::Toif;
+use crate::ui::display::{self, Color, Icon};
+use crate::ui::geometry::{Alignment, Alignment2D, Offset, Point};
+use crate::ui::layout::simplified::{show, ReturnToC};
+use crate::ui::shape;
+use crate::ui::shape::render_on_display;
+use crate::ui::ui_bootloader::BootloaderUI;
+use crate::ui::util::animation_disabled;
 
 pub type BootloaderString = String<128>;
 
@@ -58,6 +54,7 @@ impl UICaesar {
         bg_color: Color,
         icon: Option<(Icon, Color)>,
     ) {
+        let progress = if animation_disabled() { 0 } else { progress };
         let progress = if progress < 20 { 20 } else { progress };
 
         display::sync();
@@ -94,13 +91,13 @@ impl UICaesar {
 impl BootloaderUI for UICaesar {
     fn screen_welcome() -> (u32, u32) {
         // let the previous screen on for some time
-        time::sleep(Duration::from_millis(1500));
+        time::sleep(time::Duration::from_millis(1500));
         let mut frame = Welcome::new();
         run(&mut frame, true, true)
     }
 
     fn screen_menu(_initial_setup: bool, communication: bool) -> (u32, u32) {
-        let mut frame = Menu::new();
+        let mut frame = Menu::new(MENU_ITEMS).map(MenuMsg::from_selection);
         run(&mut frame, true, communication)
     }
 
@@ -182,15 +179,8 @@ impl BootloaderUI for UICaesar {
             TEXT_NORMAL,
         ));
 
-        let mut frame = Confirm::new(
-            BLD_BG,
-            title_str.into(),
-            message,
-            alert,
-            "INSTALL".into(),
-            false,
-        )
-        .with_info_screen("FW FINGERPRINT".into(), fingerprint);
+        let mut frame = Confirm::new(BLD_BG, title_str.into(), message, alert, "INSTALL")
+            .with_menu("Fingerprint", "FW FINGERPRINT".into(), fingerprint);
 
         let (_, res) = run(&mut frame, true, false);
         res
@@ -200,14 +190,7 @@ impl BootloaderUI for UICaesar {
         let message = Label::left_aligned("Seed and firmware will be erased!".into(), TEXT_NORMAL)
             .vertically_centered();
 
-        let mut frame = Confirm::new(
-            BLD_BG,
-            "FACTORY RESET".into(),
-            message,
-            None,
-            "RESET".into(),
-            false,
-        );
+        let mut frame = Confirm::new(BLD_BG, "FACTORY RESET".into(), message, None, "RESET");
 
         let (_, res) = run(&mut frame, true, false);
         res
@@ -220,14 +203,7 @@ impl BootloaderUI for UICaesar {
         )
         .vertically_centered();
 
-        let mut frame = Confirm::new(
-            BLD_BG,
-            "UNLOCK BOOTLOADER?".into(),
-            message,
-            None,
-            "UNLOCK".into(),
-            true,
-        );
+        let mut frame = Confirm::new(BLD_BG, "UNLOCK BOOTLOADER?".into(), message, None, "UNLOCK");
 
         let (_, res) = run(&mut frame, true, false);
         res
@@ -324,7 +300,7 @@ impl BootloaderUI for UICaesar {
         _warning: bool,
         vendor_str: Option<&str>,
         version: [u8; 4],
-        vendor_img: &'static [u8],
+        vendor_img: &[u8],
         wait: i32,
     ) {
         display::sync();

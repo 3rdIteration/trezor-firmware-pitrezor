@@ -1,10 +1,8 @@
-use crate::ui::{
-    component::{base::AttachType, Component, Event, EventCtx, SwipeDetect},
-    event::SwipeEvent,
-    flow::Swipable,
-    geometry::Rect,
-    shape::Renderer,
-};
+use crate::ui::component::{Component, Event, EventCtx, SwipeDetect};
+use crate::ui::event::SwipeEvent;
+use crate::ui::flow::Swipable;
+use crate::ui::geometry::Rect;
+use crate::ui::shape::Renderer;
 
 /// Wrapper component adding "swipe up" handling to `content`.
 pub struct SwipeUpScreen<T> {
@@ -49,8 +47,7 @@ impl<T: Swipable + Component> Component for SwipeUpScreen<T> {
             .swipe
             .event(ctx, event, self.content.get_swipe_config())
         {
-            Some(SwipeEvent::End(dir)) => {
-                ctx.set_transition_out(AttachType::Swipe(dir));
+            Some(SwipeEvent::End(_dir)) => {
                 return Some(SwipeUpScreenMsg::Swiped);
             }
             Some(e) => Event::Swipe(e),

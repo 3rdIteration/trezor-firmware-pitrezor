@@ -38,7 +38,7 @@ _Static_assert(VENDOR_HEADER_MAX_SIZE + IMAGE_HEADER_SIZE <= IMAGE_CHUNK_SIZE,
 const uint8_t BOARDLOADER_KEY_M = 2;
 const uint8_t BOARDLOADER_KEY_N = 3;
 static const uint8_t * const BOARDLOADER_KEYS[] = {
-#if !PRODUCTION
+#if BOOTLOADER_DEVEL
   (const uint8_t *)"\xdb\x99\x5f\xe2\x51\x69\xd1\x41\xca\xb9\xbb\xba\x92\xba\xa0\x1f\x9f\x2e\x1e\xce\x7d\xf4\xcb\x2a\xc0\x51\x90\xf3\x7f\xcc\x1f\x9d",
   (const uint8_t *)"\x21\x52\xf8\xd1\x9b\x79\x1d\x24\x45\x32\x42\xe1\x5f\x2e\xab\x6c\xb7\xcf\xfa\x7b\x6a\x5e\xd3\x00\x97\x96\x0e\x06\x98\x81\xdb\x12",
   (const uint8_t *)"\x22\xfc\x29\x77\x92\xf0\xb6\xff\xc0\xbf\xcf\xdb\x7e\xdb\x0c\x0a\xa1\x4e\x02\x5a\x36\x5e\xc0\xe3\x42\xe8\x6e\x38\x29\xcb\x74\xb6",
@@ -50,7 +50,7 @@ static const uint8_t * const BOARDLOADER_KEYS[] = {
 const uint8_t BOOTLOADER_KEY_M = 2;
 const uint8_t BOOTLOADER_KEY_N = 3;
 static const uint8_t * const BOOTLOADER_KEYS[] = {
-#if !PRODUCTION
+#if BOOTLOADER_DEVEL
     /*** DEVEL/QA KEYS  ***/
     (const uint8_t *)"\xd7\x59\x79\x3b\xbc\x13\xa2\x81\x9a\x82\x7c\x76\xad\xb6\xfb\xa8\xa4\x9a\xee\x00\x7f\x49\xf2\xd0\x99\x2d\x99\xb8\x25\xad\x2c\x48",
     (const uint8_t *)"\x63\x55\x69\x1c\x17\x8a\x8f\xf9\x10\x07\xa7\x47\x8a\xfb\x95\x5e\xf7\x35\x2c\x63\xe7\xb2\x57\x03\x98\x4c\xf7\x8b\x26\xe2\x1a\x56",
@@ -64,7 +64,7 @@ static const uint8_t * const BOOTLOADER_KEYS[] = {
 const uint8_t SECMON_KEY_M = 2;
 const uint8_t SECMON_KEY_N = 3;
 static const uint8_t * const SECMON_KEYS[] = {
-#if !PRODUCTION
+#if BOOTLOADER_DEVEL
   /*** DEVEL/QA KEYS  ***/
   (const uint8_t *)"\xdb\x99\x5f\xe2\x51\x69\xd1\x41\xca\xb9\xbb\xba\x92\xba\xa0\x1f\x9f\x2e\x1e\xce\x7d\xf4\xcb\x2a\xc0\x51\x90\xf3\x7f\xcc\x1f\x9d",
   (const uint8_t *)"\x21\x52\xf8\xd1\x9b\x79\x1d\x24\x45\x32\x42\xe1\x5f\x2e\xab\x6c\xb7\xcf\xfa\x7b\x6a\x5e\xd3\x00\x97\x96\x0e\x06\x98\x81\xdb\x12",
@@ -74,6 +74,17 @@ static const uint8_t * const SECMON_KEYS[] = {
 #endif
 };
 #endif
+
+static int popcount(uint32_t value) {
+  int count = 0;
+  while (value != 0) {
+    if ((value & 1) != 0) {
+      count++;
+    }
+    value >>= 1;
+  }
+  return count;
+}
 
 static secbool compute_pubkey(uint8_t sig_m, uint8_t sig_n,
                               const uint8_t *const *pub, uint8_t sigmask,
@@ -85,7 +96,7 @@ static secbool compute_pubkey(uint8_t sig_m, uint8_t sig_n,
   sigmask &= ((1 << sig_n) - 1);
 
   // remove if number of set bits in sigmask is not equal to sig_m
-  if (__builtin_popcount(sigmask) != sig_m) return secfalse;
+  if (popcount(sigmask) != sig_m) return secfalse;
 
   ed25519_public_key keys[sig_m];
   int j = 0;
@@ -263,13 +274,27 @@ secbool check_secmon_contents(const secmon_header_t *const hdr,
 
 #endif  // USE_SECMON_VERIFICATION
 
-secbool __wur read_vendor_header(const uint8_t *const data,
+// TOIF preamble: magic(4) + width(2) + height(2) + payload length(4).
+#define TOIF_PREAMBLE_SIZE 12
+
+secbool __wur read_vendor_header(const uint8_t *const data, size_t data_size,
                                  vendor_header *const vhdr) {
+  // Need at least 23 bytes to safely read all fixed-offset fields through
+  // fw_type at offset 22.
+  if (data_size < 23) return secfalse;
+
   memcpy(&vhdr->magic, data, 4);
   if (vhdr->magic != 0x565A5254) return secfalse;  // TRZV
 
   memcpy(&vhdr->hdrlen, data + 4, 4);
   if (vhdr->hdrlen > VENDOR_HEADER_MAX_SIZE) return secfalse;
+
+  // hdrlen must be large enough to hold the IMAGE_SIG_SIZE-byte signature at
+  // its tail; otherwise the offset data + hdrlen - IMAGE_SIG_SIZE underflows.
+  if (vhdr->hdrlen < IMAGE_SIG_SIZE) return secfalse;
+
+  // The full declared header must fit within the provided buffer.
+  if (data_size < vhdr->hdrlen) return secfalse;
 
   memcpy(&vhdr->expiry, data + 8, 4);
   if (vhdr->expiry != 0) return secfalse;
@@ -288,6 +313,15 @@ secbool __wur read_vendor_header(const uint8_t *const data,
     return secfalse;
   }
 
+  const uint32_t body_len = vhdr->hdrlen - IMAGE_SIG_SIZE;
+
+  // The public-key array and the vstr_len byte that follows it must all fit
+  // within the header body.
+  uint32_t vstr_len_offset = 32 + (uint32_t)vhdr->vsig_n * 32;
+  if (vstr_len_offset >= body_len) {
+    return secfalse;
+  }
+
   for (int i = 0; i < vhdr->vsig_n; i++) {
     vhdr->vpub[i] = data + 32 + i * 32;
   }
@@ -297,11 +331,38 @@ secbool __wur read_vendor_header(const uint8_t *const data,
 
   memcpy(&vhdr->vstr_len, data + 32 + vhdr->vsig_n * 32, 1);
 
+  // check that the vendor string fits within the header body
+  if ((uint32_t)vhdr->vstr_len > body_len - (vstr_len_offset + 1)) {
+    return secfalse;
+  }
+
   vhdr->vstr = (const char *)(data + 32 + vhdr->vsig_n * 32 + 1);
 
-  vhdr->vimg = data + 32 + vhdr->vsig_n * 32 + 1 + vhdr->vstr_len;
-  // align to 4 bytes
-  vhdr->vimg += (-(uintptr_t)vhdr->vimg) & 3;
+  // Vendor logo (TOIF), 4-byte aligned, immediately after the vendor string.
+  // Parse and BOUND its length here: this is the only place that knows both the
+  // header extent (hdrlen, validated against data_size above) and the payload,
+  // so no consumer has to trust the length baked into the image itself.
+  //
+  // A logo that does not fit is reported as absent rather than invalidating the
+  // whole header: it is cosmetic, a header may legitimately carry none, and
+  // vendor_header_hash does not cover it -- so this cannot change any hash or
+  // signature outcome.
+  const uint8_t *vimg = data + 32 + vhdr->vsig_n * 32 + 1 + vhdr->vstr_len;
+  vimg += (-(uintptr_t)vimg) & 3;
+  const size_t vimg_offset = (size_t)(vimg - data);
+
+  vhdr->vimg = NULL;
+  vhdr->vimg_len = 0;
+  if (vimg_offset + TOIF_PREAMBLE_SIZE <= body_len) {
+    uint32_t toif_datalen = 0;
+    memcpy(&toif_datalen, vimg + 8, sizeof(toif_datalen));
+    // Subtract rather than add, so an attacker-chosen datalen cannot overflow
+    // the comparison. The if above guarantees the right-hand side is >= 0.
+    if (toif_datalen <= body_len - vimg_offset - TOIF_PREAMBLE_SIZE) {
+      vhdr->vimg = vimg;
+      vhdr->vimg_len = TOIF_PREAMBLE_SIZE + toif_datalen;
+    }
+  }
 
   memcpy(&vhdr->sigmask, data + vhdr->hdrlen - IMAGE_SIG_SIZE, 1);
 
@@ -466,10 +527,17 @@ secbool check_firmware_header(const uint8_t *header, size_t header_size,
                               firmware_header_info_t *info) {
   // parse and check vendor header
   vendor_header vhdr;
-  if (sectrue != read_vendor_header(header, &vhdr)) {
+  if (sectrue != read_vendor_header(header, header_size, &vhdr)) {
     return secfalse;
   }
   if (sectrue != check_vendor_header_keys(&vhdr)) {
+    return secfalse;
+  }
+
+  // Ensure the image header fits within the provided buffer after the vendor
+  // header.
+  if (header_size < vhdr.hdrlen ||
+      header_size - vhdr.hdrlen < IMAGE_HEADER_SIZE) {
     return secfalse;
   }
 

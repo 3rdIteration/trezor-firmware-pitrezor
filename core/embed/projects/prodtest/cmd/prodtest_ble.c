@@ -30,7 +30,19 @@
 #include <sys/systick.h>
 #include <sys/systimer.h>
 
+#include "prodtest_ble.h"
+#include "prodtest_error_codes.h"
+
+// When set, the BLE monitoring loop (ble-monitor) is the sole consumer of BLE
+// events and handles pairing confirmation manually, so the periodic timer must
+// not drain the event queue nor auto-accept pairing requests.
+static volatile bool g_ble_monitor_active = false;
+
 void ble_timer_cb(void* context) {
+  if (g_ble_monitor_active) {
+    return;
+  }
+
   ble_event_t e = {0};
 
   bool event_received = ble_get_event(&e);
@@ -45,22 +57,32 @@ void ble_timer_cb(void* context) {
   }
 }
 
-static bool ensure_ble_init(cli_t* cli) {
-  cli_trace(cli, "Initializing the BLE...");
-  if (!ble_init()) {
-    cli_error(cli, CLI_ERROR, "Cannot initialize BLE.");
-    return false;
-  }
-
+// Starts the periodic timer that drains BLE events and auto-accepts pairing.
+// Idempotent.
+static bool ble_timer_start(void) {
   static systimer_t* timer = NULL;
 
   if (timer == NULL) {
     timer = systimer_create(ble_timer_cb, NULL);
     if (timer == NULL) {
-      cli_error(cli, CLI_ERROR, "Cannot create timer.");
       return false;
     }
     systimer_set_periodic(timer, 10);
+  }
+
+  return true;
+}
+
+static bool ensure_ble_init(cli_t* cli) {
+  cli_trace(cli, "Initializing the BLE...");
+  if (!ble_init()) {
+    cli_error(cli, PRODTEST_ERR_BLE_INIT, "Cannot initialize BLE.");
+    return false;
+  }
+
+  if (!ble_timer_start()) {
+    cli_error(cli, PRODTEST_ERR_BLE_TIMER_CREATE, "Cannot create timer.");
+    return false;
   }
 
   return true;
@@ -83,7 +105,8 @@ static void prodtest_ble_adv_start(cli_t* cli) {
 
   ble_set_static_mac(true);
   if (!ble_enter_pairing_mode((const uint8_t*)name, name_len)) {
-    cli_error(cli, CLI_ERROR, "Could not start advertising.");
+    cli_error(cli, PRODTEST_ERR_BLE_ENTER_PAIRING_MODE,
+              "Could not start advertising.");
     return;
   }
 
@@ -101,7 +124,8 @@ static void prodtest_ble_adv_start(cli_t* cli) {
   }
 
   if (!result) {
-    cli_error(cli, CLI_ERROR, "Could not start advertising.");
+    cli_error(cli, PRODTEST_ERR_BLE_ADV_START_TIMEOUT,
+              "Could not start advertising.");
     return;
   }
 
@@ -120,7 +144,7 @@ static void prodtest_ble_adv_stop(cli_t* cli) {
   }
 
   if (!ble_switch_off()) {
-    cli_error(cli, CLI_ERROR, "Could not stop advertising.");
+    cli_error(cli, PRODTEST_ERR_BLE_SWITCH_OFF, "Could not stop advertising.");
     return;
   }
 
@@ -138,7 +162,8 @@ static void prodtest_ble_adv_stop(cli_t* cli) {
   }
 
   if (!result) {
-    cli_error(cli, CLI_ERROR, "Could not stop advertising.");
+    cli_error(cli, PRODTEST_ERR_BLE_ADV_STOP_TIMEOUT,
+              "Could not stop advertising.");
     return;
   }
 
@@ -159,7 +184,7 @@ static void prodtest_ble_info(cli_t* cli) {
   bt_le_addr_t mac = {0};
 
   if (!ble_get_mac(&mac)) {
-    cli_error(cli, CLI_ERROR, "Could not read MAC.");
+    cli_error(cli, PRODTEST_ERR_BLE_MAC_READ, "Could not read MAC.");
     return;
   }
 
@@ -199,7 +224,7 @@ static void prodtest_ble_erase_bonds_cmd(cli_t* cli) {
   ble_get_state(&state);
 
   if (!state.state_known) {
-    cli_error(cli, CLI_ERROR, "BLE state unknown.");
+    cli_error(cli, PRODTEST_ERR_BLE_STATE_UNKNOWN, "BLE state unknown.");
   }
 
   if (state.peer_count == 0) {
@@ -208,7 +233,7 @@ static void prodtest_ble_erase_bonds_cmd(cli_t* cli) {
   }
 
   if (!prodtest_ble_erase_bonds(cli)) {
-    cli_error(cli, CLI_ERROR, "Could not erase bonds.");
+    cli_error(cli, PRODTEST_ERR_BLE_BONDS_ERASE, "Could not erase bonds.");
   }
 
   cli_trace(cli, "Erased %d bonds.", state.peer_count);
@@ -249,7 +274,7 @@ static void prodtest_ble_unpair(cli_t* cli) {
   uint32_t index;
 
   if (!cli_arg_uint32(cli, "index", &index)) {
-    cli_error(cli, CLI_ERROR, "Invalid index.");
+    cli_error(cli, PRODTEST_ERR_BLE_UNPAIR_INDEX_PARSE, "Invalid index.");
     return;
   }
 
@@ -261,17 +286,188 @@ static void prodtest_ble_unpair(cli_t* cli) {
   uint8_t cnt = ble_get_bond_list(bonds, BLE_MAX_BONDS);
 
   if (index > cnt || index < 1) {
-    cli_error(cli, CLI_ERROR, "Invalid index.");
+    cli_error(cli, PRODTEST_ERR_BLE_UNPAIR_INDEX_RANGE, "Invalid index.");
     return;
   }
 
   bt_le_addr_t* addr = &bonds[index - 1];
   if (!ble_unpair(addr)) {
-    cli_error(cli, CLI_ERROR, "Could not unpair.");
+    cli_error(cli, PRODTEST_ERR_BLE_UNPAIR, "Could not unpair.");
     return;
   }
 
   cli_trace(cli, "Unpaired.");
+  cli_ok(cli, "");
+}
+
+// Blocks until the operator sends 'y'/'n' (case-insensitive) over the CLI or
+// the command is aborted. Returns true on confirmation, false on rejection or
+// abort.
+static bool prodtest_ble_wait_confirmation(cli_t* cli) {
+  while (!cli_aborted(cli)) {
+    char ch = 0;
+    if (cli->read(cli->callback_context, &ch, 1) == 1) {
+      if (ch == 'y' || ch == 'Y') {
+        return true;
+      }
+      if (ch == 'n' || ch == 'N') {
+        return false;
+      }
+    }
+  }
+
+  return false;
+}
+
+// Applies the requested advertising mode and traces the outcome.
+static void prodtest_ble_apply_mode(cli_t* cli, ble_mode_t mode,
+                                    const uint8_t* name, size_t name_len) {
+  switch (mode) {
+    case BLE_MODE_PAIRING:
+      cli_trace(cli, ble_enter_pairing_mode(name, name_len)
+                         ? "Pairing mode."
+                         : "Could not enter pairing mode.");
+      break;
+
+    case BLE_MODE_CONNECTABLE:
+      cli_trace(cli, ble_switch_on() ? "Connectable mode."
+                                     : "Could not enter connectable mode.");
+      break;
+
+    case BLE_MODE_OFF:
+    default:
+      cli_trace(cli, ble_switch_off() ? "Advertising off."
+                                      : "Could not switch off advertising.");
+      break;
+  }
+}
+
+static void prodtest_ble_monitor(cli_t* cli) {
+  const char* name = cli_arg(cli, "name");
+
+  if (cli_arg_count(cli) > 1) {
+    cli_error_arg_count(cli);
+    return;
+  }
+
+  if (strlen(name) == 0) {
+    name = "Trezor BLE";
+  }
+
+  if (!ensure_ble_init(cli)) {
+    return;
+  }
+
+  uint16_t name_len =
+      strlen(name) > BLE_ADV_NAME_LEN ? BLE_ADV_NAME_LEN : strlen(name);
+
+  ble_set_static_mac(true);
+  if (!ble_enter_pairing_mode((const uint8_t*)name, name_len)) {
+    cli_error(cli, PRODTEST_ERR_BLE_MONITOR_ENTER_PAIRING_MODE,
+              "Could not start advertising.");
+    return;
+  }
+
+  // Take over event handling from the periodic timer so pairing requests are
+  // confirmed manually instead of being auto-accepted.
+  g_ble_monitor_active = true;
+
+  char adv_name[BLE_ADV_NAME_LEN + 1] = {0};
+  ble_get_advertising_name(adv_name, sizeof(adv_name));
+
+  // Mode advertising is (re)started with; starts in pairing mode (above).
+  ble_mode_t mode = BLE_MODE_PAIRING;
+
+  cli_trace(cli, "Advertising as '%s'.", adv_name);
+  cli_trace(cli, "Monitoring BLE events. Controls:");
+  cli_trace(cli,
+            "  p = pairing mode, c = connectable mode, o = advertising off");
+  cli_trace(cli, "  CTRL+C = stop");
+
+  while (!cli_aborted(cli)) {
+    // Handle operator mode-change commands.
+    char ch = 0;
+    if (cli->read(cli->callback_context, &ch, 1) == 1) {
+      switch (ch) {
+        case 'p':
+        case 'P':
+          mode = BLE_MODE_PAIRING;
+          prodtest_ble_apply_mode(cli, mode, (const uint8_t*)name, name_len);
+          break;
+        case 'c':
+        case 'C':
+          mode = BLE_MODE_CONNECTABLE;
+          prodtest_ble_apply_mode(cli, mode, (const uint8_t*)name, name_len);
+          break;
+        case 'o':
+        case 'O':
+          mode = BLE_MODE_OFF;
+          prodtest_ble_apply_mode(cli, mode, (const uint8_t*)name, name_len);
+          break;
+        default:
+          break;
+      }
+    }
+
+    ble_event_t e = {0};
+    if (!ble_get_event(&e)) {
+      continue;
+    }
+
+    switch (e.type) {
+      case BLE_CONNECTED:
+        cli_trace(cli, "Connected.");
+        break;
+
+      case BLE_DISCONNECTED:
+        cli_trace(cli, "Disconnected.");
+        // Advertising stops on disconnect, restart it in the selected mode.
+        if (mode != BLE_MODE_OFF) {
+          prodtest_ble_apply_mode(cli, mode, (const uint8_t*)name, name_len);
+        }
+        break;
+
+      case BLE_CONNECTION_CHANGED:
+        cli_trace(cli, "Connection changed.");
+        break;
+
+      case BLE_PAIRING_REQUEST:
+        cli_trace(cli, "Pairing requested, code: %.*s", BLE_PAIRING_CODE_LEN,
+                  (const char*)e.data);
+        cli_trace(cli, "Confirm pairing? [y/n]");
+
+        if (prodtest_ble_wait_confirmation(cli)) {
+          ble_allow_pairing(e.data);
+          cli_trace(cli, "Pairing confirmed.");
+        } else if (!cli_aborted(cli)) {
+          ble_reject_pairing();
+          cli_trace(cli, "Pairing rejected.");
+        }
+        break;
+
+      case BLE_PAIRING_COMPLETED:
+        cli_trace(cli, "Pairing completed.");
+        break;
+
+      case BLE_PAIRING_CANCELLED:
+        cli_trace(cli, "Pairing cancelled.");
+        break;
+
+      case BLE_PAIRING_NOT_NEEDED:
+        cli_trace(cli, "Pairing not needed.");
+        break;
+
+      default:
+        break;
+    }
+  }
+
+  g_ble_monitor_active = false;
+
+  // Stop advertising and disconnect.
+  ble_switch_off();
+
+  cli_trace(cli, "Monitoring stopped.");
   cli_ok(cli, "");
 }
 
@@ -281,6 +477,7 @@ static void prodtest_ble_radio_test_cmd(cli_t* cli) {
     return;
   }
 
+#ifndef TREZOR_EMULATOR
   // Deinitialize BLE module
   ble_deinit();
 
@@ -331,7 +528,7 @@ static void prodtest_ble_radio_test_cmd(cli_t* cli) {
 
   // Initialize UART
   if (HAL_UART_Init(&huart) != HAL_OK) {
-    cli_error(cli, CLI_ERROR, "Could not initialize UART.");
+    cli_error(cli, PRODTEST_ERR_BLE_UART_INIT, "Could not initialize UART.");
     return;
   }
 
@@ -361,6 +558,7 @@ static void prodtest_ble_radio_test_cmd(cli_t* cli) {
   HAL_UART_DeInit(&huart);
   __HAL_RCC_USART3_CLK_DISABLE();
   ble_init();  // Reinitialize BLE module
+#endif         // TREZOR_EMULATOR
 
   cli_ok(cli, "");
 }
@@ -375,6 +573,7 @@ void prodtest_ble_direct_test_mode_cmd(cli_t* cli) {
     return;
   }
 
+#ifndef TREZOR_EMULATOR
   uint8_t cmd_line_byte;
 
   // Reset NRF
@@ -398,6 +597,8 @@ void prodtest_ble_direct_test_mode_cmd(cli_t* cli) {
   }
 
   nrf_set_dtm_mode(false, NULL);
+
+#endif  // TREZOR_EMULATOR
 
   cli_ok(cli, "");
 }
@@ -444,6 +645,13 @@ PRODTEST_CLI_CMD(
   .func = prodtest_ble_unpair,
   .info = "Unpair device on given index. Use ble-get-bonds to get the index",
   .args = "<index>"
+);
+
+PRODTEST_CLI_CMD(
+  .name = "ble-monitor",
+  .func = prodtest_ble_monitor,
+  .info = "Advertise and monitor BLE events (connect/disconnect/pairing), confirming pairing requests interactively. Press CTRL+C to stop",
+  .args = "[<name>]"
 );
 
 

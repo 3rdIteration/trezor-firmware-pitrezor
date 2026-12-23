@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING
 
 import trezorui_api
-from trezor import TR
+from trezor import TR, utils
 from trezor.enums import ButtonRequestType, RecoveryType
 
 from apps.common import backup_types
@@ -16,15 +16,16 @@ INFO = trezorui_api.INFO  # global_import_cache
 SUCCESS_SCREEN_TIMEOUT_MS = 2000
 
 if TYPE_CHECKING:
+    from trezor.messages import BackupMethod
+
     from apps.management.recovery_device.layout import RemainingSharesInfo
 
 
 async def request_word_count(recovery_type: RecoveryType) -> int:
-    count = await interact(
-        trezorui_api.select_word_count(recovery_type=recovery_type),
-        "recovery_word_count",
-        ButtonRequestType.MnemonicWordCount,
-    )
+    with trezorui_api.select_word_count(recovery_type=recovery_type) as layout:
+        count = await interact(
+            layout, "recovery_word_count", ButtonRequestType.MnemonicWordCount
+        )
     assert isinstance(count, (int, str))
     return int(count)
 
@@ -38,20 +39,20 @@ async def request_word(
 ) -> str:
     prompt = TR.recovery__word_x_of_y_template.format(word_index + 1, word_count)
     if is_slip39:
-        keyboard = trezorui_api.request_slip39(
+        ctx = trezorui_api.request_slip39(
             prompt=prompt, prefill_word=prefill_word, can_go_back=True
         )
     else:
-        keyboard = trezorui_api.request_bip39(
+        ctx = trezorui_api.request_bip39(
             prompt=prompt, prefill_word=prefill_word, can_go_back=True
         )
 
-    word: str = await interact(
-        keyboard,
-        "mnemonic" if send_button_request else None,
-        ButtonRequestType.MnemonicInput,
-    )
-    return word
+    with ctx as obj:
+        return await interact(
+            obj,
+            "mnemonic" if send_button_request else None,
+            ButtonRequestType.MnemonicInput,
+        )
 
 
 def format_remaining_shares_info(
@@ -90,18 +91,15 @@ def format_remaining_shares_info(
 
 
 async def show_group_share_success(share_index: int, group_index: int) -> None:
-    await raise_if_not_confirmed(
-        trezorui_api.show_group_share_success(
-            lines=[
-                f"{TR.recovery__share_from_group_entered_template.format(share_index + 1, group_index + 1)}",
-                "",
-                "",
-                "",
-            ],
-        ),
-        "share_success",
-        ButtonRequestType.Other,
-    )
+    with trezorui_api.show_group_share_success(
+        lines=[
+            f"{TR.recovery__share_from_group_entered_template.format(share_index + 1, group_index + 1)}",
+            "",
+            "",
+            "",
+        ],
+    ) as layout:
+        await raise_if_not_confirmed(layout, "share_success", ButtonRequestType.Other)
 
 
 async def continue_recovery(
@@ -112,24 +110,25 @@ async def continue_recovery(
     show_instructions: bool = False,
     remaining_shares_info: "RemainingSharesInfo | None" = None,
 ) -> bool:
-    result = await interact(
-        trezorui_api.continue_recovery_homepage(
-            text=text,
-            subtext=subtext,
-            button=None,
-            recovery_type=recovery_type,
-            show_instructions=show_instructions,
-            remaining_shares=(
-                format_remaining_shares_info(remaining_shares_info)
-                if remaining_shares_info
-                else None
-            ),
+    with trezorui_api.continue_recovery_homepage(
+        text=text,
+        subtext=subtext,
+        button=None,
+        recovery_type=recovery_type,
+        show_instructions=show_instructions,
+        remaining_shares=(
+            format_remaining_shares_info(remaining_shares_info)
+            if remaining_shares_info
+            else None
         ),
-        None,
-        ButtonRequestType.Other,
-        raise_on_cancel=None,
-    )
-    return result is CONFIRMED
+    ) as layout:
+        result = await interact(
+            layout,
+            None,
+            ButtonRequestType.Other,
+            raise_on_cancel=None,
+        )
+        return result is CONFIRMED
 
 
 async def show_invalid_mnemonic(word_count: int) -> None:
@@ -149,7 +148,7 @@ async def show_invalid_mnemonic(word_count: int) -> None:
 async def show_identifier_mismatch() -> None:
     await show_recovery_warning(
         "warning_mismatched_share",
-        f"{TR.recovery__share_does_not_match}. {TR.recovery__share_from_another_multi_share_backup}",
+        f"{TR.recovery__share_does_not_match} {TR.recovery__share_from_another_multi_share_backup}",
         button=TR.buttons__try_again,
     )
 
@@ -162,7 +161,7 @@ async def show_already_added() -> None:
     )
 
 
-async def show_group_thresholod() -> None:
+async def show_group_threshold() -> None:
     await show_recovery_warning(
         "warning_group_threshold",
         f"{TR.recovery__group_threshold_reached} {TR.recovery__enter_share_from_diff_group}",
@@ -176,18 +175,15 @@ async def show_recovery_warning(
     button: str | None = None,
     br_code: ButtonRequestType = ButtonRequestType.Warning,
 ) -> None:
-    await raise_if_not_confirmed(
-        trezorui_api.show_warning(
-            title=subheader or TR.words__important,
-            value=content or "",
-            button=button or TR.buttons__continue,
-            description="",
-            danger=True,
-            allow_cancel=False,
-        ),
-        br_name,
-        br_code,
-    )
+    with trezorui_api.show_warning(
+        title=subheader or TR.words__important,
+        value=content or "",
+        button=button or TR.buttons__continue,
+        description="",
+        danger=True,
+        allow_cancel=False,
+    ) as layout:
+        await raise_if_not_confirmed(layout, br_name, br_code)
 
 
 async def show_dry_run_result(result: bool, is_slip39: bool) -> None:
@@ -215,3 +211,18 @@ async def show_dry_run_result(result: bool, is_slip39: bool) -> None:
             subheader="",
             button=TR.buttons__try_again,
         )
+
+
+if utils.USE_K1N1:
+
+    async def choose_method(title: str, description: str) -> BackupMethod:
+        import trezorui_api
+        from trezor.enums import BackupMethod
+
+        with trezorui_api.select_word(
+            title=title,
+            description=description,
+            words=(TR.backup__type_k1n1, TR.backup__type_wordlist, ""),
+        ) as layout:
+            index = await interact(layout, br_name="choose_method")
+        return (BackupMethod.K1N1, BackupMethod.Display)[index]

@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -50,16 +50,24 @@
 # 9. Scroll down to the bottom and look at the "signatures" section. The Trezor should generate the same signature
 #
 
-from base64 import b64encode
+import json
+from base64 import b64decode, b64encode
 
 import pytest
+from stellar_sdk import Asset, Keypair, TransactionEnvelope
+from stellar_sdk import auth as stellar_auth
+from stellar_sdk import xdr as stellar_xdr
 
 from trezorlib import btc, messages, misc, protobuf, stellar
 from trezorlib.debuglink import DebugSession as Session
 from trezorlib.exceptions import TrezorFailure
+from trezorlib.stellar_sdk_helpers import (
+    from_authorization_entry,
+    from_envelope,
+)
 from trezorlib.tools import parse_path
 
-from ...common import parametrize_using_common_fixtures
+from ...common import COMMON_FIXTURES_DIR, parametrize_using_common_fixtures
 from ...input_flows import InputFlowShowAddressQRCode
 from ..payment_req import (
     CoinPurchaseMemo,
@@ -71,13 +79,30 @@ from ..payment_req import (
 pytestmark = [pytest.mark.altcoin, pytest.mark.stellar]
 
 
+def parse_asset_hints(parameters):
+    """The fixture's asset hints as SDK objects (SEP-11: `native` or CODE:ISSUER)."""
+
+    return [
+        Asset.native() if hint == "native" else Asset(*hint.split(":"))
+        for hint in parameters.get("asset_hints", ())
+    ]
+
+
 def parameters_to_proto(session, parameters):
     tx_data = parameters["tx"]
     ops_data = parameters["operations"]
+    ext_data = parameters.get("ext")
 
     tx_data["address_n"] = parse_path(parameters["address_n"])
     tx_data["network_passphrase"] = parameters["network_passphrase"]
     tx_data["num_operations"] = len(ops_data)
+
+    if ext_data:
+        soroban_data_hex = ext_data.get("soroban_data")
+        soroban_data = bytes.fromhex(soroban_data_hex) if soroban_data_hex else None
+        ext = messages.StellarTxExt(v=ext_data["v"], soroban_data=soroban_data)
+    else:
+        ext = messages.StellarTxExt(v=0)
 
     if parameters.get("payment_request"):
         purchase_memo = CoinPurchaseMemo(
@@ -100,7 +125,6 @@ def parameters_to_proto(session, parameters):
         memos = [purchase_memo, refund_memo, text_details_memo]
         nonce = misc.get_nonce(session)
         payment_request = make_payment_request(
-            session,
             recipient_name="trezor.io",
             slip44=148,
             outputs=[
@@ -126,18 +150,39 @@ def parameters_to_proto(session, parameters):
     if payment_request:
         tx.payment_req = payment_request
     operations = [make_op(op) for op in ops_data]
-    return tx, operations
+    return tx, operations, ext
 
 
 @parametrize_using_common_fixtures("stellar/sign_tx.json")
 def test_sign_tx(session: Session, parameters, result):
-    tx, operations = parameters_to_proto(session, parameters)
+    tx, operations, ext = parameters_to_proto(session, parameters)
+
+    # check fixture consistency
+    envelope = TransactionEnvelope.from_xdr(
+        parameters["xdr"], parameters["network_passphrase"]
+    )
+    tx_parsed, operations_parsed, ext_parsed = from_envelope(
+        envelope, asset_hints=parse_asset_hints(parameters)
+    )
+    tx_parsed.address_n = parse_path(parameters["address_n"])
+    # payment requests are not encoded in XDR
+    tx_parsed.payment_req = tx.payment_req
+
+    assert tx == tx_parsed
+    for op, op_parsed in zip(operations, operations_parsed, strict=True):
+        assert op == op_parsed
+    assert ext == ext_parsed
 
     if "signature" in result:
+        pubkey = bytes.fromhex(result["public_key"])
+        keypair = Keypair.from_raw_ed25519_public_key(pubkey)
+        keypair.verify(envelope.hash(), b64decode(result["signature"]))
+
         response = stellar.sign_tx(
             session,
             tx,
             operations,
+            ext,
             tx.address_n,
             tx.network_passphrase,
         )
@@ -146,26 +191,97 @@ def test_sign_tx(session: Session, parameters, result):
     elif "error_message" in result:
         with pytest.raises(TrezorFailure, match=result["error_message"]):
             stellar.sign_tx(
-                session, tx, operations, tx.address_n, tx.network_passphrase
+                session,
+                tx,
+                operations,
+                ext,
+                tx.address_n,
+                tx.network_passphrase,
             )
     else:
         assert False, "Invalid expected result"
 
 
-@parametrize_using_common_fixtures("stellar/sign_tx.json")
-@pytest.mark.skipif(not stellar.HAVE_STELLAR_SDK, reason="requires Stellar SDK")
-def test_xdr(session: Session, parameters, result):
-    from stellar_sdk import TransactionEnvelope
+@pytest.mark.models("core")
+def test_sign_tx_asset_hint_mismatch(session: Session):
+    """A hint that does not derive to the invoked contract is ignored.
 
-    envelope = TransactionEnvelope.from_xdr(
-        parameters["xdr"], parameters["network_passphrase"]
+    trezorlib never produces such a hint (it only attaches self-derived
+    matches), so forge one directly in the protobuf of a valid fixture.
+    """
+    fixtures = json.loads(
+        (COMMON_FIXTURES_DIR / "stellar" / "sign_tx.json").read_text()
     )
-    tx, operations = stellar.from_envelope(envelope)
-    tx.address_n = parse_path(parameters["address_n"])
-    tx_expected, operations_expected = parameters_to_proto(session, parameters)
-    assert tx == tx_expected
-    for expected, actual in zip(operations_expected, operations):
-        assert expected == actual
+    parameters = next(
+        t
+        for t in fixtures["tests"]
+        if t["name"] == "StellarInvokeHostFunction-sac-transfer"
+    )["parameters"]
+    tx, operations, ext = parameters_to_proto(session, parameters)
+
+    hint = operations[0].function.invoke_contract.asset_hint
+    assert hint is not None
+    hint.code = "USDX"
+
+    stellar.sign_tx(
+        session,
+        tx,
+        operations,
+        ext,
+        tx.address_n,
+        tx.network_passphrase,
+    )
+
+
+@pytest.mark.models("core")
+@parametrize_using_common_fixtures("stellar/sign_soroban_authorization.json")
+def test_sign_soroban_authorization(session: Session, parameters, result):
+    authorization = protobuf.dict_to_proto(
+        messages.StellarSorobanAuthorizationWithAddress, parameters["authorization"]
+    )
+
+    # check fixture consistency
+    entry = stellar_xdr.SorobanAuthorizationEntry.from_xdr(parameters["xdr"])
+    assert (
+        from_authorization_entry(
+            entry,
+            parameters["network_passphrase"],
+            asset_hints=parse_asset_hints(parameters),
+        )
+        == authorization
+    )
+
+    if "signature" in result:
+        assert entry.credentials.address_v2 is not None
+        payload = stellar_auth.authorization_payload_hash(
+            stellar_auth.build_authorization_preimage(
+                entry,
+                valid_until_ledger_sequence=entry.credentials.address_v2.signature_expiration_ledger.uint32,
+                network_passphrase=parameters["network_passphrase"],
+            )
+        )
+        pubkey = bytes.fromhex(result["public_key"])
+        keypair = Keypair.from_raw_ed25519_public_key(pubkey)
+        keypair.verify(payload, b64decode(result["signature"]))
+
+        response = stellar.sign_soroban_authorization(
+            session,
+            parse_path(parameters["address_n"]),
+            parameters["network_passphrase"],
+            authorization,
+        )
+        assert response.public_key.hex() == result["public_key"]
+        assert b64encode(response.signature).decode() == result["signature"]
+    elif "error_message" in result:
+        with pytest.raises(TrezorFailure, match=result["error_message"]):
+            stellar.sign_soroban_authorization(
+                session,
+                parse_path(parameters["address_n"]),
+                parameters["network_passphrase"],
+                authorization,
+            )
+    else:
+        assert False, "Invalid expected result"
 
 
 @parametrize_using_common_fixtures("stellar/get_address.json")

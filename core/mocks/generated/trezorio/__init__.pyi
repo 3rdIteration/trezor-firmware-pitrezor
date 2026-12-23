@@ -3,37 +3,26 @@ from buffer_types import *
 
 
 # upymod/modtrezorio/modtrezorio-ipc.h
-def ipc_send(remote: int, fn: int, data: AnyBytes) -> None:
+def ipc_send(
+    remote: int,
+    service: int,
+    message_id: int,
+    data: AnyBytes,
+) -> None:
     """
     Sends an IPC message to the specified remote task.
     """
 
 
 # upymod/modtrezorio/modtrezorio-ipc.h
-class IpcMessage:
+class IpcMessage(NamedTuple):
     """
     IPC message structure.
     """
-
-    def fn(self) -> int:
-        """
-        Returns the function number.
-        """
-
-    def remote(self) -> int:
-        """
-        Returns the remote task ID.
-        """
-
-    def free(self) -> None:
-        """
-        Frees the IPC message resources.
-        """
-
-    def data(self) -> bytes:
-        """
-        Returns the IPC message data as bytes.
-        """
+    remote: int
+    service: int
+    message_id: int
+    data: AnyBytes
 
 
 # upymod/modtrezorio/modtrezorio-poll.h
@@ -77,11 +66,6 @@ class USBIF:
         Sends message using USB interface.
         """
 
-    def write_blocking(self, msg: AnyBytes, timeout_ms: int) -> int:
-        """
-        Sends message using USB interface.
-        """
-
     def read(self, buf: bytearray, offset: int = 0) -> int:
         """
         Reads message using USB interface
@@ -113,7 +97,18 @@ class USB:
         """
         Cleans up the USB stack.
         """
-from . import fatfs, haptic, sdcard, ble, pm, rgb_led, ipc, app_cache
+from . import (
+    app_cache,
+    ble,
+    fatfs,
+    haptic,
+    ipc,
+    nfc,
+    pm,
+    rgb_led,
+    sdcard,
+    touch,
+)
 POLL_READ: int  # wait until interface is readable and return read data
 POLL_WRITE: int  # wait until interface is writable
 
@@ -121,6 +116,8 @@ BLE: int  # interface id of the BLE events
 BLE_EVENT: int # interface id for BLE events
 
 PM_EVENT: int  # interface id for power manager events
+
+NFC_EVENT: int  # interface id for NFC events
 
 IPC2_EVENT: int  # interface id for IPC2 events
 

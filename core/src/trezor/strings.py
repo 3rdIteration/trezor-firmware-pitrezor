@@ -1,7 +1,9 @@
 import utime
 from micropython import const
 
-_SECONDS_1970_TO_2000 = const(946684800)
+from . import TR
+
+_MAX_TIMESTAMP = const(253_402_300_799)  # 9999-12-31 23:59:59
 
 
 def format_amount(amount: int, decimals: int) -> str:
@@ -86,77 +88,88 @@ def format_plural(string: str, count: int, plurals: str) -> str:
     return string.format(count=count, plural=plural)
 
 
-def format_duration_ms(milliseconds: int, unit_plurals: dict[str, str]) -> str:
+_TIME_UNITS = (
+    (TR.plurals__days, 24 * 60 * 60 * 1000),
+    (TR.plurals__hours, 60 * 60 * 1000),
+    (TR.plurals__minutes, 60 * 1000),
+    (TR.plurals__seconds, 1000),
+    (TR.plurals__milliseconds, 1),
+)
+
+
+def _format_duration(
+    milliseconds: int,
+    units: tuple[tuple[str, int], ...] = _TIME_UNITS,
+    truncate: bool = False,
+) -> str:
+    """
+    Returns human-friendly representation of a duration given in milliseconds.
+
+    With `truncate=True` only the largest matching unit is shown, dropping all
+    decimals (e.g. 119 seconds -> "1 minute").
+
+    With `truncate=False` the duration is formatted exactly, joining all
+    non-zero components (e.g. 61 seconds -> "1 minute 1 second").
+    """
+    components: list[str] = []
+    remainder = milliseconds
+    for unit, divisor in units:
+        count, remainder = divmod(remainder, divisor)
+        if count:
+            components.append(format_plural("{count} {plural}", count, unit))
+            if truncate:
+                break
+
+    # empty components means zero duration; use the smallest unit
+    return " ".join(components) or format_plural("{count} {plural}", 0, units[-1][0])
+
+
+def format_duration_ms(milliseconds: int) -> str:
     """
     Returns human-friendly representation of a duration. Truncates all decimals.
     """
-    units: tuple[tuple[str, int], ...] = (
-        (unit_plurals["hour"], 60 * 60 * 1000),
-        (unit_plurals["minute"], 60 * 1000),
-        (unit_plurals["second"], 1000),
-    )
-    for unit, divisor in units:
-        if milliseconds >= divisor:
-            break
-    else:
-        unit = unit_plurals["millisecond"]
-        divisor = 1
-
-    return format_plural("{count} {plural}", milliseconds // divisor, unit)
+    return _format_duration(milliseconds, truncate=True)
 
 
-def format_timestamp(timestamp: int) -> str:
+def format_duration(seconds: int) -> str:
+    """
+    Returns human-friendly representation of a duration given in seconds.
+    """
+    return _format_duration(seconds * 1000, units=_TIME_UNITS[:-1])
+
+
+def format_timestamp(timestamp: int, note_sep: str = "\n") -> str:
     """
     Returns human-friendly representation of a unix timestamp (in seconds format).
     Minutes and seconds are always displayed as 2 digits.
+    A timestamp outside of 1970-01-01 00:00:00 .. 9999-12-31 23:59:59 is shown
+    as a note and the number with grouped digits, separated by `note_sep`.
     Example:
-    >>> format_timestamp_to_human(0)
+    >>> format_timestamp(0)
     '1970-01-01 00:00:00'
-    >>> format_timestamp_to_human(1616051824)
+    >>> format_timestamp(1616051824)
     '2021-03-18 07:17:04'
+    >>> format_timestamp(2069909121600)
+    'After year 9999:\\n2 069 909 121 600'
     """
-    # By doing the conversion to 2000-based epoch in Python, we take advantage of the
-    # bignum implementation, and get another 30 years out of the 32-bit mp_int_t
-    # that is used internally.
-    d = utime.gmtime2000(timestamp - _SECONDS_1970_TO_2000)
+    # `utime.gmtime1970()` returns wrong dates for negative timestamps and
+    # beyond year 65535, so limit to 4-digit years.
+    if not 0 <= timestamp <= _MAX_TIMESTAMP:
+        if timestamp < 0:
+            note = TR.words__before_year_1970
+        else:
+            note = TR.words__after_year_9999
+        sign = "-" if timestamp < 0 else ""
+        return f"{note}{note_sep}{sign}{chunkify_number(abs(timestamp))}"
+    d = utime.gmtime1970(timestamp)
     return f"{d[0]}-{d[1]:02d}-{d[2]:02d} {d[3]:02d}:{d[4]:02d}:{d[5]:02d}"
 
 
-def format_autolock_duration(auto_lock_ms: int) -> str:
-    """
-    Determine appropriate unit and count for auto-lock delay.
-    """
-    from . import TR
-
-    MS = 1000
-    MIN = MS * 60
-    HOUR = MIN * 60
-    DAY = HOUR * 24
-
-    if auto_lock_ms >= DAY:
-        auto_lock_num = auto_lock_ms // DAY
-        auto_lock_label = TR.plurals__lock_after_x_days
-    elif auto_lock_ms >= HOUR:
-        auto_lock_num = auto_lock_ms // HOUR
-        auto_lock_label = TR.plurals__lock_after_x_hours
-    elif auto_lock_ms >= MIN:
-        auto_lock_num = auto_lock_ms // MIN
-        auto_lock_label = TR.plurals__lock_after_x_minutes
-    else:
-        auto_lock_num = auto_lock_ms // MS
-        auto_lock_label = TR.plurals__lock_after_x_seconds
-
-    return format_plural("{count} {plural}", auto_lock_num, auto_lock_label)
-
-
-def trim_str(s: str, max_bytes: int) -> str:
-    """
-    Trim a string, so the result's byte size will be less or equal to `max_bytes`.
-    """
-    assert max_bytes >= 0
-    for i, char in enumerate(s):
-        char_size = len(char.encode())
-        if max_bytes < char_size:
-            return s[:i]
-        max_bytes -= char_size
-    return s
+def chunkify_number(number: int, chunk_size: int = 3) -> str:
+    # Group digits from the right in chunks of `chunk_size`, separated by spaces.
+    # e.g. 123456 => "123 456", 1234 => "1 234"
+    digits = str(number)
+    chunks = []
+    for i in range(len(digits), 0, -chunk_size):
+        chunks.append(digits[max(0, i - chunk_size) : i])
+    return " ".join(reversed(chunks))

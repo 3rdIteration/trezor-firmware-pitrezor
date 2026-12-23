@@ -17,7 +17,6 @@ mod select_word_screen;
 mod share_words;
 mod text_screen;
 mod tutorial_screen;
-mod updatable_info_screen;
 mod value_input_screen;
 mod vertical_menu;
 mod vertical_menu_screen;
@@ -31,16 +30,14 @@ pub use header::{Header, HeaderMsg};
 pub use hint::Hint;
 pub use hold_to_confirm::{HoldToConfirmAnim, HoldToConfirmMsg};
 pub use homescreen::{check_homescreen_format, Homescreen, HomescreenMsg};
-pub use keyboard::{
-    bip39::Bip39Input,
-    label::LabelInput,
-    mnemonic::{MnemonicInput, MnemonicKeyboard, MnemonicKeyboardMsg},
-    passphrase::PassphraseInput,
-    pin::{PinKeyboard, PinKeyboardMsg},
-    slip39::Slip39Input,
-    string::{StringInput, StringInputMsg, StringKeyboard, StringKeyboardMsg},
-    word_count_screen::{SelectWordCountMsg, SelectWordCountScreen},
-};
+pub use keyboard::bip39::Bip39Input;
+pub use keyboard::label::LabelInput;
+pub use keyboard::mnemonic::{MnemonicInput, MnemonicKeyboard, MnemonicKeyboardMsg};
+pub use keyboard::passphrase::PassphraseInput;
+pub use keyboard::pin::{PinKeyboard, PinKeyboardMsg};
+pub use keyboard::slip39::Slip39Input;
+pub use keyboard::string::{StringInput, StringInputMsg, StringKeyboard, StringKeyboardMsg};
+pub use keyboard::word_count_screen::{SelectWordCountMsg, SelectWordCountScreen};
 pub use progress_screen::ProgressScreen;
 pub use qr_screen::{QrMsg, QrScreen};
 pub use regulatory_screen::{RegulatoryMsg, RegulatoryScreen};
@@ -50,7 +47,6 @@ pub use text_screen::{AllowedTextContent, TextScreen, TextScreenMsg};
 pub use tutorial_screen::{
     TutorialPowerScreen, TutorialPowerScreenMsg, TutorialWelcomeScreen, TutorialWelcomeScreenMsg,
 };
-pub use updatable_info_screen::{UpdatableInfoScreen, UpdatableInfoScreenMsg};
 pub use value_input_screen::{
     DurationInput, NumberInput, ValueInput, ValueInputScreen, ValueInputScreenMsg,
 };

@@ -21,7 +21,7 @@
 
 #include <trezor_types.h>
 
-#ifdef KERNEL
+#ifdef USE_APPLETS
 
 #include <sys/systask.h>
 
@@ -30,7 +30,10 @@ typedef struct applet applet_t;
 
 /** Applet privileges */
 typedef struct {
-  bool assets_area_access;
+  // Applet is allowed to access the active framebuffer
+  secbool framebuffer_access;
+  // Applet is allowed to use any syscall
+  secbool unlimited_syscalls;
 } applet_privileges_t;
 
 /** Callback called when an applet is unloaded */
@@ -99,4 +102,14 @@ bool applet_is_alive(applet_t* applet);
  */
 applet_t* applet_active(void);
 
-#endif  // KERNEL
+/**
+ * @brief Terminates the applet task with a fatal error message
+ * @param applet Pointer to the applet to terminate.
+ * @param message Error message to display.
+ * @param file Source file where the error occurred.
+ * @param line Line number in the source file where the error occurred.
+ */
+void applet_exit_fatal(applet_t* applet, const char* message, const char* file,
+                       int line);
+
+#endif  // USE_APPLETS

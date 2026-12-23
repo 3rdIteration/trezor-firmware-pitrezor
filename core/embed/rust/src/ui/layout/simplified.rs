@@ -1,17 +1,16 @@
+use num_traits::ToPrimitive;
+
 #[cfg(feature = "button")]
 use crate::trezorhal::button::button_get_event;
+use crate::ui::component::base::AttachType;
+use crate::ui::component::{Component, Event, EventCtx, Never};
+use crate::ui::display::color::Color;
 #[cfg(feature = "button")]
 use crate::ui::event::ButtonEvent;
 #[cfg(feature = "touch")]
 use crate::ui::event::TouchEvent;
-use crate::ui::{
-    component::{base::AttachType, Component, EventCtx, Never},
-    display, CommonUI, ModelUI,
-};
-
-use crate::ui::{component::Event, display::color::Color, shape::render_on_display};
-
-use num_traits::ToPrimitive;
+use crate::ui::shape::render_on_display;
+use crate::ui::{display, CommonUI, ModelUI};
 
 pub trait ReturnToC {
     fn return_to_c(self) -> u32;
@@ -34,14 +33,7 @@ where
 
 #[cfg(feature = "button")]
 pub fn button_eval() -> Option<ButtonEvent> {
-    let event = button_get_event();
-    let (event_btn, event_type) = event?;
-    let event = ButtonEvent::new(event_type, event_btn);
-
-    if let Ok(event) = event {
-        return Some(event);
-    }
-    None
+    button_get_event().map(|(event_btn, event_type)| ButtonEvent::new(event_type, event_btn))
 }
 
 #[cfg(feature = "touch")]
@@ -104,6 +96,12 @@ pub fn show(frame: &mut impl Component<Msg = impl ReturnToC>, fading: bool) -> u
     if fading {
         ModelUI::fadein()
     };
+
+    #[cfg(all(feature = "debuglink", feature = "bootloader"))]
+    {
+        use crate::trezorhal::bootloader::debuglink_notify_layout_change;
+        debuglink_notify_layout_change();
+    }
 
     0
 }

@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2025 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -21,7 +21,7 @@ import pytest
 from .common import PIN4, Menu, close_device_menu, enter_pin, open_device_menu
 
 if TYPE_CHECKING:
-    from ...device_handler import BackgroundDeviceHandler
+    from trezorlib.testing.device_handler import BackgroundDeviceHandler
 
 # Trezor Safe 7 only
 pytestmark = [pytest.mark.models("eckhart")]

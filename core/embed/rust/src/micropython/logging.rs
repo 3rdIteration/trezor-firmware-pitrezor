@@ -1,13 +1,11 @@
-use crate::micropython::{map::Map, module::Module, obj::Obj, qstr::Qstr};
+use sys::syslog::{init_external_logging, log, LogLevel};
 
-#[cfg(feature = "dbg_console")]
-use crate::{
-    error::Error,
-    micropython::{buffer::StrBuffer, util},
-    trezorhal::syslog::{syslog_start_record, syslog_write_chunk, LogLevel},
-};
+use crate::micropython::buffer::StrBuffer;
+use crate::micropython::map::Map;
+use crate::micropython::module::Module;
+use crate::micropython::qstr::Qstr;
+use crate::micropython::{util, Error, Obj};
 
-#[cfg(feature = "dbg_console")]
 fn _log(level: LogLevel, args: &[Obj], kwargs: &Map) -> Result<Obj, Error> {
     let [module, fmt, fmt_args @ ..] = args else {
         return Err(Error::TypeError);
@@ -15,62 +13,65 @@ fn _log(level: LogLevel, args: &[Obj], kwargs: &Map) -> Result<Obj, Error> {
 
     let module_name = StrBuffer::try_from(*module)?;
 
-    if syslog_start_record(module_name.as_ref(), level) {
+    log(module_name.as_ref(), level, |writer| -> Result<(), Error> {
         if let Ok(iface_obj) = kwargs.get(Qstr::MP_QSTR_iface) {
             if iface_obj != Obj::const_none() {
                 let iface_type = iface_obj.type_().ok_or(Error::TypeError)?;
                 let iface_prefix = uformat!(len: 128, "\x1b[93m[{}]\x1b[0m ", iface_type.name());
-                syslog_write_chunk(iface_prefix.as_ref(), false);
+                let Ok(_) = writer.write(iface_prefix.as_ref()) else {
+                    // write failed -- return early, do not translate to error
+                    return Ok(());
+                };
             }
         }
 
         let msg: StrBuffer = util::modulo_format(*fmt, fmt_args)?.try_into()?;
-        syslog_write_chunk(msg.as_ref(), true);
-    }
+        let _ = writer.write(msg.as_ref()); // write failed -- doesn't matter at the end
+        Ok(())
+    })?;
 
     Ok(Obj::const_none())
 }
 
 extern "C" fn py_debug(n_args: usize, args: *const Obj, kwargs: *mut Map) -> Obj {
-    #[cfg(feature = "dbg_console")]
-    {
-        let block = |args: &[Obj], kwargs: &Map| _log(LogLevel::Debug, args, kwargs);
-        unsafe {
-            util::try_with_args_and_kwargs(n_args, args, kwargs, block);
-        }
+    let block = |args: &[Obj], kwargs: &Map| _log(LogLevel::Debug, args, kwargs);
+    unsafe {
+        util::try_with_args_and_kwargs(n_args, args, kwargs, block);
     }
     Obj::const_none()
 }
 
 extern "C" fn py_info(n_args: usize, args: *const Obj, kwargs: *mut Map) -> Obj {
-    #[cfg(feature = "dbg_console")]
-    {
-        let block = |args: &[Obj], kwargs: &Map| _log(LogLevel::Info, args, kwargs);
-        unsafe {
-            util::try_with_args_and_kwargs(n_args, args, kwargs, block);
-        }
+    let block = |args: &[Obj], kwargs: &Map| _log(LogLevel::Info, args, kwargs);
+    unsafe {
+        util::try_with_args_and_kwargs(n_args, args, kwargs, block);
     }
     Obj::const_none()
 }
 
 extern "C" fn py_warning(n_args: usize, args: *const Obj, kwargs: *mut Map) -> Obj {
-    #[cfg(feature = "dbg_console")]
-    {
-        let block = |args: &[Obj], kwargs: &Map| _log(LogLevel::Warn, args, kwargs);
-        unsafe {
-            util::try_with_args_and_kwargs(n_args, args, kwargs, block);
-        }
+    let block = |args: &[Obj], kwargs: &Map| _log(LogLevel::Warn, args, kwargs);
+    unsafe {
+        util::try_with_args_and_kwargs(n_args, args, kwargs, block);
     }
     Obj::const_none()
 }
 
 extern "C" fn py_error(n_args: usize, args: *const Obj, kwargs: *mut Map) -> Obj {
-    #[cfg(feature = "dbg_console")]
-    {
-        let block = |args: &[Obj], kwargs: &Map| _log(LogLevel::Error, args, kwargs);
-        unsafe {
-            util::try_with_args_and_kwargs(n_args, args, kwargs, block);
-        }
+    let block = |args: &[Obj], kwargs: &Map| _log(LogLevel::Error, args, kwargs);
+    unsafe {
+        util::try_with_args_and_kwargs(n_args, args, kwargs, block);
+    }
+    Obj::const_none()
+}
+
+extern "C" fn py_init() -> Obj {
+    let block = || {
+        init_external_logging();
+        Ok(())
+    };
+    unsafe {
+        util::try_or_raise(block);
     }
     Obj::const_none()
 }
@@ -97,4 +98,10 @@ pub static mp_module_trezorlog: Module = obj_module! {
     /// def error(name: str, msg: str, *args: Any, *, iface: WireInterface | None = None) -> None:
     ///     ...
     Qstr::MP_QSTR_error => obj_fn_kw!(2, py_error).as_obj(),
+
+    /// def init() -> None:
+    ///     """
+    ///     Initialize Rust logging connector.
+    ///     """
+    Qstr::MP_QSTR_init => obj_fn_0!(py_init).as_obj(),
 };

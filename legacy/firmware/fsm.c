@@ -58,8 +58,6 @@
 #include "ethereum.h"
 #include "ethereum_definitions.h"
 #include "ethereum_networks.h"
-#include "nem.h"
-#include "nem2.h"
 #include "stellar.h"
 #endif
 
@@ -453,6 +451,32 @@ void fsm_abortWorkflows(void) {
 #endif
 }
 
+// Which messages may make use of an authorization granted by DoPreauthorized.
+static bool fsm_isPreauthorizedMessage(MessageType message_type) {
+  return message_type == MessageType_MessageType_SignTx ||
+         message_type == MessageType_MessageType_GetOwnershipProof;
+}
+
+// Which messages may make use of a path unlocked by UnlockPath.
+static bool fsm_isUnlockPathMessage(MessageType message_type) {
+  return message_type == MessageType_MessageType_GetAddress ||
+         message_type == MessageType_MessageType_GetPublicKey ||
+         message_type == MessageType_MessageType_SignTx;
+}
+
+void fsm_preMsgCleanup(MessageType message_type) {
+  // Drop the authorization and the unlocked path before processing a message
+  // which they do not apply to, so that it cannot gain access to the SLIP-25
+  // account without the user's confirmation.
+  if (!fsm_isPreauthorizedMessage(message_type)) {
+    authorization_type = 0;
+  }
+
+  if (!fsm_isUnlockPathMessage(message_type)) {
+    unlock_path = 0;
+  }
+}
+
 void fsm_postMsgCleanup(MessageType message_type) {
   if (message_type != MessageType_MessageType_DoPreauthorized) {
     authorization_type = 0;
@@ -467,6 +491,23 @@ bool fsm_layoutPathWarning(void) {
   layoutDialogSwipe(&bmp_icon_warning, _("Abort"), _("Continue"), NULL,
                     _("Wrong address path"), _("for selected coin."), NULL,
                     _("Continue at your"), _("own risk!"), NULL);
+  if (!protectButton(ButtonRequestType_ButtonRequest_UnknownDerivationPath,
+                     false)) {
+    fsm_sendFailure(FailureType_Failure_ActionCancelled, NULL);
+    return false;
+  }
+  return true;
+}
+
+bool fsm_checkXpubExport(uint32_t address_n_count, const uint32_t *address_n) {
+  if (!is_xpub_export_restricted(address_n_count, address_n)) {
+    return true;
+  }
+
+  layoutDialogSwipe(&bmp_icon_warning, _("Abort"), _("Continue"), NULL,
+                    _("A quantum computer"), _("could use this key to"),
+                    _("reveal all keys"), _("derived from it."),
+                    _("Continue at own risk!"), NULL);
   if (!protectButton(ButtonRequestType_ButtonRequest_UnknownDerivationPath,
                      false)) {
     fsm_sendFailure(FailureType_Failure_ActionCancelled, NULL);
@@ -494,7 +535,6 @@ bool fsm_layoutDifferentPathsWarning(void) {
 #if !BITCOIN_ONLY
 
 #include "fsm_msg_ethereum.h"
-#include "fsm_msg_nem.h"
 #include "fsm_msg_stellar.h"
 
 #endif

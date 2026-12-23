@@ -83,6 +83,13 @@ secbool secret_key_writable(uint8_t slot);
 void secret_bhk_regenerate(void);
 
 /**
+ * @brief Resets the secret storage to a known state.
+ *
+ * Clears all secrets and keys, and prepares the storage for a new firmware run.
+ */
+void secret_reset(void);
+
+/**
  * @brief Prepares the secret storage for running the firmware.
  *
  * Provisions secrets and keys to the firmware depending on the trust level.
@@ -103,6 +110,11 @@ void secret_prepare_fw(secbool allow_run_with_secret,
  * This function is called by the boardloader.
  */
 void secret_init(void);
+
+/**
+ * @brief Erases the entire secret storage area.
+ */
+void secret_erase(void);
 
 /**
  * @brief Disables access to the data in the storage in case
@@ -130,6 +142,41 @@ secbool secret_lock(void);
  * @return sectrue if locked.
  */
 secbool secret_is_locked(void);
+
+#ifdef USE_MCU_ATTESTATION
+
+/**
+ * @brief Writes the MCU device certificate to secret storage.
+ *
+ * Encodes the certificate with a 2-byte big-endian length prefix before
+ * writing.
+ *
+ * @param cert      Pointer to the certificate data.
+ * @param cert_size Length of the certificate in bytes.
+ * @return secbool sectrue on success, secfalse otherwise.
+ */
+secbool secret_mcu_device_cert_write(const uint8_t* cert, size_t cert_size);
+
+/**
+ * @brief Returns the size of the stored MCU device certificate.
+ *
+ * @param cert_size Pointer to receive the certificate size in bytes.
+ * @return secbool sectrue on success, secfalse otherwise.
+ */
+secbool secret_mcu_device_cert_size(size_t* cert_size);
+
+/**
+ * @brief Reads the MCU device certificate from secret storage.
+ *
+ * @param cert          Buffer to receive the certificate data.
+ * @param max_cert_size Size of the buffer.
+ * @param cert_size     Pointer to receive the actual certificate size.
+ * @return secbool sectrue on success, secfalse otherwise.
+ */
+secbool secret_mcu_device_cert_read(uint8_t* cert, size_t max_cert_size,
+                                    size_t* cert_size);
+
+#endif  // USE_MCU_ATTESTATION
 
 #ifdef LOCKABLE_BOOTLOADER
 

@@ -1,6 +1,6 @@
 # Emulator
 
-> :bulb: **Hint**:
+> **Hint**:
 Using emulator as described here is useful during firmware development. If you intend to use the emulator without modifying the firmware, you might be looking for [Trezor User Env](https://github.com/trezor/trezor-user-env/tree/master).
 
 Emulator is a unix version of Core firmware that runs on your computer.
@@ -67,6 +67,19 @@ To use the "all all all" seed defined in [SLIP-14](https://github.com/satoshilab
 ./emu.py -s
 ```
 
+### Device language
+
+In debug mode, the emulator can be started with a specific device language:
+
+```sh
+./emu.py --lang=cs
+./emu.py -l cs
+```
+
+Run `./emu.py --help` to see the list of supported languages. The language is stored
+in the device storage, so it persists between runs with the same profile. Use
+`--lang=en` to reset the device to English.
+
 ### Storage and Profiles
 
 Internal Trezor's storage is emulated and stored in the `/var/tmp/trezor.flash` file by
@@ -132,7 +145,7 @@ is interpreted) but if you make C changes, you need to rebuild yourself.
 
 ### Print screen
 
-Press `p` on your keyboard to capture emulator's screen. You will find a png screenshot
+Press `s` on your keyboard to capture emulator's screen. You will find a png screenshot
 in the `src` directory.
 
 ### Disable animation

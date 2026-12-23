@@ -16,7 +16,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Sequence
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from . import messages
 from .tools import workflow
@@ -26,14 +27,21 @@ if TYPE_CHECKING:
 
 
 @workflow()
-def list_credentials(session: "Session") -> Sequence[messages.WebAuthnCredential]:
-    return session.call(
-        messages.WebAuthnListResidentCredentials(), expect=messages.WebAuthnCredentials
-    ).credentials
+def list_credentials(
+    session: Session, batch_size: int | None = 10
+) -> Sequence[messages.WebAuthnCredential]:
+    creds = []
+    msg = messages.WebAuthnListResidentCredentials(batch_size=batch_size)
+    while True:
+        resp = session.call(msg, expect=messages.WebAuthnCredentials)
+        creds.extend(resp.credentials)
+        if resp.is_done:
+            return creds
+        msg = messages.WebAuthnCredentialsAck()
 
 
 @workflow()
-def add_credential(session: "Session", credential_id: bytes) -> None:
+def add_credential(session: Session, credential_id: bytes) -> None:
     session.call(
         messages.WebAuthnAddResidentCredential(credential_id=credential_id),
         expect=messages.Success,
@@ -41,21 +49,21 @@ def add_credential(session: "Session", credential_id: bytes) -> None:
 
 
 @workflow()
-def remove_credential(session: "Session", index: int) -> None:
+def remove_credential(session: Session, index: int) -> None:
     session.call(
         messages.WebAuthnRemoveResidentCredential(index=index), expect=messages.Success
     )
 
 
 @workflow()
-def set_counter(session: "Session", u2f_counter: int) -> None:
+def set_counter(session: Session, u2f_counter: int) -> None:
     session.call(
         messages.SetU2FCounter(u2f_counter=u2f_counter), expect=messages.Success
     )
 
 
 @workflow()
-def get_next_counter(session: "Session") -> int:
+def get_next_counter(session: Session) -> int:
     return session.call(
         messages.GetNextU2FCounter(), expect=messages.NextU2FCounter
     ).u2f_counter

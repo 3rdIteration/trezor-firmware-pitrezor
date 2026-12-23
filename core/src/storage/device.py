@@ -1,3 +1,4 @@
+import utime
 from micropython import const
 from typing import TYPE_CHECKING
 
@@ -6,9 +7,9 @@ from trezor import utils
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
+    from typing import Literal
 
     from trezor.enums import BackupType, DisplayRotation
-    from typing_extensions import Literal
 
 # Namespace:
 _NAMESPACE = common.APP_DEVICE
@@ -51,6 +52,9 @@ if utils.USE_POWER_MANAGER:
 _DISABLE_BLUETOOTH        = const(0x24)  # bool (0x01 or empty)
 if not utils.BITCOIN_ONLY:
     _BINARY_MNEMONIC = const(0x25)  # bytes
+_DELEGATED_IDENTITY_KEY_ROTATION_INDEX = const(0x26)  # int
+_DISABLE_TAP_TO_WAKE      = const(0x27)  # bool (0x01 or empty)
+_APP_ROOT_PACKET_STATE = const(0x28)  # bytes
 
 
 SAFETY_CHECK_LEVEL_STRICT  : Literal[0] = const(0)
@@ -68,8 +72,10 @@ else:
     AUTOLOCK_DELAY_USB_MIN_MS = 60 * 1000  # 1 minute
 
 AUTOLOCK_DELAY_USB_DEFAULT_MS = const(10 * 60 * 1000)  # 10 minutes
-# autolock intervals larger than AUTOLOCK_DELAY_MAXIMUM cause issues in the scheduler
-AUTOLOCK_DELAY_USB_MAX_MS = const(0x2000_0000)  # ~6 days
+AUTOLOCK_DELAY_USB_MAX_MS = const(149 * 60 * 60 * 1000)  # 149 hours
+# Delays over `utime.MAX_DELTA_MS` make the scheduler raise `OverflowError`
+# in `IdleTimer.touch()`
+utils.ensure(AUTOLOCK_DELAY_USB_MAX_MS <= utime.MAX_DELTA_MS)
 
 if utils.USE_POWER_MANAGER:
     AUTODIM_DELAY_MS = 30 * 1000  # 30 seconds
@@ -101,12 +107,11 @@ def is_initialized() -> bool:
 
 def get_device_id() -> str:
     from trezorcrypto import random  # avoid pulling in trezor.crypto
-    from ubinascii import hexlify
 
     dev_id = common.get(_NAMESPACE, DEVICE_ID, public=True)
     if not dev_id:
         # _new_device_id
-        new_dev_id_str = hexlify(random.bytes(12)).decode().upper()
+        new_dev_id_str = random.bytes(12).hex().upper()
         dev_id = new_dev_id_str.encode()
         common.set(_NAMESPACE, DEVICE_ID, dev_id, public=True)
     return dev_id.decode()
@@ -249,8 +254,6 @@ def set_passphrase_enabled(enable: bool) -> None:
 
 
 def set_homescreen(homescreen: AnyBytes) -> None:
-    if len(homescreen) > utils.HOMESCREEN_MAXSIZE:
-        raise ValueError  # homescreen too large
     common.set(_NAMESPACE, _HOMESCREEN, homescreen, public=True)
 
 
@@ -492,6 +495,20 @@ def get_haptic_feedback() -> bool:
     return not common.get_bool(_NAMESPACE, _DISABLE_HAPTIC_FEEDBACK, True)
 
 
+def set_tap_to_wake(enable: bool) -> None:
+    """
+    Enable or disable tap to wake.
+    """
+    common.set_bool(_NAMESPACE, _DISABLE_TAP_TO_WAKE, not enable, True)
+
+
+def get_tap_to_wake() -> bool:
+    """
+    Get tap to wake enable, default to true if not set.
+    """
+    return not common.get_bool(_NAMESPACE, _DISABLE_TAP_TO_WAKE, True)
+
+
 def set_ble(enable: bool) -> None:
     """
     Enable or disable Bluetooth.
@@ -536,3 +553,40 @@ if utils.USE_THP:
         across reboots, unlike storage.cache.
         """
         return common.get(_NAMESPACE, THP_PAIRED_NAMES)
+
+
+def get_delegated_identity_key_rotation_index() -> int | None:
+    """
+    Get the current delegated identity key rotation index.
+    """
+    rotation_index = common.get_uint16(
+        _NAMESPACE, _DELEGATED_IDENTITY_KEY_ROTATION_INDEX
+    )
+    return rotation_index
+
+
+def set_delegated_identity_key_rotation_index(rotation_index: int) -> None:
+    """
+    Set the current delegated identity key rotation index.
+    """
+    common.set_uint16(
+        _NAMESPACE, _DELEGATED_IDENTITY_KEY_ROTATION_INDEX, rotation_index
+    )
+
+
+if utils.USE_APP_LOADING:
+
+    def set_app_root_state(state: bytes | None) -> None:
+        """
+        Set the app root state.
+        """
+        if state is None:
+            common.delete(_NAMESPACE, _APP_ROOT_PACKET_STATE)
+        else:
+            common.set(_NAMESPACE, _APP_ROOT_PACKET_STATE, state)
+
+    def get_app_root_state() -> bytes | None:
+        """
+        Get the app root state.
+        """
+        return common.get(_NAMESPACE, _APP_ROOT_PACKET_STATE)

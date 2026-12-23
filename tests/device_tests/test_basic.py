@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,9 +14,15 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
-from trezorlib import messages, models
+import pytest
+
+from trezorlib import exceptions, messages, models
+from trezorlib.client import get_client
 from trezorlib.debuglink import DebugSession as Session
 from trezorlib.debuglink import TrezorTestContext as Client
+from trezorlib.protobuf import MessageType
+
+from ..click_tests.device_menu.common import open_device_menu
 
 
 def test_capabilities(session: Session):
@@ -59,3 +65,62 @@ def test_device_id_different(client: Client):
 
     # Device ID must be fresh after every reset
     assert id1 != id2
+
+
+@pytest.mark.setup_client(uninitialized=True)
+def test_not_initialized(session: Session):
+    resp = session.call_raw(messages.GetPublicKey(address_n=[0]))
+    resp = messages.Failure.ensure_isinstance(resp)
+    expected = (
+        messages.FailureType.NotInitialized,
+        messages.FailureType.InvalidSession,
+    )
+    assert resp.code == expected[session.test_ctx.is_thp()]
+
+
+@pytest.mark.protocol("v1")
+def test_desync_v1(client: Client):
+    with client.get_session(passphrase=None) as session:
+        resp = session.call_raw(messages.Ping(message="test", button_protection=True))
+        messages.ButtonRequest.ensure_isinstance(resp)
+        session.write(messages.ButtonAck())
+        session.debug.press_no()
+        # don't read the response - simulating host disconnection
+
+    # Creating a new client fails without skipping stale responses
+    # (see https://github.com/trezor/trezor-firmware/issues/6859)
+    get_client(client.app, client.transport).ping("reconnect")
+
+
+@pytest.mark.models("eckhart")
+def test_get_features_avoids_restart(session: Session):
+    debug = session.debug
+    assert "Homescreen" == debug.read_layout().main_component()
+    open_device_menu(debug)
+    assert "DeviceMenuScreen" == debug.read_layout().main_component()
+
+    # GetFeatures doesn't restart MicroPython event loop - device menu is still open.
+    session.refresh_features()
+    assert "DeviceMenuScreen" == debug.read_layout().main_component()
+
+
+@pytest.mark.altcoin  # there's no recursive bitcoin-only message at the moment
+@pytest.mark.cardano
+@pytest.mark.models("core")
+def test_protobuf_recursion(session: Session):
+    def make_msg(depth: int) -> MessageType:
+        script_type = messages.CardanoNativeScriptType.ANY
+        script = messages.CardanoNativeScript(type=script_type)
+        for _ in range(depth - 1):
+            script = messages.CardanoNativeScript(type=script_type, scripts=[script])
+        return messages.CardanoGetNativeScriptHash(
+            script=script,
+            display_format=messages.CardanoNativeScriptHashDisplayFormat.HIDE,
+            derivation_type=messages.CardanoDerivationType.ICARUS,
+        )
+
+    with pytest.raises(exceptions.TrezorFailure, match=r"DataError"):
+        session.call(make_msg(16))
+
+    res = session.call(make_msg(15))
+    assert isinstance(res, messages.CardanoNativeScriptHash)

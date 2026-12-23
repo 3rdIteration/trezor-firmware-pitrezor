@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 from storage.cache_common import InvalidSessionError
 from trezor import log, loop, protobuf, utils, workflow
-from trezor.enums import FailureType
+from trezor.enums import FailureType, MessageType
 from trezor.messages import Failure
 
 from .context import UnexpectedMessageException, with_context
@@ -11,7 +11,8 @@ from .protocol_common import Context, Message
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
-    from typing import Any, Callable, Container
+    from collections.abc import Callable, Container
+    from typing import Any
 
     from trezor.wire import Handler, LoadedMessageType, WireInterface
 
@@ -25,27 +26,31 @@ EXPERIMENTAL_ENABLED = False
 def wrap_protobuf_load(
     buffer: AnyBytes,
     expected_type: type[LoadedMessageType],
+    is_message: bool = True,
 ) -> LoadedMessageType:
+    if __debug__ and utils.EMULATOR and utils.USE_THP:
+        log.debug(
+            __name__,
+            "Buffer to be parsed to a LoadedMessage: %s",
+            utils.hexlify_if_bytes(buffer),
+        )
+
     try:
-        if __debug__ and utils.EMULATOR and utils.USE_THP:
-            log.debug(
-                __name__,
-                "Buffer to be parsed to a LoadedMessage: %s",
-                utils.hexlify_if_bytes(buffer),
-            )
         msg = protobuf.decode(buffer, expected_type, EXPERIMENTAL_ENABLED)
-        if __debug__ and utils.EMULATOR:
-            log.debug(
-                __name__, "received message contents:\n%s", utils.dump_protobuf(msg)
-            )
-        return msg
     except Exception as e:
+        what = "message" if is_message else "protobuf"
         if __debug__:
             log.exception(__name__, e)
-        if e.args:
-            raise DataError("Failed to decode message: " + " ".join(e.args))
-        else:
-            raise DataError("Failed to decode message")
+            if e.args:
+                raise DataError(
+                    f"Failed to decode {what}: " + " ".join(str(arg) for arg in e.args)
+                )
+        raise DataError(f"Failed to decode {what}")
+
+    if __debug__ and utils.EMULATOR:
+        what = "received message contents" if is_message else "decoded protobuf"
+        log.debug(__name__, "%s:\n%s", what, utils.dump_protobuf(msg))
+    return msg
 
 
 async def handle_single_message(ctx: Context, msg: Message) -> bool:
@@ -70,11 +75,10 @@ async def handle_single_message(ctx: Context, msg: Message) -> bool:
         except Exception:
             msg_type = f"{msg.type} - unknown message type"
         if utils.USE_THP:
-            cid = utils.hexlify_if_bytes(ctx.channel_id)
             log.info(
                 __name__,
-                "(cid: %s) received message: %s",
-                cid,
+                "(cid: %04x) received message: %s",
+                ctx.channel_id,
                 msg_type,
                 iface=ctx.iface,
             )
@@ -179,7 +183,9 @@ async def handle_single_message(ctx: Context, msg: Message) -> bool:
     return msg.type in AVOID_RESTARTING_FOR
 
 
-AVOID_RESTARTING_FOR: Container[int] = ()
+# Don't restart MicroPython event loop, to lower device interaction latency.
+# Allows keeping T3W1 device menu open when `GetFeatures` is received (#6211).
+AVOID_RESTARTING_FOR: Container[int] = (MessageType.GetFeatures,)
 
 
 def failure(exc: BaseException) -> Failure:
@@ -190,9 +196,11 @@ def failure(exc: BaseException) -> Failure:
     elif isinstance(exc, InvalidSessionError):
         return Failure(code=FailureType.InvalidSession, message="Invalid session")
     else:
-        # NOTE: when receiving generic `FirmwareError` on non-debug build,
-        # change the `if __debug__` to `if True` to get the full error message.
-        if __debug__:
+        if isinstance(exc, MemoryError):
+            message = "Out of memory"
+        elif __debug__:
+            # NOTE: when receiving generic `FirmwareError` on non-debug build,
+            # change the `if __debug__` to `if True` to get the full error message.
             message = str(exc)
         else:
             message = "Firmware error"

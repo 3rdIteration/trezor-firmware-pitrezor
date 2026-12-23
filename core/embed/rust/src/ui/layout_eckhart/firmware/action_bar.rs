@@ -1,22 +1,15 @@
-use crate::{
-    strutil::TString,
-    time::Duration,
-    translations::TR,
-    ui::{
-        component::{Component, Event, EventCtx, Timeout},
-        geometry::{Alignment2D, Insets, Offset, Rect},
-        shape::{self, Renderer},
-        util::{animation_disabled, Pager},
-    },
-};
-
 #[cfg(feature = "haptic")]
-use crate::trezorhal::haptic::{self, HapticEffect};
+use io::haptic::{self, HapticEffect};
+use sys::time::Duration;
 
-use super::{
-    super::component::{Button, ButtonMsg},
-    theme, HoldToConfirmAnim,
-};
+use super::super::component::{Button, ButtonMsg};
+use super::{theme, HoldToConfirmAnim};
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::{Component, Event, EventCtx, Timeout};
+use crate::ui::geometry::{Alignment2D, Insets, Offset, Rect};
+use crate::ui::shape::{self, Renderer};
+use crate::ui::util::{animation_disabled, Pager};
 
 /// Component for control buttons in the bottom of the screen.
 pub struct ActionBar {
@@ -79,7 +72,8 @@ impl ActionBar {
     /// paginated content.
     pub fn new_single(button: Button) -> Self {
         let mut right_button = button.with_expanded_touch_area(Self::BUTTON_EXPAND_TOUCH);
-        if right_button.stylesheet() == &theme::button_default() {
+        // If the button is disabled, don't override its stylesheet.
+        if right_button.is_enabled() && right_button.stylesheet() == &theme::button_default() {
             right_button = right_button.styled(theme::firmware::button_actionbar_right_default());
         };
         if !right_button.has_gradient() {
@@ -311,7 +305,7 @@ impl ActionBar {
                 } else {
                     // Animations disabled, return confirmed
                     #[cfg(feature = "haptic")]
-                    haptic::play(HapticEffect::HoldToConfirm);
+                    let _ = haptic::play(HapticEffect::HoldToConfirm);
                     return Some(ActionBarMsg::Confirmed);
                 }
             }
@@ -325,7 +319,7 @@ impl ActionBar {
             }
             (ButtonMsg::LongPressed, true) => {
                 #[cfg(feature = "haptic")]
-                haptic::play(HapticEffect::HoldToConfirm);
+                let _ = haptic::play(HapticEffect::HoldToConfirm);
                 return Some(ActionBarMsg::Confirmed);
             }
             (ButtonMsg::Clicked, false) => {

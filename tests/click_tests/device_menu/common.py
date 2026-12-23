@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2025 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,18 +14,17 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from collections.abc import Callable
 from enum import Enum, auto
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 from trezorlib.messages import BackupAvailability
-
-from ... import translations as TR
+from trezorlib.testing import translations as TR
 
 if TYPE_CHECKING:
     from trezorlib.debuglink import DebugLink
     from trezorlib.messages import Features
-
-    from ...device_handler import BackgroundDeviceHandler
+    from trezorlib.testing.device_handler import BackgroundDeviceHandler
 
 PIN4 = "1234"
 
@@ -36,12 +35,17 @@ REGULATORY_AREAS = [
     "Canada",
     "Argentina",
     "Australia",
+    "Brazil",
+    "Ghana",
     "Japan",
+    "Nigeria",
     "Singapore",
+    "South Africa",
     "South Korea",
     "South Korea",  # additional page for South Korea
     "Taiwan",
     "Ukraine",
+    "United Arab Emirates",
 ]
 
 AUTOLOCK_DELAY_USB_DEFAULT_MS = 10 * 60 * 1000  # 10 minutes
@@ -56,14 +60,16 @@ def format_duration_ms(milliseconds: int) -> str:
     assert milliseconds >= 0
 
     unit_plurals = {
-        "millisecond": TR.plurals__lock_after_x_milliseconds,
-        "second": TR.plurals__lock_after_x_seconds,
-        "minute": TR.plurals__lock_after_x_minutes,
-        "hour": TR.plurals__lock_after_x_hours,
+        "millisecond": TR.plurals__milliseconds,
+        "second": TR.plurals__seconds,
+        "minute": TR.plurals__minutes,
+        "hour": TR.plurals__hours,
+        "day": TR.plurals__days,
     }
 
     # Pick appropriate unit and divisor
     units: tuple[tuple[str, int], ...] = (
+        (unit_plurals["day"], 24 * 60 * 60 * 1000),
         (unit_plurals["hour"], 60 * 60 * 1000),
         (unit_plurals["minute"], 60 * 1000),
         (unit_plurals["second"], 1000),
@@ -174,7 +180,7 @@ class Menu(Enum):
                 content.append(TR.auto_lock__title)
                 content.append(TR.wipe_code__title)
             if not needs_backup and not no_backup and not unfinished_backup:
-                content.append(TR.reset__check_backup_title)
+                content.append(TR.recovery__title_dry_run)
             return content
 
         def pin_content():
@@ -184,7 +190,6 @@ class Menu(Enum):
 
         def auto_lock_content():
             if initialized and has_pin:
-
                 auto_lock_batt = (
                     features.auto_lock_delay_battery_ms
                     or AUTOLOCK_DELAY_BATT_DEFAULT_MS
@@ -213,13 +218,15 @@ class Menu(Enum):
                         TR.brightness__title,
                     ]
                 )
+                if features.tap_to_wake is not None:
+                    content.append(TR.words__tap_to_wake)
                 if features.haptic_feedback is not None:
                     content.append(TR.haptic_feedback__title)
                 content.append(TR.led__title)
             content.extend([TR.regulatory__title, TR.words__about, TR.wipe__title])
             return content
 
-        lookup: dict["Menu", Callable[[], list[str] | None]] = {
+        lookup: dict[Menu, Callable[[], list[str] | None]] = {
             Menu.ROOT: root_content,
             Menu.PAIR_AND_CONNECT: connection_content,
             Menu.SETTINGS: settings_content,
@@ -418,9 +425,17 @@ class Menu(Enum):
                 debug.synchronize_at("TextScreen")
                 layout = debug.read_layout()
                 assert layout.title() == TR.words__about
-                assert TR.homescreen__firmware_version in layout.text_content()
-                assert TR.homescreen__firmware_type in layout.text_content()
-                assert TR.ble__version in layout.text_content()
+                # Scroll through all pages, collecting text content
+                page_count = layout.page_count()
+                about_text = layout.text_content()
+                for _ in range(page_count - 1):
+                    debug.click(debug.screen_buttons.ok())
+                    about_text += " " + debug.read_layout().text_content()
+                assert TR.homescreen__firmware_version in about_text
+                assert TR.homescreen__firmware_type in about_text
+                assert TR.ble__version in about_text
+                assert TR.sn__title in about_text
+                assert TR.words__made_in in about_text
                 # Close the about screen
                 debug.click(debug.screen_buttons.menu())
                 menu = debug.read_layout().vertical_menu_content()

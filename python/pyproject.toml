@@ -1,6 +1,6 @@
 [project]
 name = "trezor"
-version = "0.20.1"
+version = "0.20.3"
 description = "Python library for communicating with Trezor Hardware Wallet"
 readme = "README.md"
 license = "LGPL-3.0-only"
@@ -29,7 +29,7 @@ dependencies = [
     "construct>=2.9,!=2.10.55",
     "typing_extensions>=4.7.1",
     "construct-classes>=0.1.2",
-    "cryptography>=41",
+    "cryptography>=47",
     "noiseprotocol>=0.3.1,<0.4.0",
     "platformdirs>=4.4.0",
     "keyring>=25.7.0",
@@ -40,16 +40,19 @@ hidapi = ["hidapi>=0.7.99.post20"]
 ethereum = ["web3>=5"]
 qt-widgets = ["PyQt5"]
 extra = ["Pillow>=10"]
-stellar = ["stellar-sdk>=6"]
-ble = ["bleak>=1.1.0"]
-full = [
-    "hidapi>=0.7.99.post20",
-    "web3>=5",
-    "PyQt5",
-    "Pillow>=10",
-    "stellar-sdk>=6",
-    "bleak>=1.1.0",
+stellar = [
+    "stellar-sdk>=13; python_version < '3.10'",
+    # Protocol 27 support (SOROBAN_CREDENTIALS_ADDRESS_V2 etc.) requires
+    # stellar-sdk 15, which dropped Python 3.9.
+    "stellar-sdk>=15; python_version >= '3.10'",
 ]
+ble = [
+    # exclude windows as socket.dev doesn't like winrt-windows-devices-radios
+    "bleak>=3.0.2; python_version >= '3.10' and sys_platform != 'win32'",
+]
+full = ["trezor[full-without-hidapi,hidapi]"]
+# hidapi has no wheels for Python 3.15+
+full-without-hidapi = ["trezor[ethereum,qt-widgets,extra,stellar,ble]"]
 
 [project.urls]
 Homepage = "https://github.com/trezor/trezor-firmware/tree/main/python"
@@ -60,33 +63,37 @@ Documentation = "https://github.com/trezor/trezor-firmware/tree/main/python"
 trezorctl = "trezorlib.cli.trezorctl:cli"
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["flit_core >= 3.11,<5"]
+build-backend = "flit_core.buildapi"
 
 [tool.uv]
 package = true
+exclude-newer = "30 days"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/trezorlib"]
+[tool.flit.module]
+name = "trezorlib"
 
-[tool.hatch.build.targets.sdist]
+[tool.flit.sdist]
+include = [
+    "bash_completion.d",
+    "docs",
+    "stubs",
+    "tests",
+    "tools",
+    "AUTHORS",
+    "CHANGELOG.md",
+    "setup.cfg",
+    "pyrightconfig.json",
+    "tox.ini",
+]
 exclude = [
-    "/.*",
-    "/helper-scripts",
-    "/CHANGELOG.unreleased",
-    "/default.nix",
-    "/Makefile",
-    "/towncrier.toml",
     "tests/*.bin",
     "src/trezorlib/_proto_messages.mako",
 ]
 
 [dependency-groups]
 dev = [
-    "autoflake>=2.3.1",
-    "black>=25",
     "flake8>=2.3.0",
-    "isort>=5.13.2",
     "pytest>=8.3.5",
     "pytest-random-order>=1.2.0",
     "tox>=4.25.0",

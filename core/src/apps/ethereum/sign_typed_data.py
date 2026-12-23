@@ -1,15 +1,16 @@
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 from trezor.enums import EthereumDataType
 from trezor.wire import DataError
 from trezor.wire.context import call
 
-from .helpers import get_type_name
+from .helpers import get_type_name, keccak256
 from .keychain import PATTERNS_ADDRESS, with_keychain_from_path
 from .layout import should_show_struct
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
+    from collections.abc import Callable
 
     from trezor.messages import (
         EthereumFieldType,
@@ -47,6 +48,7 @@ async def sign_typed_data(
 
     # Display address so user can validate it
     await require_confirm_address(address_bytes)
+
     data_hash = await _generate_typed_data_hash(
         msg.primary_type, msg.metamask_v4_compat, msg.show_message_hash
     )
@@ -82,7 +84,6 @@ async def _generate_typed_data_hash(
         confirm_empty_typed_message,
         confirm_message_hash,
         confirm_typed_data_final,
-        should_show_domain,
     )
 
     progress_obj = progress(indeterminate=True)
@@ -93,12 +94,10 @@ async def _generate_typed_data_hash(
     )
     await typed_data_envelope.collect_types(lambda p: progress_obj.report(int(p * 700)))
 
-    name, version = await _get_name_and_version_for_domain(typed_data_envelope)
-    show_domain = await should_show_domain(name, version)
     domain_separator = await typed_data_envelope.hash_struct(
         "EIP712Domain",
         [0],
-        show_domain,
+        True,
         ["EIP712Domain"],
         lambda p: progress_obj.report(700 + int(p * 300)),
     )
@@ -135,19 +134,9 @@ async def _generate_typed_data_hash(
 
     await confirm_typed_data_final()
 
-    return keccak256(b"\x19\x01" + domain_separator + message_hash)
-
-
-def get_hash_writer() -> HashWriter:
-    from trezor.crypto.hashlib import sha3_256
-    from trezor.utils import HashWriter
-
-    return HashWriter(sha3_256(keccak=True))
-
-
-def keccak256(message: AnyBytes) -> bytes:
-    h = get_hash_writer()
-    h.extend(message)
+    h = keccak256(b"\x19\x01")
+    h.extend(domain_separator)
+    h.extend(message_hash)
     return h.get_digest()
 
 
@@ -212,7 +201,7 @@ class TypedDataEnvelope:
         report_progress: Callable[[float], None] | None = None,
     ) -> bytes:
         """Generate a hash representation of the whole struct."""
-        w = get_hash_writer()
+        w = keccak256()
         self.hash_type(w, primary_type)
         await self.get_and_encode_data(
             w,
@@ -226,8 +215,7 @@ class TypedDataEnvelope:
 
     def hash_type(self, w: HashWriter, primary_type: str) -> None:
         """Create a representation of a type."""
-        result = keccak256(self.encode_type(primary_type))
-        w.extend(result)
+        w.extend(keccak256(self.encode_type(primary_type)).get_digest())
 
     def encode_type(self, primary_type: str) -> bytes:
         """
@@ -290,12 +278,26 @@ class TypedDataEnvelope:
         i.e. the concatenation of the encoded member values in the order that they appear in the type.
         Each encoded member value is exactly 32-byte long.
         """
-        from .layout import confirm_typed_value, should_show_array
+        from trezor.enums import ButtonRequestType
+        from trezor.ui.layouts import confirm_properties
+
+        from .layout import confirm_typed_value, extract_properties, should_show_array
 
         type_members = self.types[primary_type].members
         members_count = len(type_members)
         member_value_path = member_path + [0]
         current_parent_objects = parent_objects + [""]
+
+        _NESTED = (EthereumDataType.ARRAY, EthereumDataType.STRUCT)
+
+        if primary_type == "EIP712Domain":
+            if any(member.type.data_type in _NESTED for member in type_members):
+                # https://eips.ethereum.org/EIPS/eip-712#definition-of-domainseparator
+                raise DataError("Unexpected member in EIP712Domain")
+            combined_props = []  # all items will be confirmed using a single layout
+        else:
+            combined_props = None  # items will be confirmed separately
+
         for member_index, member in enumerate(type_members):
             if report_progress:
                 report_progress(member_index / members_count)
@@ -345,7 +347,7 @@ class TypedDataEnvelope:
                 else:
                     show_array = False
 
-                arr_w = get_hash_writer()
+                arr_w = keccak256()
                 el_member_path = member_value_path + [0]
                 for i in range(array_size):
                     el_member_path[-1] = i
@@ -390,12 +392,38 @@ class TypedDataEnvelope:
                 value = await get_value(field_type, member_value_path)
                 encode_field(w, field_type, value)
                 if show_data:
-                    await confirm_typed_value(
-                        field_name,
-                        value,
-                        parent_objects,
-                        field_type,
-                    )
+                    if combined_props is None:
+                        await confirm_typed_value(
+                            field_name,
+                            value,
+                            parent_objects,
+                            field_type,
+                        )
+                    else:
+                        combined_props.append(
+                            extract_properties(field_name, value, field_type)
+                        )
+
+        if show_data and combined_props is not None:
+            if combined_props:
+                # Confirm all EIP712Domain items at once:
+                await confirm_properties(
+                    "confirm_typed_value",
+                    primary_type,
+                    combined_props,
+                    br_code=ButtonRequestType.Other,
+                )
+            else:
+                from trezor import TR
+                from trezor.ui.layouts import show_warning
+
+                # Show a warning if no EIP712Domain items:
+                await show_warning(
+                    content=TR.ethereum__eip_712_empty_domain,
+                    button=TR.buttons__continue,
+                    br_name="confirm_typed_value",
+                    br_code=ButtonRequestType.Warning,
+                )
 
 
 def encode_field(
@@ -425,7 +453,7 @@ def encode_field(
 
     if data_type == EDT.BYTES:
         if field.size is None:
-            w.extend(keccak256(value))
+            w.extend(keccak256(value).get_digest())
         else:
             # write_rightpad32
             assert len(value) <= 32
@@ -433,7 +461,7 @@ def encode_field(
             for _ in range(32 - len(value)):
                 w.append(0x00)
     elif data_type == EDT.STRING:
-        w.extend(keccak256(value))
+        w.extend(keccak256(value).get_digest())
     elif data_type == EDT.INT:
         write_leftpad32(w, value, signed=True)
     elif data_type in (
@@ -564,21 +592,3 @@ async def get_value(
     _validate_value(field=field, value=value)
 
     return value
-
-
-async def _get_name_and_version_for_domain(
-    typed_data_envelope: TypedDataEnvelope,
-) -> tuple[AnyBytes, AnyBytes]:
-    domain_name = b"unknown"
-    domain_version = b"unknown"
-
-    domain_members = typed_data_envelope.types["EIP712Domain"].members
-    member_value_path = [0, 0]
-    for member_index, member in enumerate(domain_members):
-        member_value_path[-1] = member_index
-        if member.name == "name":
-            domain_name = await get_value(member.type, member_value_path)
-        elif member.name == "version":
-            domain_version = await get_value(member.type, member_value_path)
-
-    return domain_name, domain_version

@@ -1,45 +1,37 @@
 use core::ops::{Deref, DerefMut};
 
-pub use crate::ui::layout::device_menu_result::DeviceMenuMsg;
-use crate::{
-    error::Error,
-    micropython::{gc::GcBox, obj::Obj},
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{
-            text::{
-                paragraphs::{Paragraph, ParagraphSource, ParagraphVecShort, Paragraphs, VecExt},
-                TextStyle,
-            },
-            Component, Event, EventCtx,
-        },
-        geometry::{LinearPlacement, Rect},
-        layout::util::PropsList,
-        shape::Renderer,
-        ui_firmware::MAX_PAIRED_DEVICES,
-    },
-};
-
-#[cfg(feature = "ble")]
-use crate::ui::event::BLEEvent;
-
-use super::{
-    super::{
-        component::{Button, ButtonStyleSheet, FuelGauge},
-        constant::SCREEN,
-        firmware::{
-            Header, HeaderMsg, RegulatoryMsg, RegulatoryScreen, TextScreen, TextScreenMsg,
-            VerticalMenu, VerticalMenuScreen, VerticalMenuScreenMsg, MEDIUM_MENU_ITEMS,
-        },
-    },
-    theme, MediumMenuVec, ShortMenuVec,
-};
 use heapless::Vec;
 use num_traits::{FromPrimitive, ToPrimitive};
 
+use super::super::component::{Button, ButtonStyleSheet, FuelGauge};
+use super::super::constant::SCREEN;
+use super::super::firmware::{
+    Header, HeaderMsg, RegulatoryMsg, RegulatoryScreen, TextScreen, TextScreenMsg, VerticalMenu,
+    VerticalMenuScreen, VerticalMenuScreenMsg, MEDIUM_MENU_ITEMS,
+};
+use super::{theme, MediumMenuVec, ShortMenuVec};
+use crate::micropython::gc::GcBox;
+use crate::micropython::{Error, Obj};
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::trezorhal::usb;
+use crate::ui::component::base::ParamsObj;
+use crate::ui::component::text::paragraphs::{
+    Paragraph, ParagraphSource, ParagraphVecShort, Paragraphs, VecExt,
+};
+use crate::ui::component::text::TextStyle;
+use crate::ui::component::{Component, Event, EventCtx};
+use crate::ui::event::USBEvent;
+use crate::ui::geometry::{LinearPlacement, Rect};
+pub use crate::ui::layout::device_menu_result::DeviceMenuMsg;
+use crate::ui::layout::util::PropsList;
+use crate::ui::shape::Renderer;
+use crate::ui::ui_firmware::{DeviceMenuParams, MAX_PAIRED_DEVICES};
+#[cfg(feature = "ble")]
+use crate::{trezorhal::ble, ui::event::BLEEvent};
+
 #[repr(u8)]
-#[derive(Copy, Clone, Default, FromPrimitive, ToPrimitive)]
+#[derive(Copy, Clone, Default, FromPrimitive, ToPrimitive, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub enum DeviceMenuId {
     #[default]
@@ -70,12 +62,14 @@ enum Action {
 }
 
 impl DeviceMenuScreen {
-    pub fn parent(msg: DeviceMenuMsg) -> DeviceMenuId {
+    /// Which submenu should be reloaded after msg is handled.
+    pub fn next_menu_id(&self, msg: DeviceMenuMsg) -> DeviceMenuId {
         match msg {
+            DeviceMenuMsg::Close => DeviceMenuId::Root,
             DeviceMenuMsg::ReviewFailedBackup => DeviceMenuId::Root,
             DeviceMenuMsg::PairDevice => DeviceMenuId::PairAndConnect,
             DeviceMenuMsg::DisconnectDevice => DeviceMenuId::PairAndConnect,
-            DeviceMenuMsg::UnpairDevice => DeviceMenuId::PairAndConnect,
+            DeviceMenuMsg::UnpairDevice(_) => DeviceMenuId::PairAndConnect,
             DeviceMenuMsg::UnpairAllDevices => DeviceMenuId::PairAndConnect,
             DeviceMenuMsg::TurnOff => DeviceMenuId::Power,
             DeviceMenuMsg::Reboot => DeviceMenuId::Power,
@@ -83,18 +77,30 @@ impl DeviceMenuScreen {
             DeviceMenuMsg::ToggleBluetooth => DeviceMenuId::Settings,
             DeviceMenuMsg::SetOrChangePin => DeviceMenuId::Security,
             DeviceMenuMsg::RemovePin => DeviceMenuId::Security,
-            DeviceMenuMsg::SetAutoLockBattery => DeviceMenuId::Security,
-            DeviceMenuMsg::SetAutoLockUSB => DeviceMenuId::Security,
+            DeviceMenuMsg::SetAutoLockBattery => DeviceMenuId::AutoLock,
+            DeviceMenuMsg::SetAutoLockUSB => DeviceMenuId::AutoLock,
             DeviceMenuMsg::SetOrChangeWipeCode => DeviceMenuId::Security,
             DeviceMenuMsg::RemoveWipeCode => DeviceMenuId::Security,
             DeviceMenuMsg::CheckBackup => DeviceMenuId::Security,
             DeviceMenuMsg::SetDeviceName => DeviceMenuId::Device,
             DeviceMenuMsg::SetBrightness => DeviceMenuId::Device,
+            DeviceMenuMsg::ToggleTapToWake => DeviceMenuId::Device,
             DeviceMenuMsg::ToggleHaptics => DeviceMenuId::Device,
             DeviceMenuMsg::ToggleLed => DeviceMenuId::Device,
             DeviceMenuMsg::WipeDevice => DeviceMenuId::Device,
-            DeviceMenuMsg::RefreshMenu => DeviceMenuId::Root,
-            DeviceMenuMsg::Close => DeviceMenuId::Root,
+        }
+    }
+
+    /// The submenu the user is effectively in right now. For screens that are
+    /// not menus themselves (about, regulatory, ...), this is the submenu they
+    /// were reached from.
+    fn active_menu_id(&self) -> DeviceMenuId {
+        match self.active_screen.deref() {
+            ActiveScreen::Menu(_, id) => *id,
+            ActiveScreen::Device(_) => DeviceMenuId::PairAndConnect,
+            ActiveScreen::Regulatory(_) | ActiveScreen::About(_) => DeviceMenuId::Device,
+            ActiveScreen::Empty | ActiveScreen::BackupInfo(_) => DeviceMenuId::Root,
+            ActiveScreen::HostInfo(_) => DeviceMenuId::PairAndConnect,
         }
     }
 }
@@ -270,33 +276,33 @@ pub struct DeviceMenuScreen {
     // index of the current subscreen in the list of subscreens
     active_subscreen: u8,
 
-    // Integer argument for DeviceMenuMsg::RefreshMenu and DeviceMenuMsg::UnpairDevice
-    pub result_arg: Option<u8>,
-
     // Production year string for Regulatory screen
     production_year: Option<TString<'static>>,
 }
 
 impl DeviceMenuScreen {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        init_submenu_idx: Option<u8>,
-        backup_failed: bool,
-        backup_needed: bool,
-        ble_enabled: bool,
-        paired_devices: Vec<(TString<'static>, Option<[TString<'static>; 2]>), MAX_PAIRED_DEVICES>,
-        connected_idx: Option<u8>,
-        pin_enabled: Option<bool>,
-        auto_lock: Option<[TString<'static>; 2]>,
-        wipe_code_enabled: Option<bool>,
-        backup_check_allowed: bool,
-        device_name: Option<TString<'static>>,
-        brightness: Option<TString<'static>>,
-        haptics_enabled: Option<bool>,
-        led_enabled: Option<bool>,
-        about_items: Obj,
-        production_year: Option<TString<'static>>,
-    ) -> Result<Self, Error> {
+    pub fn new(params: DeviceMenuParams) -> Result<Self, Error> {
+        let DeviceMenuParams {
+            init_submenu_idx,
+            init_submenu_offset,
+            backup_failed,
+            backup_needed,
+            ble_enabled,
+            paired_devices,
+            connected_idx,
+            pin_enabled,
+            auto_lock,
+            wipe_code_enabled,
+            backup_check_allowed,
+            device_name,
+            brightness,
+            tap_to_wake_enabled,
+            haptics_enabled,
+            led_enabled,
+            about_items,
+            production_year,
+        } = params;
+
         let mut screen = Self {
             bounds: Rect::zero(),
             about_items,
@@ -305,7 +311,6 @@ impl DeviceMenuScreen {
             submenus: GcBox::new(Vec::new())?,
             subscreens: Vec::new(),
             submenu_index: [None; MAX_SUBMENUS],
-            result_arg: None,
             production_year,
         };
 
@@ -321,11 +326,20 @@ impl DeviceMenuScreen {
                 backup_check_allowed,
             );
         }
-        screen.register_device_menu(device_name, brightness, haptics_enabled, led_enabled);
+        screen.register_device_menu(
+            device_name,
+            brightness,
+            tap_to_wake_enabled,
+            haptics_enabled,
+            led_enabled,
+        );
         screen.register_settings_menu(ble_enabled);
         screen.register_power_menu();
 
-        let is_connected = connected_idx.is_some_and(|idx| usize::from(idx) < paired_devices.len());
+        let is_connected = usb::usb_configured();
+        #[cfg(feature = "ble")]
+        let is_connected = is_connected || ble::is_connected();
+
         let connected_subtext: Option<TString<'static>> =
             is_connected.then_some(TR::words__connected.into());
 
@@ -384,7 +398,7 @@ impl DeviceMenuScreen {
             .unwrap_or_default();
 
         let init_subscreen = unwrap!(screen.try_resolve_submenu(init_submenu_id));
-        screen.set_active_subscreen(init_subscreen);
+        screen.set_active_subscreen(init_subscreen, init_submenu_offset);
 
         Ok(screen)
     }
@@ -480,7 +494,7 @@ impl DeviceMenuScreen {
     fn register_power_menu(&mut self) {
         let mut items: Vec<MenuItem, MEDIUM_MENU_ITEMS> = Vec::new();
         items.add(MenuItem::return_msg(
-            TR::buttons__turn_off.into(),
+            TR::menu__turn_off.into(),
             DeviceMenuMsg::TurnOff,
         ));
         items.add(MenuItem::return_msg(
@@ -531,18 +545,13 @@ impl DeviceMenuScreen {
 
     fn register_auto_lock_menu(&mut self, auto_lock_delay: [TString<'static>; 2]) {
         let mut items: Vec<MenuItem, MEDIUM_MENU_ITEMS> = Vec::new();
-        let battery_delay = MenuItem::new(
-            auto_lock_delay[0],
-            Some(Action::Return(DeviceMenuMsg::SetAutoLockBattery)),
-        )
-        .with_subtext(Some((TR::auto_lock__on_battery.into(), None)));
+        let battery_delay =
+            MenuItem::return_msg(auto_lock_delay[0], DeviceMenuMsg::SetAutoLockBattery)
+                .with_subtext(Some((TR::auto_lock__on_battery.into(), None)));
         items.add(battery_delay);
 
-        let usb_delay = MenuItem::new(
-            auto_lock_delay[1],
-            Some(Action::Return(DeviceMenuMsg::SetAutoLockUSB)),
-        )
-        .with_subtext(Some((TR::auto_lock__on_usb.into(), None)));
+        let usb_delay = MenuItem::return_msg(auto_lock_delay[1], DeviceMenuMsg::SetAutoLockUSB)
+            .with_subtext(Some((TR::auto_lock__on_usb.into(), None)));
         items.add(usb_delay);
 
         self.register_submenu(DeviceMenuId::AutoLock, Submenu::new(items));
@@ -600,7 +609,7 @@ impl DeviceMenuScreen {
 
         if check_backup {
             items.add(MenuItem::return_msg(
-                TR::reset__check_backup_title.into(),
+                TR::recovery__title_dry_run.into(),
                 DeviceMenuMsg::CheckBackup,
             ));
         }
@@ -612,6 +621,7 @@ impl DeviceMenuScreen {
         &mut self,
         device_name: Option<TString<'static>>,
         brightness: Option<TString<'static>>,
+        tap_to_wake_enabled: Option<bool>,
         haptics_enabled: Option<bool>,
         led_enabled: Option<bool>,
     ) {
@@ -627,6 +637,22 @@ impl DeviceMenuScreen {
         if let Some(brightness) = brightness {
             let brightness_item = MenuItem::return_msg(brightness, DeviceMenuMsg::SetBrightness);
             items.add(brightness_item);
+        }
+
+        if let Some(tap_to_wake_enabled) = tap_to_wake_enabled {
+            let subtext = match tap_to_wake_enabled {
+                true => (
+                    TR::words__on.into(),
+                    Some(&theme::TEXT_MENU_ITEM_SUBTITLE_GREEN),
+                ),
+                _ => (TR::words__off.into(), None),
+            };
+            let tap_to_wake_item = MenuItem::return_msg(
+                TR::words__tap_to_wake.into(),
+                DeviceMenuMsg::ToggleTapToWake,
+            )
+            .with_subtext(Some(subtext));
+            items.add(tap_to_wake_item);
         }
 
         if let Some(haptics_enabled) = haptics_enabled {
@@ -691,7 +717,7 @@ impl DeviceMenuScreen {
                 TR::homescreen__title_backup_failed.into(),
                 DeviceMenuMsg::ReviewFailedBackup,
             )
-            .with_subtext(Some((TR::words__review.into(), None)))
+            .with_subtext(Some((TR::buttons__review.into(), None)))
             .error();
             items.add(item);
         }
@@ -700,7 +726,7 @@ impl DeviceMenuScreen {
             let backup_idx = self.add_subscreen(Subscreen::BackupInfoScreen);
             let item =
                 MenuItem::go_to_subscreen(TR::homescreen__title_backup_needed.into(), backup_idx)
-                    .with_subtext(Some((TR::words__review.into(), None)))
+                    .with_subtext(Some((TR::buttons__review.into(), None)))
                     .light_warn();
             items.add(item);
         }
@@ -710,17 +736,16 @@ impl DeviceMenuScreen {
                 TR::homescreen__title_pin_not_set.into(),
                 DeviceMenuMsg::SetOrChangePin,
             )
-            .with_subtext(Some((TR::words__set.into(), None)))
+            .with_subtext(Some((TR::buttons__set.into(), None)))
             .light_warn();
             items.add(item);
         }
 
         if self.has_submenu(DeviceMenuId::PairAndConnect) {
+            let connected = connected_subtext.is_some();
             let it =
                 MenuItem::go_to_submenu(TR::ble__pair_title.into(), DeviceMenuId::PairAndConnect)
-                    .with_subtext(
-                        connected_subtext.map(|t| (t, Some(&theme::TEXT_MENU_ITEM_SUBTITLE_GREEN))),
-                    );
+                    .with_connection_status(Some(connected));
             items.add(it);
         }
 
@@ -751,14 +776,15 @@ impl DeviceMenuScreen {
         self.subscreens.len() as u8 - 1
     }
 
-    fn set_active_subscreen(&mut self, idx: u8) {
+    fn set_active_subscreen(&mut self, idx: u8, offset: i16) {
         assert!(usize::from(idx) < self.subscreens.len());
         self.active_subscreen = idx;
-        self.build_active_subscreen();
+        self.build_active_subscreen(offset);
     }
 
     fn activate_subscreen(&mut self, idx: u8, ctx: &mut EventCtx) {
-        self.set_active_subscreen(idx);
+        // A new subscreen is shown - previous offset is not reused.
+        self.set_active_subscreen(idx, 0);
         self.place(self.bounds);
         if let ActiveScreen::Menu(screen, ..) = self.active_screen.deref_mut() {
             screen.initialize_screen(ctx);
@@ -767,7 +793,42 @@ impl DeviceMenuScreen {
         }
     }
 
-    fn build_active_subscreen(&mut self) {
+    /// Rebuild the whole menu from fresh parameters, without the layout being
+    /// restarted.
+    ///
+    /// Unlike at construction time, a missing `init_submenu_idx` means "stay
+    /// where the user is" rather than "open the root menu" -- a refresh should
+    /// not move the user around. Pass an explicit index to navigate.
+    fn update_params(&mut self, ctx: &mut EventCtx, params: ParamsObj) -> Result<(), Error> {
+        let mut params = DeviceMenuParams::try_from(params.obj())?;
+
+        if params.init_submenu_idx.is_none() {
+            params.init_submenu_idx = self.active_menu_id().to_u8();
+            params.init_submenu_offset = self.current_state().map_or(0, |(_, offset)| offset);
+        }
+
+        let bounds = self.bounds;
+        *self = Self::new(params)?;
+        self.place(bounds);
+        if let ActiveScreen::Menu(screen, ..) = self.active_screen.deref_mut() {
+            // Initialize now, so that a refresh of a running layout takes effect
+            // immediately without waiting for an event that may never come.
+            screen.initialize_screen(ctx);
+        }
+        ctx.request_repaint_root();
+
+        Ok(())
+    }
+
+    /// Used to avoid flickering on menu refresh.
+    pub fn current_state(&self) -> Option<(DeviceMenuId, i16)> {
+        match self.active_screen.deref() {
+            ActiveScreen::Menu(menu, id) => Some((*id, menu.get_offset())),
+            _ => None,
+        }
+    }
+
+    fn build_active_subscreen(&mut self, offset: i16) {
         match self.subscreens[usize::from(self.active_subscreen)] {
             Subscreen::Submenu(submenu_index, id) => {
                 let submenu = &self.submenus[usize::from(submenu_index)];
@@ -802,7 +863,8 @@ impl DeviceMenuScreen {
                 *self.active_screen.deref_mut() = ActiveScreen::Menu(
                     VerticalMenuScreen::new(menu)
                         .with_header(header)
-                        .with_subtitle(submenu.subtitle.unwrap_or(TString::empty())),
+                        .with_subtitle(submenu.subtitle.unwrap_or(TString::empty()))
+                        .with_initial_offset(offset),
                     id,
                 );
             }
@@ -810,7 +872,7 @@ impl DeviceMenuScreen {
                 let mut menu = VerticalMenu::empty();
                 if device_screen.connected {
                     menu.item(Button::new_menu_item(
-                        TR::words__disconnect.into(),
+                        TR::buttons__disconnect.into(),
                         theme::menu_item_title(),
                     ));
                 }
@@ -819,7 +881,7 @@ impl DeviceMenuScreen {
                     theme::menu_item_title(),
                 ));
                 menu.item(Button::new_menu_item(
-                    TR::words__forget.into(),
+                    TR::buttons__forget.into(),
                     theme::menu_item_title_orange(),
                 ));
                 *self.active_screen.deref_mut() = ActiveScreen::Device(
@@ -1001,22 +1063,31 @@ impl Component for DeviceMenuScreen {
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: Event) -> Option<Self::Msg> {
-        #[cfg(feature = "ble")]
-        if matches!(
-            event,
-            Event::BLE(BLEEvent::Connected | BLEEvent::Disconnected | BLEEvent::ConnectionChanged)
-        ) {
-            let submenu_idx = match self.active_screen.deref_mut() {
-                ActiveScreen::Menu(_, id) => *id,
-                ActiveScreen::Device(_) => DeviceMenuId::PairAndConnect,
-                ActiveScreen::Regulatory(_) | ActiveScreen::About(_) => DeviceMenuId::Device,
-                ActiveScreen::Empty | ActiveScreen::BackupInfo(_) => DeviceMenuId::Root,
-                ActiveScreen::HostInfo(_) => DeviceMenuId::PairAndConnect,
-            };
+        match event {
+            // The connection status we display went stale -- ask the application
+            // layer to hand us fresh parameters. The layout keeps running.
+            Event::USB(USBEvent::Configured | USBEvent::Deconfigured) => {
+                ctx.request_params();
+                return None;
+            }
 
-            self.result_arg = submenu_idx.to_u8();
-            return Some(DeviceMenuMsg::RefreshMenu);
-        }
+            #[cfg(feature = "ble")]
+            Event::BLE(
+                BLEEvent::Connected | BLEEvent::Disconnected | BLEEvent::ConnectionChanged,
+            ) => {
+                ctx.request_params();
+                return None;
+            }
+
+            Event::UpdateParams(params) => {
+                // Malformed params mean the application layer and this screen
+                // disagree on the parameter set, which is a firmware bug.
+                unwrap!(self.update_params(ctx, params), "bad device menu params");
+                return None;
+            }
+
+            _ => (),
+        };
 
         // Handle the event for the active menu
         let subscreen = &self.subscreens[usize::from(self.active_subscreen)];
@@ -1047,8 +1118,9 @@ impl Component for DeviceMenuScreen {
                                 return None;
                             }
                             (1, false) | (2, true) => {
-                                self.result_arg = Some(device_screen.device_index);
-                                return Some(DeviceMenuMsg::UnpairDevice);
+                                return Some(DeviceMenuMsg::UnpairDevice(
+                                    device_screen.device_index,
+                                ));
                             }
                             _ => {}
                         }

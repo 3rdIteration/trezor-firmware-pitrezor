@@ -19,7 +19,8 @@ from .protocol_common import Context, Message
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
-    from typing import Any, Callable, Coroutine, Generator, TypeVar, overload
+    from collections.abc import Callable, Coroutine, Generator
+    from typing import Any, TypeVar, overload
 
     from storage.cache_common import DataCache
 
@@ -42,11 +43,9 @@ class UnexpectedMessageException(Exception):
 
     Utility exception to inform the session handler that the current workflow
     should be aborted and a new one started as if `msg` was the first message.
-
-    If `msg` is `None`, the event loop should be restarted.
     """
 
-    def __init__(self, msg: Message | None) -> None:
+    def __init__(self, msg: Message) -> None:
         super().__init__()
         self.msg = msg
 
@@ -96,7 +95,7 @@ def get_context() -> Context:
     Result of this function should not be stored -- the context is technically allowed
     to change inbetween any `await` statements.
 
-    Raises KeyError if there is currently no context.
+    Raises NoWireContext if there is currently no context.
     """
     if CURRENT_CONTEXT is None:
         raise NoWireContext
@@ -155,7 +154,7 @@ def try_get_ctx_ids() -> tuple[AnyBytes, AnyBytes] | None:
         except NoWireContext:
             return None
         if isinstance(ctx, GenericSessionContext):
-            ids = (ctx.channel_id, ctx.session_id.to_bytes(1, "big"))
+            ids = (ctx.channel_id.to_bytes(2, "big"), ctx.session_id.to_bytes(1, "big"))
     return ids
 
 
@@ -164,25 +163,23 @@ def try_get_ctx_ids() -> tuple[AnyBytes, AnyBytes] | None:
 if TYPE_CHECKING:
 
     @overload
-    def cache_get(key: int) -> bytes | None:  # noqa: F811
-        ...
+    def cache_get(key: int, default: None = None) -> bytes | None: ...
 
     @overload
-    def cache_get(key: int, default: T) -> bytes | T:  # noqa: F811
-        ...
+    def cache_get(key: int, default: bytes) -> bytes: ...
 
 
-def cache_get(key: int, default: T | None = None) -> bytes | T | None:  # noqa: F811
+def cache_get(key: int, default: bytes | None = None) -> bytes | None:
     cache = _get_cache_for_key(key)
     return cache.get(key, default)
 
 
-def cache_get_bool(key: int) -> bool:  # noqa: F811
+def cache_get_bool(key: int) -> bool:
     cache = _get_cache_for_key(key)
     return cache.get_bool(key)
 
 
-def cache_get_int(key: int, default: T | None = None) -> int | T | None:  # noqa: F811
+def cache_get_int(key: int, default: int | None = None) -> int | None:
     cache = _get_cache_for_key(key)
     return cache.get_int(key, default)
 

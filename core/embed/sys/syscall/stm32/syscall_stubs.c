@@ -33,8 +33,7 @@
 
 void system_exit(int exit_code) {
   syscall_invoke1(exit_code, SYSCALL_SYSTEM_EXIT);
-  while (1)
-    ;
+  while (1);
 }
 
 void system_exit_error_ex(const char *title, size_t title_len,
@@ -42,16 +41,14 @@ void system_exit_error_ex(const char *title, size_t title_len,
                           const char *footer, size_t footer_len) {
   syscall_invoke6((uint32_t)title, title_len, (uint32_t)message, message_len,
                   (uint32_t)footer, footer_len, SYSCALL_SYSTEM_EXIT_ERROR);
-  while (1)
-    ;
+  while (1);
 }
 
 void system_exit_fatal_ex(const char *message, size_t message_len,
                           const char *file, size_t file_len, int line) {
   syscall_invoke5((uint32_t)message, message_len, (uint32_t)file, file_len,
                   line, SYSCALL_SYSTEM_EXIT_FATAL);
-  while (1)
-    ;
+  while (1);
 }
 
 // =============================================================================
@@ -166,10 +163,10 @@ void ipc_message_free(ipc_message_t *msg) {
   syscall_invoke1((uint32_t)msg, SYSCALL_IPC_FREE_MESSAGE);
 }
 
-bool ipc_send(systask_id_t remote, uint32_t fn, const void *data,
-              size_t data_size) {
-  return (bool)syscall_invoke4((uint32_t)remote, fn, (uint32_t)data, data_size,
-                               SYSCALL_IPC_SEND);
+bool ipc_send(systask_id_t remote, uint16_t service, uint16_t message_id,
+              const void *data, size_t data_size) {
+  return (bool)syscall_invoke5((uint32_t)remote, service, message_id,
+                               (uint32_t)data, data_size, SYSCALL_IPC_SEND);
 }
 
 #endif  // USE_IPC
@@ -196,20 +193,22 @@ void boot_image_replace(const boot_image_t *image) {
 
 void reboot_to_bootloader(void) {
   syscall_invoke0(SYSCALL_REBOOT_TO_BOOTLOADER);
-  while (1)
-    ;
+  while (1);
+}
+
+void reboot_and_connect(void) {
+  syscall_invoke0(SYSCALL_REBOOT_AND_CONNECT);
+  while (1);
 }
 
 void reboot_and_upgrade(const uint8_t hash[32]) {
   syscall_invoke1((uint32_t)hash, SYSCALL_REBOOT_AND_UPGRADE);
-  while (1)
-    ;
+  while (1);
 }
 
 void reboot_device(void) {
   syscall_invoke0(SYSCALL_REBOOT_DEVICE);
-  while (1)
-    ;
+  while (1);
 }
 
 // =============================================================================
@@ -344,7 +343,7 @@ bool unit_properties_get_sn(uint8_t *device_sn, size_t max_device_sn_size,
 // =============================================================================
 // secret.h
 // =============================================================================
-
+#ifdef USE_SECRET
 #ifdef LOCKABLE_BOOTLOADER
 #include <sec/secret.h>
 
@@ -352,8 +351,33 @@ secbool secret_bootloader_locked(void) {
   return (secbool)syscall_invoke0(SYSCALL_SECRET_BOOTLOADER_LOCKED);
 }
 #endif
+#endif
 
 // =============================================================================
+#ifdef USE_MCU_ATTESTATION
+#include <sec/mcu_attestation.h>
+
+secbool mcu_attestation_cert_size(size_t *cert_size) {
+  return (secbool)syscall_invoke1((uint32_t)cert_size,
+                                  SYSCALL_MCU_ATTESTATION_CERT_SIZE);
+}
+
+secbool mcu_attestation_cert_read(uint8_t *cert, size_t max_cert_size,
+                                  size_t *cert_size) {
+  return (secbool)syscall_invoke3((uint32_t)cert, (uint32_t)max_cert_size,
+                                  (uint32_t)cert_size,
+                                  SYSCALL_MCU_ATTESTATION_CERT_READ);
+}
+
+secbool mcu_attestation_sign(const uint8_t *challenge, size_t challenge_size,
+                             uint8_t signature[MCU_ATTESTATION_SIG_SIZE]) {
+  return (secbool)syscall_invoke3((uint32_t)challenge, (uint32_t)challenge_size,
+                                  (uint32_t)signature,
+                                  SYSCALL_MCU_ATTESTATION_SIGN);
+}
+
+#endif  // USE_MCU_ATTESTATION
+
 // button.h
 // =============================================================================
 
@@ -379,7 +403,19 @@ uint32_t touch_get_event(void) {
   return syscall_invoke0(SYSCALL_TOUCH_GET_EVENT);
 }
 
-#endif
+#ifdef USE_TOUCH_WAKEUP
+
+void touch_wakeup_set_enabled(bool enabled) {
+  syscall_invoke1((uint32_t)enabled, SYSCALL_TOUCH_WAKEUP_SET_ENABLED);
+}
+
+bool touch_wakeup_get_enabled(void) {
+  return (bool)syscall_invoke0(SYSCALL_TOUCH_WAKEUP_GET_ENABLED);
+}
+
+#endif  // USE_TOUCH_WAKEUP
+
+#endif  // USE_TOUCH
 
 // =============================================================================
 // rgb_led.h
@@ -479,7 +515,7 @@ bool optiga_read_sec(uint8_t *sec) {
   return (bool)syscall_invoke1((uint32_t)sec, SYSCALL_OPTIGA_READ_SEC);
 }
 
-#if PYOPT == 0
+#if USE_OPTIGA_TESTING
 void optiga_set_sec_max(void) { syscall_invoke0(SYSCALL_OPTIGA_SET_SEC_MAX); }
 
 #endif
@@ -490,12 +526,16 @@ void optiga_set_sec_max(void) { syscall_invoke0(SYSCALL_OPTIGA_SET_SEC_MAX); }
 // secret_keys.h
 // =============================================================================
 
+#ifdef USE_SECRET_KEYS
 #include <sec/secret_keys.h>
 
-secbool secret_key_delegated_identity(uint8_t dest[ECDSA_PRIVATE_KEY_SIZE]) {
-  return (secbool)syscall_invoke1(
-      (uint32_t)dest, SYSCALL_SECRET_KEYS_GET_DELEGATED_IDENTITY_KEY);
+secbool secret_key_delegated_identity(uint16_t rotation_index,
+                                      uint8_t dest[ECDSA_PRIVATE_KEY_SIZE]) {
+  return (secbool)syscall_invoke2(
+      rotation_index, (uint32_t)dest,
+      SYSCALL_SECRET_KEYS_GET_DELEGATED_IDENTITY_KEY);
 }
+#endif
 
 // =============================================================================
 // telemetry.h
@@ -637,9 +677,9 @@ void rng_fill_buffer(void *buffer, size_t buffer_size) {
   syscall_invoke2((uint32_t)buffer, buffer_size, SYSCALL_RNG_FILL_BUFFER);
 }
 
-bool rng_fill_buffer_strong(void *buffer, size_t buffer_size) {
-  return (bool)syscall_invoke2((uint32_t)buffer, buffer_size,
-                               SYSCALL_RNG_FILL_BUFFER_STRONG);
+void rng_fill_buffer_strong(void *buffer, size_t buffer_size) {
+  syscall_invoke2((uint32_t)buffer, buffer_size,
+                  SYSCALL_RNG_FILL_BUFFER_STRONG);
 }
 
 // =============================================================================
@@ -648,19 +688,19 @@ bool rng_fill_buffer_strong(void *buffer, size_t buffer_size) {
 
 #include <sec/fwutils.h>
 
-secbool firmware_get_vendor(char *buff, size_t buff_size) {
-  return syscall_invoke2((uint32_t)buff, buff_size,
-                         SYSCALL_FIRMWARE_GET_VENDOR);
+ts_t firmware_get_vendor(char *buff, size_t buff_size) {
+  return ts_make(
+      syscall_invoke2((uint32_t)buff, buff_size, SYSCALL_FIRMWARE_GET_VENDOR));
 }
 
-int firmware_hash_start(const uint8_t *challenge, size_t challenge_len) {
-  return (int)syscall_invoke2((uint32_t)challenge, challenge_len,
-                              SYSCALL_FIRMWARE_HASH_START);
+ts_t firmware_hash_start(const uint8_t *challenge, size_t challenge_len) {
+  return ts_make(syscall_invoke2((uint32_t)challenge, challenge_len,
+                                 SYSCALL_FIRMWARE_HASH_START));
 }
 
-int firmware_hash_continue(uint8_t *hash, size_t hash_len) {
-  return (int)syscall_invoke2((uint32_t)hash, hash_len,
-                              SYSCALL_FIRMWARE_HASH_CONTINUE);
+ts_t firmware_hash_continue(firmware_hash_t *hash, int32_t *progress) {
+  return ts_make(syscall_invoke2((uint32_t)hash, (uint32_t)progress,
+                                 SYSCALL_FIRMWARE_HASH_CONTINUE));
 }
 
 #ifdef USE_BLE
@@ -775,6 +815,34 @@ bool nrf_authenticate(void) {
 }
 
 void nrf_reboot(void) { syscall_invoke0(SYSCALL_NRF_REBOOT); }
+
+#endif
+
+#ifdef USE_NFC
+
+#include <io/nfc.h>
+
+ts_t nfc_start_discovery(void) {
+  return ts_make(syscall_invoke0(SYSCALL_NFC_START_DISCOVERY));
+}
+
+ts_t nfc_stop_discovery(void) {
+  return ts_make(syscall_invoke0(SYSCALL_NFC_STOP_DISCOVERY));
+}
+
+bool nfc_get_event(nfc_event_t *event) {
+  return (bool)syscall_invoke1((uint32_t)event, SYSCALL_NFC_GET_EVENT);
+}
+
+ts_t nfc_get_device_info(nfc_dev_info_t *dev_info) {
+  return ts_make(
+      syscall_invoke1((uint32_t)dev_info, SYSCALL_NFC_GET_DEVICE_INFO));
+}
+
+ts_t nfc_transceive(const nfc_apdu_message_t *cmd, nfc_apdu_message_t *resp) {
+  return ts_make(
+      syscall_invoke2((uint32_t)cmd, (uint32_t)resp, SYSCALL_NFC_TRANSCEIVE));
+}
 
 #endif
 
@@ -910,6 +978,8 @@ bool dma2d_rgba8888_blend_mono8(const gfx_bitblt_t *bb) {
 
 #ifdef USE_TROPIC
 
+#include <sec/tropic.h>
+
 bool tropic_ping(const uint8_t *msg_in, uint8_t *msg_out, uint16_t msg_len) {
   return (bool)syscall_invoke3((uint32_t)msg_in, (uint32_t)msg_out, msg_len,
                                SYSCALL_TROPIC_PING);
@@ -931,45 +1001,88 @@ bool tropic_data_read(uint16_t udata_slot, uint8_t *data, uint16_t *size) {
                                (uint32_t)size, SYSCALL_TROPIC_DATA_READ);
 }
 
+secbool tropic_ensure_fw_updated(void) {
+  return (secbool)syscall_invoke0(SYSCALL_TROPIC_ENSURE_FW_UPDATED);
+}
+
+tropic_fw_update_state_t tropic_get_update_state(void) {
+  return (tropic_fw_update_state_t)syscall_invoke0(
+      SYSCALL_TROPIC_GET_UPDATE_STATE);
+}
+
 #endif
 
 #ifdef USE_APP_LOADING
 
-#include <io/app_loader.h>
+#include <io/app_root.h>
 
-ts_t app_task_spawn(const app_hash_t *hash, systask_id_t *task_id) {
-  return ts_make(syscall_invoke2((uint32_t)hash, (uint32_t)task_id,
-                                 SYSCALL_APP_TASK_SPAWN));
+ts_t app_root_update(const void *root_packet, size_t root_packet_size,
+                     app_root_state_t *state) {
+  return ts_make(syscall_invoke3((uint32_t)root_packet, root_packet_size,
+                                 (uint32_t)state, SYSCALL_APP_ROOT_UPDATE));
 }
 
-bool app_task_is_running(systask_id_t task_id) {
-  return (bool)syscall_invoke1((uint32_t)task_id, SYSCALL_APP_TASK_IS_RUNNING);
+bool app_root_is_loaded(app_ring_t ring) {
+  return (bool)syscall_invoke1(ring, SYSCALL_APP_ROOT_IS_LOADED);
 }
 
-ts_t app_task_get_pminfo(systask_id_t task_id, systask_postmortem_t *pminfo) {
-  return ts_make(syscall_invoke2((uint32_t)task_id, (uint32_t)pminfo,
-                                 SYSCALL_APP_TASK_GET_PMINFO));
+ts_t app_root_get_timestamp(app_ring_t ring, int64_t *timestamp) {
+  return ts_make(syscall_invoke2(ring, (uint32_t)timestamp,
+                                 SYSCALL_APP_ROOT_GET_TIMESTAMP));
 }
 
-void app_task_unload(systask_id_t task_id) {
-  syscall_invoke1((uint32_t)task_id, SYSCALL_APP_TASK_UNLOAD);
+#include <io/app_arena.h>
+
+ts_t app_arena_get_info(app_arena_info_t *info) {
+  return ts_make(syscall_invoke1((uint32_t)info, SYSCALL_APP_ARENA_GET_INFO));
 }
 
-app_cache_handle_t app_cache_create_image(const app_hash_t *hash, size_t size) {
-  return (app_cache_handle_t)syscall_invoke2((uint32_t)hash, (uint32_t)size,
-                                             SYSCALL_APP_CACHE_CREATE_IMAGE);
+ts_t app_arena_clear_event(void) {
+  return ts_make(syscall_invoke0(SYSCALL_APP_ARENA_CLEAR_EVENT));
 }
 
-ts_t app_cache_write_image(app_cache_handle_t handle, uintptr_t offset,
-                           const void *data, size_t data_size) {
-  return ts_make(syscall_invoke4((uint32_t)handle, (uint32_t)offset,
-                                 (uint32_t)data, data_size,
-                                 SYSCALL_APP_CACHE_WRITE_IMAGE));
+ts_t app_arena_create_image(const void *header, size_t header_size,
+                            const sha256_digest_t *proof, size_t proof_size,
+                            app_image_handle_t *handle) {
+  return ts_make(syscall_invoke5(
+      (uint32_t)header, (uint32_t)header_size, (uint32_t)proof,
+      (uint32_t)proof_size, (uint32_t)handle, SYSCALL_APP_ARENA_CREATE_IMAGE));
 }
 
-ts_t app_cache_finalize_image(app_cache_handle_t handle, bool accept) {
-  return ts_make(syscall_invoke2((uint32_t)handle, (uint32_t)accept,
-                                 SYSCALL_APP_CACHE_FINALIZE_IMAGE));
+ts_t app_arena_next_image(app_image_iter_t *state, app_image_handle_t *handle) {
+  return ts_make(syscall_invoke2((uint32_t)state, (uint32_t)handle,
+                                 SYSCALL_APP_ARENA_NEXT_IMAGE));
+}
+
+ts_t app_image_get_info(app_image_handle_t handle, app_image_info_t *info) {
+  return ts_make(syscall_invoke2((uint32_t)handle, (uint32_t)info,
+                                 SYSCALL_APP_IMAGE_GET_INFO));
+}
+
+ts_t app_image_write_chunk(app_image_handle_t handle, const void *data,
+                           size_t size, const sha256_digest_t *hash) {
+  return ts_make(syscall_invoke4((uint32_t)handle, (uint32_t)data, size,
+                                 (uint32_t)hash,
+                                 SYSCALL_APP_IMAGE_WRITE_CHUNK));
+}
+
+ts_t app_image_delete(app_image_handle_t handle) {
+  return ts_make(syscall_invoke1((uint32_t)handle, SYSCALL_APP_IMAGE_DELETE));
+}
+
+ts_t app_image_run(app_image_handle_t handle, systask_id_t *task_id) {
+  return ts_make(syscall_invoke2((uint32_t)handle, (uint32_t)task_id,
+                                 SYSCALL_APP_IMAGE_RUN));
+}
+
+ts_t app_image_stop(app_image_handle_t handle) {
+  return ts_make(syscall_invoke1((uint32_t)handle, SYSCALL_APP_IMAGE_STOP));
+}
+
+ts_t app_image_get_pminfo(app_image_handle_t handle,
+                          systask_postmortem_t *pminfo) {
+  return ts_make(syscall_invoke2((uint32_t)handle, (uint32_t)pminfo,
+                                 SYSCALL_APP_IMAGE_GET_PMINFO));
 }
 
 #endif

@@ -1,10 +1,26 @@
 #!/usr/bin/env python3
 
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 from __future__ import annotations
 
 import json
 import subprocess
-from typing import Iterable
+from collections.abc import Iterable
 
 import click
 
@@ -98,7 +114,7 @@ def ci(
         assert model == _model
         group = next(iter(ui_res_dict[model].keys()))
         current_model = current_fixtures.setdefault(model, {})
-        current_group = current_model.setdefault(group, {})  # type: ignore
+        current_group = current_model.setdefault(group, {})
 
         if remove_missing:
             # get rid of tests that were not run in CI

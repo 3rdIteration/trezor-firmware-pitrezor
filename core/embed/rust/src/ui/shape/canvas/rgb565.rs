@@ -1,19 +1,11 @@
-use crate::{
-    error::Error,
-    trezorhal::bitblt::{BitBltCopy, BitBltFill},
-    ui::{
-        display::Color,
-        geometry::{Offset, Point, Rect},
-    },
-};
-
-use super::{
-    super::{Bitmap, BitmapFormat, BitmapView},
-    BasicCanvas, Canvas, CanvasBuilder, Viewport,
-};
-
 #[cfg(feature = "ui_blurring")]
 use super::super::DrawingCache;
+use super::super::{Bitmap, BitmapFormat, BitmapView};
+use super::{BasicCanvas, Canvas, CanvasBuilder, Viewport};
+use crate::trezorhal::bitblt::{BitBltCopy, BitBltFill};
+use crate::ui::display::Color;
+use crate::ui::geometry::{Offset, Point, Rect};
+use crate::ui::UIError;
 
 /// A struct representing 16-bit (RGB565) color canvas
 pub struct Rgb565Canvas<'a> {
@@ -33,7 +25,7 @@ impl<'a> Rgb565Canvas<'a> {
         stride: Option<usize>,
         min_height: Option<i16>,
         buff: &'a mut [u8],
-    ) -> Result<Self, Error> {
+    ) -> Result<Self, UIError> {
         let bitmap = Bitmap::new_mut(BitmapFormat::RGB565, stride, size, min_height, buff)?;
         let viewport = Viewport::from_size(bitmap.size());
         Ok(Self { bitmap, viewport })
@@ -88,7 +80,7 @@ impl<'a> CanvasBuilder<'a> for Rgb565Canvas<'a> {
 }
 
 impl<'a> Canvas for Rgb565Canvas<'a> {
-    fn view(&self) -> BitmapView {
+    fn view(&self) -> BitmapView<'_> {
         BitmapView::new(&self.bitmap)
     }
 

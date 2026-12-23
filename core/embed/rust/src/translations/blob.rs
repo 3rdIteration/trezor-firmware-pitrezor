@@ -1,14 +1,13 @@
 use core::{mem, str};
 
+use crypto::merkle::merkle_root;
+use crypto::{cosi, ed25519, sha256};
 use heapless::Vec;
 
-use crate::{
-    crypto::{cosi, ed25519, merkle::merkle_root, sha256},
-    error::{value_error, Error},
-    io::InputStream,
-};
-
-use super::{public_keys, translated_string::TranslatedString};
+use super::error::Error;
+use super::public_keys;
+use super::translated_string::TranslatedString;
+use crate::io::InputStream;
 
 pub const MAX_HEADER_LEN: u16 = 1024;
 pub const EMPTY_BYTE: u8 = 0xFF;
@@ -20,8 +19,6 @@ const SIGNATURE_THRESHOLD: u8 = 2;
 // purposes). We allow at most 3 for alignment 4. In practice right now this
 // should be max 1.
 const MAX_TABLE_PADDING: usize = 3;
-
-const INVALID_TRANSLATIONS_BLOB: Error = value_error!(c"Invalid translations blob");
 
 #[repr(C, packed)]
 struct OffsetEntry {
@@ -39,25 +36,115 @@ fn validate_offset_table(
     mut iter: impl Iterator<Item = u16>,
 ) -> Result<(), Error> {
     // every offset table must have at least the sentinel
-    let mut prev = iter.next().ok_or(INVALID_TRANSLATIONS_BLOB)?;
+    let mut prev = iter.next().ok_or(Error::InvalidOffsetTable)?;
     if prev != 0 {
         // first offset must always be 0 (even as a sentinel, indicating no data)
-        return Err(INVALID_TRANSLATIONS_BLOB);
+        return Err(Error::InvalidOffsetTable);
     }
     for next in iter {
         // offsets must be in ascending order
         if prev > next {
-            return Err(INVALID_TRANSLATIONS_BLOB);
+            return Err(Error::InvalidOffsetTable);
         }
         prev = next;
     }
     // sentinel needs to be at least data_len - MAX_TABLE_PADDING, and at most
     // data_len
     let sentinel: usize = prev.into();
-    if sentinel < data_len - MAX_TABLE_PADDING || sentinel > data_len {
-        return Err(INVALID_TRANSLATIONS_BLOB);
+    // saturating_sub: data_len can be smaller than MAX_TABLE_PADDING
+    if sentinel < data_len.saturating_sub(MAX_TABLE_PADDING) || sentinel > data_len {
+        return Err(Error::InvalidOffsetTable);
     }
     Ok(())
+}
+
+#[cfg(feature = "ui_font_kerning")]
+#[derive(Clone, Copy)]
+#[repr(C, packed)]
+struct KernIndexEntry {
+    left_cp: u16,
+    count: u16,
+}
+
+#[cfg(feature = "ui_font_kerning")]
+#[derive(Clone, Copy)]
+#[repr(C, packed)]
+struct KernPair {
+    right_cp: u16,
+    value: i8,
+    _pad: u8,
+}
+
+#[cfg(feature = "ui_font_kerning")]
+/// Two-level kerning table stored in the translations blob.
+/// Binary layout (after the outer BlobTable slice):
+///   [u16 data_bytes]               (outer KerningList length prefix)
+///   [u16 index_count]
+///   [KernIndexEntry] × index_count (4 bytes each, sorted by left_cp)
+///   [u16 pair_count]
+///   [KernPair]       × pair_count  (4 bytes each)
+///
+/// Start offset in pairs for entry i is the sum of counts for all preceding
+/// entries.
+pub struct KerningTable<'a> {
+    index: &'a [KernIndexEntry],
+    pairs: &'a [KernPair],
+}
+
+#[cfg(feature = "ui_font_kerning")]
+impl<'a> KerningTable<'a> {
+    pub fn new(mut reader: InputStream<'a>) -> Result<Self, Error> {
+        // First u16 is the outer byte-length prefix written by KerningList.SUBCON.
+        // Used to cross-validate the explicit index_count and pair_count fields.
+        let data_bytes: usize = reader.read_u16_le()?.into();
+        let index_count: usize = reader.read_u16_le()?.into();
+
+        let index_size = index_count * mem::size_of::<KernIndexEntry>();
+
+        let index_data = reader.read(index_size)?;
+        // SAFETY: KernIndexEntry is #[repr(C, packed)] with size 4, align 1.
+        let (_prefix, index, _suffix) = unsafe { index_data.align_to::<KernIndexEntry>() };
+        if !_prefix.is_empty() || !_suffix.is_empty() {
+            return Err(Error::InvalidAlignment);
+        }
+
+        let pair_count: usize = reader.read_u16_le()?.into();
+        let pairs_size = pair_count * mem::size_of::<KernPair>();
+
+        // Validate that data_bytes is consistent with the explicit counts.
+        let expected_data_bytes = 2 + index_size + 2 + pairs_size;
+        if data_bytes != expected_data_bytes {
+            return Err(Error::InvalidLength);
+        }
+
+        let pairs_data = reader.read(pairs_size)?;
+        // SAFETY: KernPair is #[repr(C, packed)] with size 4, align 1.
+        let (_prefix, pairs, _suffix) = unsafe { pairs_data.align_to::<KernPair>() };
+        if !_prefix.is_empty() || !_suffix.is_empty() {
+            return Err(Error::InvalidAlignment);
+        }
+
+        Ok(Self { index, pairs })
+    }
+
+    pub fn get(&self, left_cp: u16, right_cp: u16) -> Option<i8> {
+        let mut offset = 0usize;
+        for &entry in self.index {
+            if entry.left_cp == left_cp {
+                for &pair in &self.pairs[offset..offset + entry.count as usize] {
+                    if pair.right_cp == right_cp {
+                        return Some(pair.value);
+                    }
+                }
+                return None;
+            }
+            if entry.left_cp > left_cp {
+                break; // index is sorted
+            }
+            offset += entry.count as usize;
+        }
+        None
+    }
 }
 
 impl<'a> Table<'a> {
@@ -70,7 +157,7 @@ impl<'a> Table<'a> {
         // a valid OffsetEntry value.
         let (_prefix, offsets, _suffix) = unsafe { offsets_data.align_to::<OffsetEntry>() };
         if !_prefix.is_empty() || !_suffix.is_empty() {
-            return Err(INVALID_TRANSLATIONS_BLOB);
+            return Err(Error::InvalidAlignment);
         }
 
         Ok(Self {
@@ -85,7 +172,7 @@ impl<'a> Table<'a> {
             self.offsets.iter().last().map(|it| it.id),
             Some(SENTINEL_ID)
         ) {
-            return Err(INVALID_TRANSLATIONS_BLOB);
+            return Err(Error::InvalidOffsetTable);
         }
         // check that the ids are sorted
         let Some(first_entry) = self.offsets.first() else {
@@ -95,7 +182,7 @@ impl<'a> Table<'a> {
         let mut prev_id = first_entry.id;
         for entry in self.offsets.iter().skip(1) {
             if entry.id <= prev_id {
-                return Err(INVALID_TRANSLATIONS_BLOB);
+                return Err(Error::InvalidOffsetTable);
             }
             prev_id = entry.id;
         }
@@ -108,7 +195,9 @@ impl<'a> Table<'a> {
             .ok()
             .and_then(|idx| {
                 let start = self.offsets[idx].offset.into();
-                let end = self.offsets[idx + 1].offset.into();
+                // When `id` is the sentinel, `idx` is the last entry and there
+                // is no next offset to read - return None instead of panicking.
+                let end = self.offsets.get(idx + 1)?.offset.into();
                 self.data.get(start..end)
             })
     }
@@ -137,9 +226,9 @@ impl<'a> TranslationStringsChunk<'a> {
         // a sequence of u16 values is safe.
         let (_prefix, offsets, _suffix) = unsafe { offsets_bytes.align_to::<u16>() };
         if !_prefix.is_empty() || !_suffix.is_empty() {
-            return Err(INVALID_TRANSLATIONS_BLOB);
+            return Err(Error::InvalidAlignment);
         }
-        let strings = str::from_utf8(reader.rest()).map_err(|_| INVALID_TRANSLATIONS_BLOB)?;
+        let strings = str::from_utf8(reader.rest())?;
         validate_offset_table(strings.len(), offsets.iter().copied())?;
         Ok(Self { strings, offsets })
     }
@@ -166,11 +255,13 @@ pub struct Translations<'a> {
     header: TranslationsHeader<'a>,
     chunks: Vec<TranslationStringsChunk<'a>, MAX_TRANSLATION_CHUNKS>,
     fonts: Table<'a>,
+    #[cfg(feature = "ui_font_kerning")]
+    kernings: Table<'a>,
 }
 
 fn read_u16_prefixed_block<'a>(reader: &mut InputStream<'a>) -> Result<InputStream<'a>, Error> {
     let len = reader.read_u16_le()?;
-    reader.read_stream(len.into())
+    Ok(reader.read_stream(len.into())?)
 }
 
 impl<'a> Translations<'a> {
@@ -183,14 +274,14 @@ impl<'a> Translations<'a> {
         let remaining = blob_reader.rest();
         if !remaining.iter().all(|&b| b == EMPTY_BYTE) {
             // TODO optimize to quadwords?
-            return Err(value_error!(c"Trailing data in translations blob"));
+            return Err(Error::TrailingData);
         }
 
         let payload_bytes = payload_reader.rest();
 
-        let payload_digest = sha256::digest(payload_bytes);
+        let payload_digest = sha256::Sha256::digest(payload_bytes);
         if payload_digest != header.data_hash {
-            return Err(INVALID_TRANSLATIONS_BLOB);
+            return Err(Error::InvalidDataHash);
         }
 
         let mut payload_reader = InputStream::new(payload_bytes);
@@ -198,10 +289,6 @@ impl<'a> Translations<'a> {
         // construct translations data
         let chunks = header.parse_translation_chunks(&mut payload_reader)?;
         let fonts_reader = read_u16_prefixed_block(&mut payload_reader)?;
-
-        if payload_reader.remaining() > 0 {
-            return Err(INVALID_TRANSLATIONS_BLOB);
-        }
 
         // construct and validate font table
         let fonts = Table::new(fonts_reader)?;
@@ -211,10 +298,45 @@ impl<'a> Translations<'a> {
             let font_table = Table::new(reader)?;
             font_table.validate()?;
         }
+
+        let _kernings = match header.blob_magic {
+            BlobMagic::V2 if payload_reader.remaining() > 0 => {
+                let kerning_reader = read_u16_prefixed_block(&mut payload_reader)?;
+
+                // construct and validate kerning table
+                let kernings = Table::new(kerning_reader)?;
+                kernings.validate()?;
+
+                // Validate by parsing the kernings table
+                #[cfg(feature = "ui_font_kerning")]
+                for (_, kern_data) in kernings.iter() {
+                    let reader = InputStream::new(kern_data);
+                    KerningTable::new(reader)?;
+                }
+
+                kernings
+            }
+            BlobMagic::V0 | BlobMagic::V1 => {
+                if payload_reader.remaining() > 0 {
+                    return Err(Error::TrailingData);
+                }
+                Table {
+                    offsets: &[],
+                    data: &[],
+                }
+            }
+            _ => Table {
+                offsets: &[],
+                data: &[],
+            },
+        };
+
         Ok(Self {
             header,
             chunks,
             fonts,
+            #[cfg(feature = "ui_font_kerning")]
+            kernings: _kernings,
         })
     }
 
@@ -290,6 +412,30 @@ impl<'a> Translations<'a> {
     pub fn get_utf8_glyph<'b>(&'b self, codepoint: u16, font_index: u16) -> Option<&'b [u8]> {
         self.font(font_index).and_then(|t| t.get(codepoint))
     }
+
+    /// Return the kerning value for the given pair of codepoints in the
+    /// specified font.
+    ///
+    /// SAFETY: Do not mess with the lifetimes in this signature.
+    ///
+    /// The lifetimes are a useful lie that bind the lifetime of the returned
+    /// string not to the underlying data, but to the _reference_ to the
+    /// translations object. This is to facilitate safe interface to
+    /// flash-based translations. See docs for `flash::get` for details.
+    #[cfg(feature = "ui_font_kerning")]
+    #[allow(clippy::needless_lifetimes)]
+    pub fn get_utf8_kernings<'b>(
+        &'b self,
+        left_codepoint: u16,
+        right_codepoint: u16,
+        font_index: u16,
+    ) -> Option<i8> {
+        self.kernings.get(font_index).and_then(|data: &'a [u8]| {
+            let reader = InputStream::new(data);
+            let kern_table = KerningTable::new(reader).ok()?;
+            kern_table.get(left_codepoint, right_codepoint)
+        })
+    }
 }
 
 pub struct TranslationsHeader<'a> {
@@ -317,22 +463,21 @@ fn read_fixedsize_str<'a>(reader: &mut InputStream<'a>, len: usize) -> Result<&'
     let bytes = reader.read(len)?;
     let find_zero = bytes.iter().position(|&b| b == 0).unwrap_or(len);
     let bytes_trimmed = &bytes[..find_zero];
-    core::str::from_utf8(bytes_trimmed).map_err(|_| INVALID_TRANSLATIONS_BLOB)
+    core::str::from_utf8(bytes_trimmed).map_err(|_| Error::InvalidString)
 }
 
 enum BlobMagic {
     V0,
     V1,
+    V2,
 }
 
 impl BlobMagic {
     fn parse_length(&self, reader: &mut InputStream<'_>) -> Result<usize, Error> {
         Ok(match self {
             Self::V0 => reader.read_u16_le()?.into(),
-            Self::V1 => reader
-                .read_u32_le()?
-                .try_into() // can fail only on 16-bit system
-                .map_err(|_| Error::OutOfRange)?,
+            /* u32 -> usize can fail only on 16-bit system: */
+            Self::V1 | Self::V2 => unwrap!(reader.read_u32_le()?.try_into()),
         })
     }
 }
@@ -350,7 +495,8 @@ impl ContainerPrefix {
         let blob_magic = match data {
             b"TRTR00" => BlobMagic::V0,
             b"TRTR01" => BlobMagic::V1,
-            _ => return Err(Error::ValueError(c"Unknown blob magic")),
+            b"TRTR02" => BlobMagic::V2,
+            _ => return Err(Error::BadMagic),
         };
         let container_length = blob_magic.parse_length(reader)?;
         let prefix_length = reader.tell() - offset;
@@ -399,17 +545,17 @@ impl<'a> TranslationsHeader<'a> {
 
         let magic = header_reader.read(Self::HEADER_MAGIC.len())?;
         if magic != Self::HEADER_MAGIC {
-            return Err(INVALID_TRANSLATIONS_BLOB);
+            return Err(Error::BadMagic);
         }
 
         let language = read_fixedsize_str(&mut header_reader, Self::LANGUAGE_TAG_LEN)?;
         if language.is_empty() {
-            return Err(INVALID_TRANSLATIONS_BLOB);
+            return Err(Error::InvalidString);
         }
 
         let model = read_fixedsize_str(&mut header_reader, 4)?;
         if model != crate::trezorhal::model::INTERNAL_NAME {
-            return Err(value_error!(c"Wrong Trezor model"));
+            return Err(Error::InvalidString);
         }
 
         let version_bytes = header_reader.read(4)?;
@@ -435,7 +581,7 @@ impl<'a> TranslationsHeader<'a> {
         // SAFETY: sha256::Digest is a plain array of u8, so any bytes are valid
         let (_prefix, merkle_proof, _suffix) = unsafe { proof_bytes.align_to::<sha256::Digest>() };
         if !_prefix.is_empty() || !_suffix.is_empty() {
-            return Err(INVALID_TRANSLATIONS_BLOB);
+            return Err(Error::InvalidAlignment);
         }
         let signature = cosi::Signature::new(
             proof_reader.read_byte()?,
@@ -444,12 +590,12 @@ impl<'a> TranslationsHeader<'a> {
 
         // check that there is no trailing data in the proof section
         if proof_reader.remaining() > 0 {
-            return Err(INVALID_TRANSLATIONS_BLOB);
+            return Err(Error::TrailingData);
         }
 
         // check that the declared data section length matches the container size
         if prefix.container_length - reader.tell() != data_len {
-            return Err(INVALID_TRANSLATIONS_BLOB);
+            return Err(Error::InvalidLength);
         }
 
         let new = Self {
@@ -473,28 +619,29 @@ impl<'a> TranslationsHeader<'a> {
     ) -> Result<Vec<TranslationStringsChunk<'a>, MAX_TRANSLATION_CHUNKS>, Error> {
         let chunks_count = match self.blob_magic {
             BlobMagic::V0 => 1,
-            BlobMagic::V1 => reader.read_u16_le()?.into(),
+            BlobMagic::V1 | BlobMagic::V2 => reader.read_u16_le()?.into(),
         };
         if chunks_count > MAX_TRANSLATION_CHUNKS {
-            return Err(Error::OutOfRange);
+            return Err(Error::InvalidLength);
         }
         let mut chunks = Vec::new();
         for _ in 0..chunks_count {
             let chunk_reader = read_u16_prefixed_block(reader)?;
             let chunk = TranslationStringsChunk::parse_from(chunk_reader)?;
-            chunks.push(chunk).map_err(|_| INVALID_TRANSLATIONS_BLOB)?;
+            chunks.push(chunk).map_err(|_| Error::InvalidString)?;
         }
         Ok(chunks)
     }
 
     fn verify_with_keys(&self, public_keys: &[ed25519::PublicKey]) -> Result<(), Error> {
         let merkle_root = merkle_root(self.header_bytes, self.merkle_proof);
-        Ok(cosi::verify(
+        cosi::verify(
             SIGNATURE_THRESHOLD,
             &merkle_root,
             public_keys,
             &self.signature,
-        )?)
+        )
+        .map_err(|_| Error::InvalidSignature)
     }
 
     pub fn verify(&self) -> Result<(), Error> {
@@ -529,10 +676,56 @@ mod tests {
             ENGLISH_CHUNK.offsets.iter().copied(),
         )
         .expect("offsets are valid");
-        assert!(ENGLISH_CHUNK.strings.is_ascii());
+        // NBSP is the one non-ASCII character allowed in English strings:
+        // `Font::get_glyph` maps it to a plain space, so it renders from the
+        // built-in 0x20..0x7E glyph table without needing a translation blob.
+        assert!(ENGLISH_CHUNK
+            .strings
+            .chars()
+            .all(|c| c.is_ascii() || c == '\u{00a0}'));
         for i in 0..ENGLISH_CHUNK.len() {
             ENGLISH_CHUNK.get(i).expect("valid index");
         }
         assert_eq!(ENGLISH_CHUNK.get(ENGLISH_CHUNK.len()), None);
+    }
+
+    #[test]
+    fn test_table_get() {
+        // Table layout: u16 count, (count + 1) packed (u16 id, u16 offset)
+        // entries (the last one being the sentinel), then the data.
+        let bytes: &[u8] = &[
+            2, 0, // entry count
+            1, 0, 0, 0, // id 1, offset 0
+            2, 0, 3, 0, // id 2, offset 3
+            0xFF, 0xFF, 6, 0, // sentinel id, offset 6
+            b'a', b'b', b'c', b'd', b'e', b'f',
+        ];
+        let table = Table::new(InputStream::new(bytes)).expect("valid table");
+        table.validate().expect("valid table");
+        assert_eq!(table.get(1), Some(&b"abc"[..]));
+        assert_eq!(table.get(2), Some(&b"def"[..]));
+        assert_eq!(table.get(3), None);
+        // Asking for the sentinel id must not panic and must return None.
+        assert_eq!(table.get(SENTINEL_ID), None);
+    }
+
+    #[test]
+    fn test_validate_offset_table_small_data() {
+        // data_len smaller than MAX_TABLE_PADDING must not underflow
+        // (overflow-checked builds would panic).
+        assert!(validate_offset_table(0, core::iter::once(0)).is_ok());
+        assert!(validate_offset_table(1, core::iter::once(0)).is_ok());
+        assert!(validate_offset_table(2, core::iter::once(0)).is_ok());
+        assert!(validate_offset_table(3, core::iter::once(0)).is_ok());
+        assert!(validate_offset_table(4, core::iter::once(0)).is_err());
+        assert!(validate_offset_table(5, core::iter::once(0)).is_err());
+        // sentinel pointing beyond the data is still rejected
+        assert!(validate_offset_table(0, [0, 1].into_iter()).is_err());
+        assert!(validate_offset_table(1, [0, 1].into_iter()).is_ok());
+        assert!(validate_offset_table(2, [0, 1].into_iter()).is_ok());
+        assert!(validate_offset_table(3, [0, 1].into_iter()).is_ok());
+        assert!(validate_offset_table(4, [0, 1].into_iter()).is_ok());
+        assert!(validate_offset_table(5, [0, 1].into_iter()).is_err());
+        assert!(validate_offset_table(6, [0, 1].into_iter()).is_err());
     }
 }

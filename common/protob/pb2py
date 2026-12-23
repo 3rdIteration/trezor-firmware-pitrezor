@@ -12,7 +12,6 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
 
 import click
 import construct as c
@@ -43,15 +42,15 @@ TYPE_NAMES = {
 }
 
 FIELD_TYPES_RUST_BLOB = {
-    FieldDescriptor.TYPE_UINT64: 0,
     FieldDescriptor.TYPE_UINT32: 0,
-    FieldDescriptor.TYPE_SINT64: 1,
     FieldDescriptor.TYPE_SINT32: 1,
-    FieldDescriptor.TYPE_BOOL: 2,
-    FieldDescriptor.TYPE_BYTES: 3,
-    FieldDescriptor.TYPE_STRING: 4,
-    FieldDescriptor.TYPE_ENUM: 5,
-    FieldDescriptor.TYPE_MESSAGE: 6,
+    FieldDescriptor.TYPE_UINT64: 2,
+    FieldDescriptor.TYPE_SINT64: 3,
+    FieldDescriptor.TYPE_BOOL: 4,
+    FieldDescriptor.TYPE_BYTES: 5,
+    FieldDescriptor.TYPE_STRING: 6,
+    FieldDescriptor.TYPE_ENUM: 7,
+    FieldDescriptor.TYPE_MESSAGE: 8,
 }
 
 INT_TYPES = (
@@ -234,11 +233,11 @@ class ProtoField:
 @dataclass
 class ProtoMessage:
     name: str
-    wire_type: Optional[int]
+    wire_type: int | None
     orig: object
     extensions: dict
 
-    fields: List[ProtoField]
+    fields: list[ProtoField]
 
     @classmethod
     def from_message(cls, descriptor: "Descriptor", message):
@@ -742,8 +741,8 @@ WritableFile = click.Path(dir_okay=False, writable=True)
 WritableDirectory = click.Path(exists=True, file_okay=False, writable=True)
 
 
-@click.command()
 # fmt: off
+@click.command()
 @click.argument("proto", nargs=-1, type=ReadableFile, required=True)
 @click.option("--python-outdir", type=WritableDirectory, help="Output directory for Python classes (contents will be deleted)")
 @click.option("--python-extension", default="py", help="Use .pyi to generate type stubs")

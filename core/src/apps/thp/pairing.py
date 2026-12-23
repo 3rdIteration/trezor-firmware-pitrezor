@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from trezor import protobuf
+from trezor import protobuf, utils
 from trezor.crypto import random
 from trezor.crypto.hashlib import sha256
 from trezor.enums import ThpMessageType, ThpPairingMethod
@@ -45,7 +45,8 @@ if __debug__:
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
-    from typing import Any, Callable, Concatenate, ParamSpec
+    from collections.abc import Callable
+    from typing import Any, Concatenate, ParamSpec
 
     from trezorui_api import UiResult
 
@@ -144,8 +145,7 @@ async def handle_pairing_request(
             # Should raise UnexpectedMessageException
             result = await ctx.show_pairing_method_screen()
         except UnexpectedMessageException as e:
-            if (raw_response := e.msg) is None:
-                raise  # propagate stale channel preemption
+            raw_response = e.msg
             req_type = protobuf.type_for_wire(
                 ctx.message_type_enum_name, raw_response.type
             )
@@ -191,7 +191,7 @@ async def handle_credential_phase(
     if credential is not None:
         autoconnect = is_credential_autoconnect(credential)
         if not autoconnect:
-            autoconnect = ctx.channel_ctx.is_channel_to_replace()
+            autoconnect = ctx.channel_ctx.is_autoconnected()
         if credential.cred_metadata is not None:
             ctx.host_name = credential.cred_metadata.host_name
             ctx.app_name = credential.cred_metadata.app_name
@@ -304,9 +304,13 @@ async def _handle_code_entry_cpace(
     if message.tag is None:
         raise DataError("Message ThpCodeEntryCpaceHostTag is missing a tag")
 
-    ctx.cpace.compute_shared_secret(message.cpace_host_public_key)
+    try:
+        ctx.cpace.compute_shared_secret(message.cpace_host_public_key)
+    except ValueError:
+        raise DataError("Invalid CPACE host public key")
+
     expected_tag = sha256(ctx.cpace.shared_secret).digest()
-    if expected_tag != message.tag:
+    if not utils.consteq(expected_tag, message.tag):
         raise DataError("Unexpected Code Entry Tag")
 
     if ctx.code_entry_secret is None:
@@ -404,13 +408,10 @@ async def _handle_credential_request(
         # Cannot ask for autoconnect=True credential directly after pairing
         if ctx.channel_ctx.credential is None:
             raise DataError("Cannot ask for autoconnect credential after pairing")
-        from storage.cache_common import CHANNEL_HOST_STATIC_PUBKEY
 
         from .credential_manager import validate_credential
 
-        host_static_public_key = ctx.channel_ctx.channel_cache.get(
-            CHANNEL_HOST_STATIC_PUBKEY
-        )
+        host_static_public_key = ctx.channel_ctx.get_host_static_public_key()
 
         if not host_static_public_key or not validate_credential(
             credential=ctx.channel_ctx.credential,
@@ -433,6 +434,14 @@ async def _handle_credential_request(
         app_name=ctx.app_name,
         autoconnect=autoconnect,
     )
+
+    # The `host_static_public_key` used in the credential can be different from the
+    # one used in the handshake. This is a deliberate choice, as it gives more
+    # flexibility to the host.
+    # Example usage: the host uses a randomly generated key to pair with an unknown
+    # device, but the static keys used for credentials (known devices) are chosen,
+    # e.g., a single key used for all known Trezors, or keys derived from a key
+    # hierarchy.
     credential = issue_credential(message.host_static_public_key, credential_metadata)
 
     return await ctx.call_any(
@@ -454,7 +463,7 @@ async def _handle_end_request(
 
 
 async def _end_pairing(ctx: PairingContext) -> ThpEndResponse:
-    ctx.channel_ctx.replace_old_channels_with_the_same_host_public_key()
+    ctx.channel_ctx.end_pairing_and_replace()
     ctx.channel_ctx.set_channel_state(ChannelState.ENCRYPTED_TRANSPORT)
     return ThpEndResponse()
 

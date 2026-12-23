@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -16,7 +16,7 @@
 
 import math
 import time
-from typing import TYPE_CHECKING, Tuple
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -24,10 +24,10 @@ from trezorlib import btc, device, exceptions, messages
 from trezorlib.client import PassphraseSetting
 from trezorlib.debuglink import DebugLink, LayoutType
 from trezorlib.protobuf import MessageType
+from trezorlib.testing import translations as TR
 from trezorlib.tools import parse_path
 
 from .. import common
-from .. import translations as TR
 from ..device_tests.bitcoin.coinjoin_req import make_coinjoin_request
 from ..tx_cache import TxCache
 from . import recovery
@@ -35,8 +35,7 @@ from .common import go_next, unlock_gesture
 
 if TYPE_CHECKING:
     from trezorlib.debuglink import LayoutContent
-
-    from ..device_handler import BackgroundDeviceHandler
+    from trezorlib.testing.device_handler import BackgroundDeviceHandler
 
 TX_CACHE_MAINNET = TxCache("Bitcoin")
 TX_CACHE_TESTNET = TxCache("Testnet")
@@ -54,14 +53,14 @@ TXHASH_d5f65e = bytes.fromhex(
 PIN4 = "1234"
 
 
-def _passphrase_j(debug: DebugLink) -> Tuple[int, int]:
+def _passphrase_j(debug: DebugLink) -> tuple[int, int]:
     if debug.layout_type is LayoutType.Bolt:
         return debug.screen_buttons.pin_passphrase_grid(1, 1)
     else:
         return debug.screen_buttons.pin_passphrase_grid(0, 1)
 
 
-def _center_button(debug: DebugLink) -> Tuple[int, int]:
+def _center_button(debug: DebugLink) -> tuple[int, int]:
     return debug.screen_buttons.pin_passphrase_grid(1, 1)
 
 
@@ -72,7 +71,9 @@ def set_autolock_delay(device_handler: "BackgroundDeviceHandler", delay_ms: int)
     debug.input("1234")
     session = device_handler.result()
 
-    device_handler.run_with_provided_session(session, device.apply_settings, auto_lock_delay_ms=delay_ms)  # type: ignore
+    device_handler.run_with_provided_session(
+        session, device.apply_settings, auto_lock_delay_ms=delay_ms
+    )  # type: ignore
 
     debug.synchronize_at(TR.auto_lock__title)
     assert TR.regexp("auto_lock__change_template").match(
@@ -109,7 +110,9 @@ def test_autolock_interrupts_signing(device_handler: "BackgroundDeviceHandler"):
         script_type=messages.OutputScriptType.PAYTOADDRESS,
     )
 
-    device_handler.run_with_provided_session(session, btc.sign_tx, "Bitcoin", [inp1], [out1], prev_txes=TX_CACHE_MAINNET)  # type: ignore
+    device_handler.run_with_provided_session(
+        session, btc.sign_tx, "Bitcoin", [inp1], [out1], prev_txes=TX_CACHE_MAINNET
+    )  # type: ignore
 
     debug.synchronize_at([TR.words__send, TR.words__address, TR.words__recipient])
     assert (
@@ -213,7 +216,8 @@ def test_autolock_does_not_interrupt_signing(device_handler: "BackgroundDeviceHa
         if debug.layout_type in (LayoutType.Bolt, LayoutType.Eckhart):
             debug.click(debug.screen_buttons.ok(), wait=False)
         elif debug.layout_type is LayoutType.Caesar:
-            debug.press_middle(wait=False)
+            # confirm immediately (holding the button would postpone the autolock)
+            debug.press_yes(wait=False)
         elif debug.layout_type is LayoutType.Delizia:
             debug.click(debug.screen_buttons.tap_to_confirm(), wait=False)
         else:

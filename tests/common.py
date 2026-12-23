@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -19,8 +19,9 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Generator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Generator, Optional
+from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 import pytest
@@ -35,10 +36,6 @@ if TYPE_CHECKING:
     from trezorlib.client import Session
     from trezorlib.debuglink import DebugLink
     from trezorlib.messages import ButtonRequest
-
-PRIVATE_KEYS_DEV = [byte * 32 for byte in (b"\xdd", b"\xde", b"\xdf")]
-
-BRGeneratorType = Generator[None, messages.ButtonRequest, None]
 
 
 # fmt: off
@@ -85,7 +82,7 @@ COMMON_FIXTURES_DIR = (
 MOCK_GET_ENTROPY = mock.Mock(return_value=EXTERNAL_ENTROPY)
 
 
-def parametrize_using_common_fixtures(*paths: str) -> "MarkDecorator":
+def parametrize_using_common_fixtures(*paths: str) -> MarkDecorator:
     fixtures = []
     for path in paths:
         fixtures.append(json.loads((COMMON_FIXTURES_DIR / path).read_text()))
@@ -174,8 +171,8 @@ def generate_entropy(
 
 
 def click_through(
-    debug: "DebugLink", screens: int, code: Optional[messages.ButtonRequestType] = None
-) -> Generator[None, "ButtonRequest", None]:
+    debug: DebugLink, screens: int, code: messages.ButtonRequestType | None = None
+) -> Generator[None, ButtonRequest, None]:
     """Click through N dialog screens.
 
     For use in an input flow function.
@@ -196,8 +193,8 @@ def click_through(
 
 
 def read_and_confirm_mnemonic(
-    debug: "DebugLink", choose_wrong: bool = False
-) -> Generator[None, "ButtonRequest", Optional[str]]:
+    debug: DebugLink, choose_wrong: bool = False
+) -> Generator[None, ButtonRequest, str | None]:
     """Read mnemonic words from the screen and answer
     confirmation questions.
     Return the full mnemonic or None if `choose_wrong` is True.
@@ -227,8 +224,8 @@ def read_and_confirm_mnemonic(
 
 
 def read_mnemonic_from_screen_bolt(
-    debug: "DebugLink",
-) -> Generator[None, "ButtonRequest", list[str]]:
+    debug: DebugLink,
+) -> Generator[None, ButtonRequest, list[str]]:
     mnemonic: list[str] = []
     br = yield
     assert br.pages is not None
@@ -245,8 +242,8 @@ def read_mnemonic_from_screen_bolt(
 
 
 def read_mnemonic_from_screen_caesar(
-    debug: "DebugLink",
-) -> Generator[None, "ButtonRequest", list[str]]:
+    debug: DebugLink,
+) -> Generator[None, ButtonRequest, list[str]]:
     mnemonic: list[str] = []
     yield  # write down all 12 words in order
     debug.press_yes()
@@ -265,8 +262,8 @@ def read_mnemonic_from_screen_caesar(
 
 
 def read_mnemonic_from_screen_delizia(
-    debug: "DebugLink",
-) -> Generator[None, "ButtonRequest", list[str]]:
+    debug: DebugLink,
+) -> Generator[None, ButtonRequest, list[str]]:
     mnemonic: list[str] = []
     br = yield
     assert br.pages is not None
@@ -286,8 +283,8 @@ def read_mnemonic_from_screen_delizia(
 
 
 def read_mnemonic_from_screen_eckhart(
-    debug: "DebugLink",
-) -> Generator[None, "ButtonRequest", list[str]]:
+    debug: DebugLink,
+) -> Generator[None, ButtonRequest, list[str]]:
     mnemonic: list[str] = []
     br = yield
     assert br.pages is not None
@@ -309,7 +306,7 @@ def read_mnemonic_from_screen_eckhart(
 
 
 def check_share(
-    debug: "DebugLink", mnemonic: list[str], choose_wrong: bool = False
+    debug: DebugLink, mnemonic: list[str], choose_wrong: bool = False
 ) -> bool:
     """
     Given the mnemonic word list, proceed with the backup check:
@@ -343,18 +340,19 @@ def check_share(
     return True
 
 
-def click_info_button_bolt(debug: "DebugLink") -> Generator[Any, Any, ButtonRequest]:
+def click_info_button_bolt(debug: DebugLink) -> Generator[Any, Any, ButtonRequest]:
     """Click Shamir backup info button and return back."""
     debug.press_info()
     debug.press_yes()
     return (yield)
 
 
-def click_info_button_delizia_eckhart(debug: "DebugLink"):
+def click_info_button_delizia_eckhart(debug: DebugLink):
     """Click Shamir backup info button, scroll through it and return back."""
     debug.click(debug.screen_buttons.menu())
     layout = debug.read_layout()
-    assert "VerticalMenu" in layout.all_components()
+    components = layout.all_components()
+    assert "VerticalMenu" in components or "ScrolledVerticalMenu" in components
     # Click on the first item in the vertical menu
     debug.button_actions.navigate_to_menu_item(0)
 
@@ -362,10 +360,8 @@ def click_info_button_delizia_eckhart(debug: "DebugLink"):
 
     # Go through the info screen pages
     for _ in range(layout.page_count() - 1):
-        if debug.layout_type is LayoutType.Delizia:
-            debug.swipe_up()
-        elif debug.layout_type is LayoutType.Eckhart:
-            debug.click(debug.screen_buttons.ok())
+        if debug.layout_type in (LayoutType.Delizia, LayoutType.Eckhart):
+            debug.click(debug.screen_buttons.actionbar_right())
 
     # Close info screen
     debug.click(debug.screen_buttons.menu())
@@ -380,49 +376,10 @@ def check_pin_backoff_time(attempts: int, start: float) -> None:
     assert got >= expected
 
 
-def get_test_address(session: "Session") -> str:
+def get_test_address(session: Session) -> str:
     """Fetch a testnet address on a fixed path. Useful to make a pin/passphrase
     protected call, or to identify the root secret (seed+passphrase)"""
     return btc.get_address(session, "Testnet", TEST_ADDRESS_N)
-
-
-def compact_size(n: int) -> bytes:
-    if n < 253:
-        return n.to_bytes(1, "little")
-    elif n < 0x1_0000:
-        return bytes([253]) + n.to_bytes(2, "little")
-    elif n < 0x1_0000_0000:
-        return bytes([254]) + n.to_bytes(4, "little")
-    else:
-        return bytes([255]) + n.to_bytes(8, "little")
-
-
-def get_text_possible_pagination(debug: "DebugLink", br: messages.ButtonRequest) -> str:
-    text = debug.read_layout().text_content()
-    if br.pages is not None:
-        for _ in range(br.pages - 1):
-            if debug.layout_type is LayoutType.Eckhart:
-                debug.click(debug.screen_buttons.ok())
-            else:
-                debug.swipe_up()
-            text += " "
-            text += debug.read_layout().text_content()
-    return text
-
-
-def swipe_if_necessary(
-    debug: "DebugLink", br_code: messages.ButtonRequestType | None = None
-) -> BRGeneratorType:
-    br = yield
-    if br_code is not None:
-        assert br.code == br_code
-    swipe_till_the_end(debug, br)
-
-
-def swipe_till_the_end(debug: "DebugLink", br: messages.ButtonRequest) -> None:
-    if br.pages is not None:
-        for _ in range(br.pages - 1):
-            debug.swipe_up()
 
 
 def is_core(session: Client | Session) -> bool:

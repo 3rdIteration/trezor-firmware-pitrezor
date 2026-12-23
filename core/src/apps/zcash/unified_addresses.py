@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
     from apps.common.coininfo import CoinInfo
 else:
-    IntEnum = object
+    IntEnum = int
 
 
 # Saves 50 bytes over `def prefix(coin: CoinInfo) -> str`
@@ -33,7 +33,7 @@ class Typecode(IntEnum):
 
 # Byte length of a receiver.
 # Saves 30 bytes over `def receiver_length(typecode: Typecode) -> int`
-RECEIVER_LENGTHS = {
+RECEIVER_LENGTHS: dict[int, int] = {
     Typecode.P2PKH: 20,
     Typecode.P2SH: 20,
     Typecode.SAPLING: 43,
@@ -104,7 +104,14 @@ def decode(addr_str: str, coin: CoinInfo) -> dict[int, bytes]:
     if encoding != Encoding.BECH32M:
         raise DataError("Bech32m encoding required.")
 
-    decoded = memoryview(bytearray(convertbits(data, 5, 8, False)))
+    try:
+        decoded = memoryview(bytearray(convertbits(data, 5, 8, False)))
+    except ValueError:
+        raise DataError("Bech32m decoding failed.")
+
+    if len(decoded) < 48:
+        raise DataError("Invalid address length")
+
     f4unjumble(decoded)
 
     # check trailing padding bytes
@@ -127,7 +134,7 @@ def decode(addr_str: str, coin: CoinInfo) -> dict[int, bytes]:
 
         length = read_compact_size(r)
         # if the typecode of the receiver is known, then verify receiver length
-        expected_length = RECEIVER_LENGTHS.get(Typecode(typecode))
+        expected_length = RECEIVER_LENGTHS.get(typecode)
         if expected_length is not None and length != expected_length:
             raise DataError("Unexpected receiver length")
 

@@ -1,5 +1,21 @@
 #!/usr/bin/env python3
 
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 import http.server
 import json
 import multiprocessing
@@ -66,9 +82,9 @@ class NoCacheRequestHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         if self.path == "/fixtures.json":
-
-            length = int(self.headers.get("content-length"))
-            field_data = self.rfile.read(length)
+            length = self.headers.get("content-length")
+            assert length
+            field_data = self.rfile.read(int(length))
             data = json.loads(field_data)
 
             test_name = data.get("test")
@@ -86,7 +102,7 @@ class NoCacheRequestHandler(http.server.SimpleHTTPRequestHandler):
 
 
 def launch_http_server(port: int) -> None:
-    http.server.test(HandlerClass=NoCacheRequestHandler, bind="localhost", port=port)  # type: ignore [test is defined]
+    http.server.test(HandlerClass=NoCacheRequestHandler, bind="localhost", port=port)  # type: ignore ["test" is not a known attribute]
 
 
 @click.command()

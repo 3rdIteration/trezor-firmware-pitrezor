@@ -1,7 +1,24 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import typing as t
@@ -22,7 +39,11 @@ from trezorlib.debuglink import TrezorTestContext as Client
 UI_TESTS_DIR = Path(__file__).resolve().parent
 SCREENS_DIR = UI_TESTS_DIR / "screens"
 IMAGES_DIR = SCREENS_DIR / "all_images"
-FIXTURES_FILE = UI_TESTS_DIR / "fixtures.json"
+# Test classes that keep their own fixtures (tests/clear_signing_tests) point
+# TREZOR_UI_FIXTURES at their file, so tests/ui_tests/fixtures.json is untouched.
+FIXTURES_FILE = Path(
+    os.environ.get("TREZOR_UI_FIXTURES") or UI_TESTS_DIR / "fixtures.json"
+)
 
 # fixtures.json are structured as follows:
 # {
@@ -74,7 +95,7 @@ def prepare_fixtures(
             new_tests = set(new_content.keys())
             old_tests = set(current_content.keys())
             missing_tests |= {
-                TestCase(model, group, test, language) for test in old_tests - new_tests
+                TestCase.from_fixtures(test, group) for test in old_tests - new_tests
             }
             current_content.clear()
             current_content.update(diff_languages)
@@ -141,7 +162,7 @@ def _get_bytes_from_png(png_file: Path) -> bytes:
     return Image.open(str(png_file)).tobytes()
 
 
-def _hash_files(path: Path) -> str:
+def hash_files(path: Path) -> str:
     files = path.iterdir()
     hasher = hashlib.sha256()
     for file in sorted(files):
@@ -157,6 +178,9 @@ def get_last_call_test_result(request: pytest.FixtureRequest) -> bool | None:
         return None
 
     return request.node.rep_call.passed  # type: ignore
+
+
+MAX_PATH_LENGTH = 128
 
 
 def _get_test_name_and_group(node_id: str) -> tuple[str, str]:
@@ -175,12 +199,12 @@ def _get_test_name_and_group(node_id: str) -> tuple[str, str]:
     # Test item name is usually function name, but when parametrization is used,
     # parameters are also part of the name. Some functions have very long parameter
     # names (tx hashes etc) that run out of maximum allowable filename length, so
-    # we limit the name to first 100 chars. This is not a problem with txhashes.
-    if len(new_name) <= 100:
+    # we limit the name to first MAX_PATH_LENGTH chars. This is not a problem with txhashes.
+    if len(new_name) <= MAX_PATH_LENGTH:
         return new_name, group_name
 
     differentiator = hashlib.sha256(new_name.encode()).hexdigest()
-    shortened_name = new_name[:91] + "-" + differentiator[:8]
+    shortened_name = new_name[: MAX_PATH_LENGTH - 9] + "-" + differentiator[:8]
     return shortened_name, group_name
 
 
@@ -290,7 +314,7 @@ class TestCase:
         result = TestResult(
             test=self,
             passed=get_last_call_test_result(request),
-            actual_hash=_hash_files(self.actual_dir),
+            actual_hash=hash_files(self.actual_dir),
             images=self.actual_screens[1],
         )
         result.save_metadata()

@@ -1,3 +1,19 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 """
 Helper functions for communication with GitHub.
 
@@ -6,9 +22,10 @@ Allowing for interaction with the test results, e.g. with UI tests.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any
 
 import requests
 
@@ -22,8 +39,13 @@ LIST_RUNS_TEMPLATE = "https://api.github.com/repos/trezor/trezor-firmware/action
 FIXTURES_TEMPLATE = "https://data.trezor.io/dev/firmware/ui_report/{run}/{job_instance}-fixtures.results.json"
 
 MODELS = [model.internal_name for model in models.ALL_MODELS]
-CORE_LANGUAGES = ["en", "cs", "de", "es", "fr", "it", "pt"]
-CORE_JOBS = ["core_device_test", "core_click_test", "core_persistence_test"]
+CORE_LANGUAGES = ["en", "cs", "de", "es", "fr", "id", "pt"]
+CORE_JOBS = [
+    "core_device_test",
+    "core_click_test",
+    "core_persistence_test",
+    "core_bootloader_test",
+]
 LEGACY_LANGUAGES = ["en"]
 LEGACY_JOBS = ["legacy_device_test"]
 

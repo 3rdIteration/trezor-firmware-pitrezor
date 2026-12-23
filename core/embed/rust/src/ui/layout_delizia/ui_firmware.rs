@@ -1,55 +1,49 @@
 use core::cmp::Ordering;
 
-use crate::{
-    error::{value_error, Error},
-    io::BinaryData,
-    micropython::{buffer::StrBuffer, gc::Gc, iter::IterBuf, list::List, obj::Obj, util},
-    storage,
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{
-            swipe_detect::SwipeSettings,
-            text::{
-                op::OpTextLayout,
-                paragraphs::{
-                    Checklist, Paragraph, ParagraphSource, ParagraphVecLong, ParagraphVecShort,
-                    Paragraphs, VecExt,
-                },
-                TextStyle,
-            },
-            Border, CachedJpeg, ComponentExt, Empty, FormattedText, MsgMap, Never, Timeout,
-        },
-        flow::FlowMsg,
-        geometry::{self, Direction, Offset},
-        layout::{
-            obj::{LayoutMaybeTrace, LayoutObj, RootComponent},
-            util::{ContentType, PropsList, RecoveryType, StrOrBytes},
-        },
-        notification::Notification,
-        ui_firmware::{
-            FirmwareUI, MAX_CHECKLIST_ITEMS, MAX_GROUP_SHARE_LINES, MAX_MENU_ITEMS,
-            MAX_PAIRED_DEVICES, MAX_WORD_QUIZ_ITEMS,
-        },
-        ModelUI,
-    },
-};
 use heapless::Vec;
 
-use super::{
-    component::{
-        check_homescreen_format, Bip39Input, CoinJoinProgress, Frame, FrameMsg, Homescreen,
-        Lockscreen, MnemonicKeyboard, PinKeyboard, Progress, PromptScreen, ScrolledVerticalMenu,
-        SelectWordCount, SelectWordCountLayout, Slip39Input, StatusScreen, SwipeContent,
-        SwipeUpScreen, TradeScreen, VerticalMenu, VerticalMenuChoiceMsg, VerticalMenuItem,
-        VerticalMenuItems,
-    },
-    flow::{
-        self, new_confirm_action_simple, ConfirmActionExtra, ConfirmActionMenuStrings,
-        ConfirmActionOptions, ConfirmActionStrings, ConfirmValue, ShowInfoParams,
-    },
-    fonts, theme, UIDelizia,
+use super::component::{
+    check_homescreen_format, Bip39Input, CoinJoinProgress, Frame, FrameMsg, Header, Homescreen,
+    Lockscreen, MnemonicKeyboard, MoreInfoScreen, NumberInputDialog, PinKeyboard, Progress,
+    PromptScreen, ScrolledVerticalMenu, SelectWordCount, SelectWordCountLayout, Slip39Input,
+    StatusScreen, SwipeContent, SwipeUpScreen, TradeScreen, VerticalMenu, VerticalMenuChoiceMsg,
+    VerticalMenuItem, VerticalMenuItems,
 };
+use super::flow::{
+    self, new_confirm_action_simple, show_info_screen, ConfirmActionExtra,
+    ConfirmActionMenuStrings, ConfirmActionOptions, ConfirmActionStrings, ConfirmValue,
+};
+use super::{fonts, theme, UIDelizia};
+use crate::io::BinaryData;
+use crate::micropython::buffer::StrBuffer;
+use crate::micropython::gc::Gc;
+use crate::micropython::iter::IterBuf;
+use crate::micropython::list::List;
+use crate::micropython::{util, Error, Obj};
+use crate::storage;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::swipe_detect::SwipeSettings;
+use crate::ui::component::text::op::OpTextLayout;
+use crate::ui::component::text::paragraphs::{
+    Checklist, Paragraph, ParagraphSource, ParagraphVecLong, ParagraphVecShort, Paragraphs, VecExt,
+};
+use crate::ui::component::text::TextStyle;
+use crate::ui::component::{
+    CachedJpeg, ComponentExt, Empty, FormattedText, MsgMap, Never, Timeout,
+};
+use crate::ui::flow::FlowMsg;
+use crate::ui::geometry::{self, Direction, Offset};
+use crate::ui::layout::menu_item_intent::MenuItemIntent;
+use crate::ui::layout::obj::{LayoutMaybeTrace, LayoutObj, RootComponent};
+use crate::ui::layout::util::{ContentType, PropsList, RecoveryType};
+use crate::ui::notification::Notification;
+use crate::ui::ui_firmware::{
+    DeviceMenuParams, FirmwareUI, SelectMenuItem, MAX_CHECKLIST_ITEMS, MAX_GROUP_SHARE_LINES,
+    MAX_MENU_ITEMS, MAX_WORD_QUIZ_ITEMS,
+};
+use crate::ui::ModelUI;
+use crate::util::interpolate::Item;
 
 impl FirmwareUI for UIDelizia {
     fn confirm_action(
@@ -57,11 +51,11 @@ impl FirmwareUI for UIDelizia {
         action: Option<TString<'static>>,
         description: Option<TString<'static>>,
         subtitle: Option<TString<'static>>,
-        _verb: Option<TString<'static>>,
+        verb: Option<TString<'static>>,
         _cancel: bool,
         verb_cancel: Option<TString<'static>>,
         hold: bool,
-        _hold_danger: bool,
+        danger: bool,
         reverse: bool,
         prompt_screen: bool,
         prompt_title: Option<TString<'static>>,
@@ -72,9 +66,11 @@ impl FirmwareUI for UIDelizia {
             action,
             description,
             subtitle,
+            verb,
             if external_menu { None } else { verb_cancel },
             reverse,
             hold,
+            danger,
             prompt_screen,
             prompt_title.unwrap_or(TString::empty()),
             external_menu,
@@ -125,7 +121,7 @@ impl FirmwareUI for UIDelizia {
         prompt_screen: bool,
         cancel: bool,
         back_button: bool,
-        _warning_footer: Option<TString<'static>>,
+        _footer: Option<(TString<'static>, bool)>,
         external_menu: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         if info && external_menu {
@@ -163,23 +159,28 @@ impl FirmwareUI for UIDelizia {
         subtitle: Option<TString<'static>>,
         verb: Option<TString<'static>>,
         verb_cancel: Option<TString<'static>>,
+        verb_view_all: Option<TString<'static>>,
         hold: bool,
         chunkify: bool,
+        external_menu: bool,
     ) -> Result<Gc<LayoutObj>, Error> {
-        const CONFIRM_VALUE_INTRO_MARGIN: usize = 24;
+        const CONFIRM_VALUE_INTRO_MARGIN: u8 = 24;
         ConfirmValue::new(
             title,
             value.try_into()?,
             Some(TR::instructions__view_all_data.into()),
         )
         .with_verb(verb)
-        .with_verb_info(Some(TR::buttons__view_all_data.into()))
+        .with_verb_info(Some(
+            verb_view_all.unwrap_or(TR::buttons__view_all_data.into()),
+        ))
         .with_description_font(&theme::TEXT_SUB_GREEN_LIME)
         .with_subtitle(subtitle)
         .with_verb_cancel(verb_cancel)
         .with_footer_description(verb)
         .with_chunkify(chunkify)
         .with_classic_ellipsis(true)
+        .with_external_menu(external_menu)
         .with_options(
             ConfirmActionOptions::new()
                 .with_page_limit(Some(1))
@@ -216,7 +217,7 @@ impl FirmwareUI for UIDelizia {
             )?
         } else {
             if !check_homescreen_format(image) {
-                return Err(value_error!(c"Invalid image."));
+                return Err(Error::ValueError(c"Invalid image."));
             };
 
             flow::confirm_homescreen::new_confirm_homescreen(title, CachedJpeg::new(image, 1)?)?
@@ -227,12 +228,15 @@ impl FirmwareUI for UIDelizia {
     fn confirm_coinjoin(
         max_rounds: TString<'static>,
         max_feerate: TString<'static>,
+        max_coordinator_fee_pct: TString<'static>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let paragraphs = ParagraphVecShort::from_iter([
             Paragraph::new(&theme::TEXT_NORMAL, TR::coinjoin__max_rounds),
             Paragraph::new(&theme::TEXT_MONO, max_rounds),
             Paragraph::new(&theme::TEXT_NORMAL, TR::coinjoin__max_mining_fee),
             Paragraph::new(&theme::TEXT_MONO, max_feerate),
+            Paragraph::new(&theme::TEXT_NORMAL, TR::coinjoin__max_coordinator_fee_pct),
+            Paragraph::new(&theme::TEXT_MONO, max_coordinator_fee_pct),
         ])
         .into_paragraphs();
 
@@ -276,25 +280,14 @@ impl FirmwareUI for UIDelizia {
         Ok(flow)
     }
 
+    #[cfg(feature = "universal_fw")]
     fn confirm_fido(
         title: TString<'static>,
         app_name: TString<'static>,
         icon: Option<TString<'static>>,
         accounts: Gc<List>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        #[cfg(feature = "universal_fw")]
-        return flow::confirm_fido::new_confirm_fido(title, app_name, icon, accounts);
-        #[cfg(not(feature = "universal_fw"))]
-        Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
-    }
-
-    fn confirm_firmware_update(
-        description: TString<'static>,
-        fingerprint: TString<'static>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
-        let flow =
-            flow::confirm_firmware_update::new_confirm_firmware_update(description, fingerprint)?;
-        Ok(flow)
+        flow::confirm_fido::new_confirm_fido(title, app_name, icon, accounts)
     }
 
     fn confirm_modify_fee(
@@ -331,10 +324,7 @@ impl FirmwareUI for UIDelizia {
 
         let flow = flow::new_confirm_action_simple(
             paragraphs.into_paragraphs(),
-            ConfirmActionExtra::Menu(
-                ConfirmActionMenuStrings::new()
-                    .with_verb_info(Some(TR::words__title_information.into())),
-            ),
+            ConfirmActionExtra::ExternalMenu,
             ConfirmActionStrings::new(title, None, None, Some(title)),
             ConfirmActionOptions::new().with_hold(true),
         )?;
@@ -361,9 +351,11 @@ impl FirmwareUI for UIDelizia {
         .into_paragraphs();
 
         let layout = RootComponent::new(SwipeUpScreen::new(
-            Frame::left_aligned(TR::modify_amount__title.into(), paragraphs)
-                .with_cancel_button()
-                .with_swipeup_footer(None),
+            Frame::with_header(
+                Header::left_aligned(TR::modify_amount__title.into()).with_cancel_button(),
+                paragraphs,
+            )
+            .with_swipeup_footer(None),
         ));
         Ok(layout)
     }
@@ -397,45 +389,43 @@ impl FirmwareUI for UIDelizia {
         back_button: bool,
         _external_menu: bool, // TODO: will eventually replace the internal menu
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        let mut summary_params = ShowInfoParams::new(title.unwrap_or(TString::empty()))
-            .with_menu_button()
-            .with_swipeup_footer(None);
-        if let Some(amount) = amount {
-            if let Some(amount_label) = amount_label {
-                summary_params = unwrap!(summary_params.add(amount_label, amount));
-            }
-        }
-        summary_params = unwrap!(summary_params.add(fee_label, fee));
-
         // collect available info
-        let account_params = if let Some(items) = account_items {
-            let account_title = account_title.unwrap_or(TR::send__send_from.into());
-            let mut account_params = ShowInfoParams::new(account_title).with_cancel_button();
+        let account_info = if let Some(items) = account_items {
+            let mut pairs = Vec::<(TString<'static>, TString<'static>), 4>::new();
             for pair in IterBuf::new().try_iterate(items)? {
                 let [key, value, _is_data]: [Obj; 3] = util::iter_into_array(pair)?;
-                account_params = unwrap!(account_params.add(key.try_into()?, value.try_into()?));
+                unwrap!(pairs.push((key.try_into()?, value.try_into()?)));
             }
-            Some(account_params)
+            Some(show_info_screen(
+                account_title.unwrap_or(TR::send__send_from.into()),
+                pairs,
+            ))
         } else {
             None
         };
-        let extra_params = if let Some(items) = extra_items {
-            let extra_title = extra_title.unwrap_or(TR::buttons__more_info.into());
-            let mut extra_params = ShowInfoParams::new(extra_title).with_cancel_button();
+        let extra_info = if let Some(items) = extra_items {
+            let mut pairs = Vec::<(TString<'static>, TString<'static>), 4>::new();
             for pair in IterBuf::new().try_iterate(items)? {
                 let [label, value, _is_data]: [Obj; 3] = util::iter_into_array(pair)?;
-                extra_params = unwrap!(extra_params.add(label.try_into()?, value.try_into()?));
+                unwrap!(pairs.push((label.try_into()?, value.try_into()?)));
             }
-            Some(extra_params)
+            Some(show_info_screen(
+                extra_title.unwrap_or(TR::buttons__more_info.into()),
+                pairs,
+            ))
         } else {
             None
         };
 
         let flow = flow::new_confirm_summary(
-            summary_params,
-            account_params,
+            title.unwrap_or(TString::empty()),
+            amount,
+            amount_label,
+            fee,
+            fee_label,
+            account_info,
             account_title,
-            extra_params,
+            extra_info,
             extra_title,
             verb_cancel,
             back_button,
@@ -449,13 +439,17 @@ impl FirmwareUI for UIDelizia {
         items: Obj,
         hold: bool,
         _verb: Option<TString<'static>>,
-        _external_menu: bool,
+        external_menu: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let paragraphs = PropsList::new(items)?;
 
         let flow = flow::new_confirm_action_simple(
             paragraphs.into_paragraphs(),
-            ConfirmActionExtra::Menu(ConfirmActionMenuStrings::new()),
+            if external_menu {
+                ConfirmActionExtra::ExternalMenu
+            } else {
+                ConfirmActionExtra::Menu(ConfirmActionMenuStrings::new())
+            },
             ConfirmActionStrings::new(title, subtitle, None, hold.then_some(title)),
             ConfirmActionOptions::new().with_hold(hold),
         )?;
@@ -467,10 +461,15 @@ impl FirmwareUI for UIDelizia {
         subtitle: Option<TString<'static>>,
         items: Obj,
         verb: TString<'static>,
-        verb_info: TString<'static>,
+        verb_info: Option<TString<'static>>,
         _verb_cancel: Option<TString<'static>>,
-        _external_menu: bool,
+        external_menu: bool,
     ) -> Result<Gc<LayoutObj>, Error> {
+        if external_menu && verb_info.is_some() {
+            // the info item belongs to the external menu
+            return Err(Error::NotImplementedError);
+        }
+
         let mut paragraphs = ParagraphVecShort::new();
 
         for para in IterBuf::new().try_iterate(items)? {
@@ -495,9 +494,11 @@ impl FirmwareUI for UIDelizia {
         }
         let flow = flow::new_confirm_action_simple(
             paragraphs.into_paragraphs(),
-            ConfirmActionExtra::Menu(
-                ConfirmActionMenuStrings::new().with_verb_info(Some(verb_info)),
-            ),
+            if external_menu {
+                ConfirmActionExtra::ExternalMenu
+            } else {
+                ConfirmActionExtra::Menu(ConfirmActionMenuStrings::new().with_verb_info(verb_info))
+            },
             strings,
             ConfirmActionOptions::new(),
         )?;
@@ -536,61 +537,6 @@ impl FirmwareUI for UIDelizia {
             pages_vec,
         )?;
         LayoutObj::new_root(flow)
-    }
-
-    fn flow_confirm_output(
-        title: Option<TString<'static>>,
-        subtitle: Option<TString<'static>>,
-        description: Option<TString<'static>>,
-        extra: Option<TString<'static>>,
-        message: TString<'static>,
-        chunkify: bool,
-        text_mono: bool,
-        account_title: TString<'static>,
-        account: Option<TString<'static>>,
-        account_path: Option<TString<'static>>,
-        br_code: u16,
-        br_name: TString<'static>,
-        address_item: Option<Obj>,
-        cancel_text: Option<TString<'static>>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
-        let confirm_main = ConfirmValue::new(
-            title.unwrap_or(TString::empty()),
-            message.into(),
-            description,
-        )
-        .with_description_font(&theme::TEXT_MAIN_GREY_LIGHT)
-        .with_subtitle(subtitle)
-        .with_extra(extra)
-        .with_extra_font(&theme::TEXT_SUB_GREY)
-        .with_menu_button()
-        .with_swipeup_footer(None)
-        .with_chunkify(chunkify)
-        .with_text_mono(text_mono);
-
-        let confirm_address = address_item.map(|address_item| {
-            let [key, value, _is_data]: [Obj; 3] = unwrap!(util::iter_into_array(address_item));
-            ConfirmValue::new(
-                key.try_into().unwrap_or(TString::empty()),
-                value.try_into().unwrap_or(StrOrBytes::Str("".into())),
-                None,
-            )
-            .with_cancel_button()
-            .with_chunkify(true)
-            .with_text_mono(true)
-        });
-
-        let flow = flow::confirm_output::new_confirm_output(
-            confirm_main,
-            account_title,
-            account,
-            account_path,
-            br_name,
-            br_code,
-            confirm_address,
-            cancel_text,
-        )?;
-        Ok(flow)
     }
 
     fn flow_confirm_set_new_code(is_wipe_code: bool) -> Result<impl LayoutMaybeTrace, Error> {
@@ -702,25 +648,31 @@ impl FirmwareUI for UIDelizia {
         min_count: u32,
         max_count: u32,
         description: Option<TString<'static>>,
-        more_info_callback: Option<impl Fn(u32) -> TString<'static> + 'static>,
+        _more_info_callback: Option<impl Fn(u32) -> TString<'static> + 'static>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         debug_assert!(
             description.is_some(),
             "Description is required for request_number"
         );
-        debug_assert!(
-            more_info_callback.is_some(),
-            "More info callback is required for request_number"
+        // The "more info" content is driven from Python: the menu button in
+        // the header emits `FlowMsg::Info` and the layout returns the
+        // currently displayed number along with the result (see
+        // `ComponentMsgObj for RequestNumberScreen`).
+        let layout = RootComponent::new(
+            Frame::with_header(
+                Header::left_aligned(title).with_menu_button(),
+                SwipeContent::new(NumberInputDialog::new(
+                    min_count as u16,
+                    max_count as u16,
+                    count as u16,
+                    description.unwrap(),
+                )?),
+            )
+            .with_swipeup_footer(None)
+            .with_external_menu()
+            .map_to_button_msg(),
         );
-        let flow = flow::request_number::new_request_number(
-            title,
-            count,
-            min_count,
-            max_count,
-            description.unwrap(),
-            more_info_callback.unwrap(),
-        )?;
-        Ok(flow)
+        Ok(layout)
     }
 
     fn request_duration(
@@ -769,31 +721,27 @@ impl FirmwareUI for UIDelizia {
     }
 
     fn select_menu(
-        items: heapless::Vec<TString<'static>, MAX_MENU_ITEMS>,
-        mut current: usize,
-        cancel: Option<TString<'static>>,
+        items: heapless::Vec<SelectMenuItem, MAX_MENU_ITEMS>,
+        current: usize,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let mut menu_items = VerticalMenuItems::new();
-        if let Some(text) = cancel {
-            unwrap!(menu_items.push(VerticalMenuItem::Cancel(text)));
-            current += 1;
-        }
-        for text in items {
-            unwrap!(menu_items.push(VerticalMenuItem::Item(text)));
+        for item in items {
+            unwrap!(menu_items.push(match item.intent {
+                // TODO: mapping `Danger` onto the `Cancel` variant is temporary -
+                // the variant is named after what the entry did, not how it looks.
+                // `VerticalMenuItem` should carry the intent instead.
+                MenuItemIntent::Danger => VerticalMenuItem::Cancel(item.text),
+                MenuItemIntent::Standard => VerticalMenuItem::Item(item.text),
+            }));
         }
         let menu = ScrolledVerticalMenu::new(menu_items, current);
-        let frame = Frame::left_aligned(TString::empty(), menu).with_cancel_button();
-        let layout = MsgMap::new(frame, move |msg| {
-            let choice = match msg {
-                FrameMsg::Content(VerticalMenuChoiceMsg::Selected(i)) => i,
-                // `FlowMsg::Cancelled` should be sent only if `cancel` is not `None`
-                FrameMsg::Button(_) => return Some(FlowMsg::Confirmed),
-            };
-            Some(match (choice, cancel) {
-                (0, Some(_)) => FlowMsg::Cancelled,
-                (1.., Some(_)) => FlowMsg::Choice(choice - 1),
-                (_, None) => FlowMsg::Choice(choice),
-            })
+        let frame = Frame::with_header(
+            Header::left_aligned(TString::empty()).with_cancel_button(),
+            menu,
+        );
+        let layout = MsgMap::new(frame, move |msg| match msg {
+            FrameMsg::Content(VerticalMenuChoiceMsg::Selected(i)) => Some(FlowMsg::Choice(i)),
+            FrameMsg::Button(_) => Some(FlowMsg::Confirmed),
         });
         flow::util::single_page(layout)
     }
@@ -804,8 +752,10 @@ impl FirmwareUI for UIDelizia {
         words: [TString<'static>; MAX_WORD_QUIZ_ITEMS],
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let content = VerticalMenu::select_word(words);
-        let layout =
-            RootComponent::new(Frame::left_aligned(title, content).with_subtitle(description));
+        let layout = RootComponent::new(Frame::with_header(
+            Header::left_aligned(title).with_subtitle(description),
+            content,
+        ));
         Ok(layout)
     }
 
@@ -817,8 +767,8 @@ impl FirmwareUI for UIDelizia {
                 SelectWordCountLayout::LAYOUT_ALL
             },
         );
-        let layout = RootComponent::new(Frame::left_aligned(
-            TR::recovery__num_of_words.into(),
+        let layout = RootComponent::new(Frame::with_header(
+            Header::left_aligned(TR::recovery__num_of_words.into()),
             selector,
         ));
         Ok(layout)
@@ -843,8 +793,8 @@ impl FirmwareUI for UIDelizia {
         _address: TString<'static>,
         _case_sensitive: bool,
         _details_title: TString<'static>,
-        _account: Option<TString<'static>>,
-        _path: Option<TString<'static>>,
+        _account: Option<(TString<'static>, TString<'static>)>,
+        _path: Option<(TString<'static>, TString<'static>)>,
         _xpubs: Obj,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
@@ -855,6 +805,7 @@ impl FirmwareUI for UIDelizia {
         _button: TString<'static>,
         active: usize,
         items: [TString<'static>; MAX_CHECKLIST_ITEMS],
+        back_button: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let mut paragraphs = ParagraphVecLong::new();
         for (i, item) in items.into_iter().enumerate() {
@@ -883,10 +834,21 @@ impl FirmwareUI for UIDelizia {
         .with_icon_done_color(theme::GREEN)
         .with_done_offset(theme::CHECKLIST_DONE_OFFSET);
 
-        let layout = RootComponent::new(SwipeUpScreen::new(
-            Frame::left_aligned(title, SwipeContent::new(checklist_content))
-                .with_swipeup_footer(None),
-        ));
+        // When going back is possible, the header has a menu button emitting
+        // `FlowMsg::Info`; the menu itself is external, shown from Python.
+        let header = if back_button {
+            Header::left_aligned(title).with_menu_button()
+        } else {
+            Header::left_aligned(title)
+        };
+        let frame = Frame::with_header(header, SwipeContent::new(checklist_content))
+            .with_swipeup_footer(None);
+        let frame = if back_button {
+            frame.with_external_menu()
+        } else {
+            frame
+        };
+        let layout = RootComponent::new(SwipeUpScreen::new(frame));
         Ok(layout)
     }
 
@@ -910,14 +872,19 @@ impl FirmwareUI for UIDelizia {
     ) -> Result<Gc<LayoutObj>, Error> {
         let content = Paragraphs::new(Paragraph::new(&theme::TEXT_MAIN_GREY_LIGHT, description));
         let frame = if allow_cancel {
-            Frame::left_aligned(title, SwipeContent::new(content))
-                .with_cancel_button()
-                .with_danger()
-                .with_swipeup_footer(None)
+            Frame::with_header(
+                Header::left_aligned(title)
+                    .with_cancel_button()
+                    .with_danger(),
+                SwipeContent::new(content),
+            )
+            .with_swipeup_footer(None)
         } else {
-            Frame::left_aligned(title, SwipeContent::new(content))
-                .with_danger()
-                .with_swipeup_footer(None)
+            Frame::with_header(
+                Header::left_aligned(title).with_danger(),
+                SwipeContent::new(content),
+            )
+            .with_swipeup_footer(None)
         };
 
         let obj = LayoutObj::new(SwipeUpScreen::new(frame))?;
@@ -937,7 +904,11 @@ impl FirmwareUI for UIDelizia {
         .with_placement(geometry::LinearPlacement::vertical().align_at_center());
 
         let layout = RootComponent::new(SwipeUpScreen::new(
-            Frame::left_aligned("".into(), SwipeContent::new(paragraphs)).with_swipeup_footer(None),
+            Frame::with_header(
+                Header::left_aligned("".into()),
+                SwipeContent::new(paragraphs),
+            )
+            .with_swipeup_footer(None),
         ));
         Ok(layout)
     }
@@ -951,27 +922,7 @@ impl FirmwareUI for UIDelizia {
         Ok(layout)
     }
 
-    fn show_device_menu(
-        _init_submenu_idx: Option<u8>,
-        _backup_failed: bool,
-        _backup_needed: bool,
-        _ble_enabled: bool,
-        _paired_devices: heapless::Vec<
-            (TString<'static>, Option<[TString<'static>; 2]>),
-            MAX_PAIRED_DEVICES,
-        >,
-        _connected_idx: Option<u8>,
-        _pin_enabled: Option<bool>,
-        _auto_lock: Option<[TString<'static>; 2]>,
-        _wipe_code_enabled: Option<bool>,
-        _backup_check_allowed: bool,
-        _device_name: Option<TString<'static>>,
-        _brightness: Option<TString<'static>>,
-        _haptics_enabled: Option<bool>,
-        _led_enabled: Option<bool>,
-        _about_items: Obj,
-        _production_year: Option<TString<'static>>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
+    fn show_device_menu(_params: DeviceMenuParams) -> Result<impl LayoutMaybeTrace, Error> {
         Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
     }
 
@@ -1001,39 +952,71 @@ impl FirmwareUI for UIDelizia {
         description: TString<'static>,
         code: TString<'static>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        Self::confirm_action(
-            title,
-            Some(code),
-            Some(description),
-            None,
-            None,
-            true,
-            None,
-            false,
-            false,
-            false,
-            false,
-            None,
-            false,
-        )
+        let style = theme::TEXT_NORMAL;
+        let mut ops = OpTextLayout::new(style);
+        ops.add_alignment(geometry::Alignment::Center)
+            .add_text_with_font(code, fonts::FONT_MONO)
+            .add_alignment(geometry::Alignment::Start)
+            .add_newline()
+            .add_newline()
+            .add_text_with_font(description, style.text_font);
+
+        let flow = flow::new_confirm_action_simple(
+            FormattedText::new(ops).vertically_centered(),
+            ConfirmActionExtra::Menu(ConfirmActionMenuStrings::new()),
+            ConfirmActionStrings::new(title, None, None, Some(title)),
+            ConfirmActionOptions::new(),
+        )?;
+        Ok(flow)
     }
 
     fn confirm_thp_pairing(
-        _title: TString<'static>,
-        _description: (StrBuffer, Obj),
+        title: TString<'static>,
+        description: (StrBuffer, Obj),
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
+        let (format, args_obj) = description;
+        let args: heapless::Vec<TString<'static>, 2> = util::iter_into_vec(args_obj)?;
+        let style = theme::TEXT_NORMAL;
+        let mut ops = OpTextLayout::new(style);
+        for part in crate::util::interpolate::parse(format) {
+            match part {
+                Item::Text(s) => {
+                    ops.add_text_with_font(s, style.text_font);
+                }
+                Item::Arg(i) => match args.get(i) {
+                    Some(&s) => {
+                        ops.add_color(theme::YELLOW);
+                        ops.add_text_with_font(s, style.text_font);
+                        ops.add_color(style.text_color);
+                    }
+                    None => return Err(Error::OutOfRange),
+                },
+            };
+        }
+
+        let flow = flow::new_confirm_action_simple(
+            FormattedText::new(ops).vertically_centered(),
+            ConfirmActionExtra::Menu(ConfirmActionMenuStrings::new()),
+            ConfirmActionStrings::new(title, None, None, Some(title)),
+            ConfirmActionOptions::new(),
+        )?;
+        Ok(flow)
     }
 
     fn show_info(
         title: TString<'static>,
         description: TString<'static>,
-        _button: TString<'static>,
+        _button: Option<(TString<'static>, bool)>,
         _time_ms: u32,
+        external_menu: bool, // TODO: will eventually replace the internal menu
     ) -> Result<Gc<LayoutObj>, Error> {
+        if external_menu {
+            return Err(Error::NotImplementedError);
+        }
         let content = Paragraphs::new(Paragraph::new(&theme::TEXT_MAIN_GREY_LIGHT, description));
         let obj = LayoutObj::new(SwipeUpScreen::new(
-            Frame::left_aligned(title, SwipeContent::new(content)).with_swipeup_footer(None),
+            Frame::with_header(Header::left_aligned(title), SwipeContent::new(content))
+                .with_swipeup_footer(None),
         ))?;
         Ok(obj)
     }
@@ -1047,21 +1030,21 @@ impl FirmwareUI for UIDelizia {
         let mut paragraphs = ParagraphVecShort::new();
 
         for para in IterBuf::new().try_iterate(items)? {
-            let [key, value, _]: [Obj; 3] = util::iter_into_array(para)?;
+            let [key, value, is_data]: [Obj; 3] = util::iter_into_array(para)?;
             let key: TString = key.try_into()?;
             let value: TString = value.try_into()?;
+            let is_data: bool = is_data.try_into()?;
             paragraphs.add(Paragraph::new(&theme::TEXT_SUB_GREY, key).no_break());
             if chunkify {
                 paragraphs.add(Paragraph::new(&theme::TEXT_MONO_ADDRESS_CHUNKS, value));
-            } else {
+            } else if is_data {
                 paragraphs.add(Paragraph::new(&theme::TEXT_MONO_DATA, value));
+            } else {
+                paragraphs.add(Paragraph::new(&theme::TEXT_MAIN_GREY_LIGHT, value));
             }
         }
 
-        let layout = RootComponent::new(SwipeUpScreen::new(
-            Frame::left_aligned(title, SwipeContent::new(paragraphs.into_paragraphs()))
-                .with_cancel_button(),
-        ));
+        let layout = RootComponent::new(MoreInfoScreen::new(title, paragraphs.into_paragraphs()));
         Ok(layout)
     }
 
@@ -1086,9 +1069,11 @@ impl FirmwareUI for UIDelizia {
         .into_paragraphs();
 
         let layout = RootComponent::new(SwipeUpScreen::new(
-            Frame::left_aligned(title, SwipeContent::new(paragraphs))
-                .with_cancel_button()
-                .with_swipeup_footer(Some(button)),
+            Frame::with_header(
+                Header::left_aligned(title).with_cancel_button(),
+                SwipeContent::new(paragraphs),
+            )
+            .with_swipeup_footer(Some(button)),
         ));
 
         Ok(layout)
@@ -1165,11 +1150,7 @@ impl FirmwareUI for UIDelizia {
             let layout = confirm.into_layout()?;
             flow::util::single_page(layout.map(|_| Some(FlowMsg::Confirmed)))
         } else {
-            let mut params = ShowInfoParams::new(title).with_cancel_button();
-            for (header, text, _is_data) in items {
-                params = unwrap!(params.add(header, text));
-            }
-            let layout = params.into_layout()?;
+            let layout = show_info_screen(title, items.into_iter().map(|(h, t, _is_data)| (h, t)));
             flow::util::single_page(layout.map(|_| Some(FlowMsg::Confirmed)))
         }
     }
@@ -1217,10 +1198,7 @@ impl FirmwareUI for UIDelizia {
         _title: Option<TString<'static>>,
         _button: Option<TString<'static>>,
     ) -> Result<Gc<LayoutObj>, Error> {
-        let obj = LayoutObj::new(Border::new(
-            theme::borders(),
-            Paragraphs::new(Paragraph::new(&theme::TEXT_DEMIBOLD, text)),
-        ))?;
+        let obj = LayoutObj::new(Paragraphs::new(Paragraph::new(&theme::TEXT_DEMIBOLD, text)))?;
         Ok(obj)
     }
 
@@ -1248,25 +1226,19 @@ impl FirmwareUI for UIDelizia {
             StatusScreen::new_success(title)
         };
         let layout = LayoutObj::new(SwipeUpScreen::new(
-            Frame::left_aligned(
-                TR::words__title_success.into(),
+            Frame::with_header(
+                Header::left_aligned(TR::words__title_success.into())
+                    .with_result_icon(theme::ICON_BULLET_CHECKMARK, theme::GREEN_LIGHT),
                 SwipeContent::new(content).with_no_attach_anim(),
             )
             .with_footer(instruction, description)
-            .with_swipe(Direction::Up, SwipeSettings::Default)
-            .with_result_icon(theme::ICON_BULLET_CHECKMARK, theme::GREEN_LIGHT),
+            .with_swipe(Direction::Up, SwipeSettings::Default),
         ))?;
         Ok(layout)
     }
 
-    fn show_wait_text(text: TString<'static>) -> Result<impl LayoutMaybeTrace, Error> {
-        Ok(RootComponent::new(
-            Paragraph::new(&theme::TEXT_DEMIBOLD, text).into_paragraphs(),
-        ))
-    }
-
     fn show_warning(
-        title: TString<'static>,
+        title: Option<TString<'static>>,
         button: TString<'static>,
         value: TString<'static>,
         description: TString<'static>,
@@ -1278,30 +1250,46 @@ impl FirmwareUI for UIDelizia {
         } else {
             Some(button)
         };
-        let content = ParagraphVecShort::from_iter([
-            Paragraph::new(&theme::TEXT_MAIN_GREY_LIGHT, description),
-            Paragraph::new(&theme::TEXT_MAIN_GREY_EXTRA_LIGHT, value),
-        ])
-        .into_paragraphs();
+        let content = SwipeContent::new(
+            ParagraphVecShort::from_iter([
+                Paragraph::new(&theme::TEXT_MAIN_GREY_LIGHT, description),
+                Paragraph::new(&theme::TEXT_MAIN_GREY_EXTRA_LIGHT, value),
+            ])
+            .into_paragraphs(),
+        );
 
-        let frame = Frame::left_aligned(title, SwipeContent::new(content));
-        let frame = if danger {
-            frame.with_danger_icon().with_tap_footer(action)
-        } else {
-            frame.with_warning_low_icon().with_swipeup_footer(action)
+        let frame = match title {
+            None => {
+                if danger {
+                    // Disallow showing "dangerous" warning with no header.
+                    return Err(Error::ValueError(c"Non-empty title is required"));
+                }
+                Frame::content(content)
+            }
+            Some(title) => {
+                let header = Header::left_aligned(title);
+                let header = if danger {
+                    header.with_danger().with_danger_icon()
+                } else {
+                    header.with_warning_low_icon()
+                };
+                Frame::with_header(header, content)
+            }
         };
-
-        let layout = LayoutObj::new(SwipeUpScreen::new(frame))?;
-        Ok(layout)
+        let frame = if danger || title.is_none() {
+            frame.with_tap_footer(action)
+        } else {
+            frame.with_swipeup_footer(action)
+        };
+        LayoutObj::new(SwipeUpScreen::new(frame))
     }
 
     fn confirm_cancel() -> Result<impl LayoutMaybeTrace, Error> {
         Ok(RootComponent::new(
-            Frame::left_aligned(
-                TR::send__cancel_sign.into(),
+            Frame::with_header(
+                Header::left_aligned(TR::send__cancel_sign.into()).with_cancel_button(),
                 SwipeContent::new(PromptScreen::new_tap_to_cancel()),
             )
-            .with_cancel_button()
             .with_footer(TR::instructions__tap_to_confirm.into(), None),
         ))
     }

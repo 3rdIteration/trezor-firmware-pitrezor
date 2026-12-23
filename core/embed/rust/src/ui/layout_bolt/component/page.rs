@@ -1,24 +1,21 @@
-use crate::{
-    error::Error,
-    strutil::TString,
-    time::Instant,
-    translations::TR,
-    ui::{
-        component::{paginated::PageMsg, Component, ComponentExt, Event, EventCtx, Pad, Paginate},
-        constant,
-        display::{self, Color},
-        geometry::{Insets, Rect},
-        shape::Renderer,
-        util::{animation_disabled, Pager},
-    },
-};
+use core::cell::Cell;
+
+use sys::time::Instant;
 
 use super::{
     theme, Button, ButtonContent, ButtonMsg, ButtonStyleSheet, Loader, LoaderMsg, ScrollBar, Swipe,
     SwipeDirection,
 };
-
-use core::cell::Cell;
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::paginated::PageMsg;
+use crate::ui::component::{Component, ComponentExt, Event, EventCtx, Pad, Paginate};
+use crate::ui::constant;
+use crate::ui::display::{self, Color};
+use crate::ui::geometry::{Insets, Rect};
+use crate::ui::shape::Renderer;
+use crate::ui::util::{animation_disabled, Pager};
 
 /// Allows pagination of inner component. Shows scroll bar, confirm & cancel
 /// buttons. Optionally handles hold-to-confirm with loader.
@@ -42,6 +39,8 @@ pub struct ButtonPage<T> {
     swipe_left: bool,
     /// Whether to pass-through right swipe to parent component.
     swipe_right: bool,
+    /// Vertical space between the content and the buttons.
+    content_spacing: i16,
     /// Fade to given backlight level on next paint().
     fade: Cell<Option<u8>>,
 }
@@ -65,6 +64,7 @@ where
             cancel_from_any_page: false,
             swipe_left: false,
             swipe_right: false,
+            content_spacing: theme::BUTTON_SPACING,
             fade: Cell::new(None),
         }
     }
@@ -118,6 +118,14 @@ where
 
     pub fn with_confirm_style(mut self, style: ButtonStyleSheet) -> Self {
         self.button_confirm = self.button_confirm.styled(style);
+        self
+    }
+
+    /// Let the content area extend all the way down to the buttons. Meant for
+    /// content which keeps its own distance from the buttons, e.g. vertically
+    /// centered text.
+    pub fn without_content_spacing(mut self) -> Self {
+        self.content_spacing = 0;
         self
     }
 
@@ -290,7 +298,7 @@ where
                 _ => true,
             },
         };
-        let layout = PageLayout::new(bounds, small_left_button);
+        let layout = PageLayout::new(bounds, small_left_button, self.content_spacing);
         self.pad.place(bounds);
         self.swipe.place(bounds);
         self.button_cancel.place(layout.button_left);
@@ -390,7 +398,9 @@ where
         }
         if self.button_cancel.is_some() && self.is_cancel_visible() {
             self.button_cancel.render(target);
-        } else {
+        } else if !self.scrollbar.pager().is_single() {
+            // On a single page without cancel, the confirm button spans both
+            // button areas, so there is no space for the prev button.
             self.button_prev.render(target);
         }
         if self.scrollbar.has_next_page() {
@@ -412,8 +422,8 @@ where
 {
     fn trace(&self, t: &mut dyn crate::trace::Tracer) {
         t.component("ButtonPage");
-        t.int("active_page", self.scrollbar.pager().current() as i64);
-        t.int("page_count", self.scrollbar.pager().total() as i64);
+        t.int("active_page", i64::from(self.scrollbar.pager().current()));
+        t.int("page_count", i64::from(self.scrollbar.pager().total()));
         t.bool("hold", self.loader.is_some());
         t.child("content", &self.content);
     }
@@ -436,9 +446,9 @@ impl PageLayout {
     const SCROLLBAR_WIDTH: i16 = 8;
     const SCROLLBAR_SPACE: i16 = 5;
 
-    pub fn new(area: Rect, small_left_button: bool) -> Self {
+    pub fn new(area: Rect, small_left_button: bool, content_spacing: i16) -> Self {
         let (area, button_both) = area.split_bottom(theme::BUTTON_HEIGHT);
-        let area = area.inset(Insets::bottom(theme::BUTTON_SPACING));
+        let area = area.inset(Insets::bottom(content_spacing));
         let (_space, content) = area.split_left(theme::CONTENT_BORDER);
         let (content_single_page, _space) = content.split_right(theme::CONTENT_BORDER);
         let (content, scrollbar) =
@@ -466,16 +476,12 @@ impl PageLayout {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        trace::tests::trace,
-        ui::{
-            component::text::paragraphs::{Paragraph, Paragraphs},
-            event::TouchEvent,
-            geometry::Point,
-        },
-    };
-
-    use super::{super::super::constant, *};
+    use super::super::super::constant;
+    use super::*;
+    use crate::trace::tests::trace;
+    use crate::ui::component::text::paragraphs::{Paragraph, Paragraphs};
+    use crate::ui::event::TouchEvent;
+    use crate::ui::geometry::Point;
 
     const SCREEN: Rect = constant::screen().inset(theme::borders());
 

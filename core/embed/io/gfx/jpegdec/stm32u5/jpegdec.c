@@ -161,18 +161,21 @@ static bool jpegdec_extract_header_info(jpegdec_t *dec) {
   int16_t mcu_width = 8;
   int16_t mcu_height = 8;
 
-  image.height = READ_REG_FIELD(JPEG->CONFR1, JPEG_CONFR1_YSIZE);
-  image.width = READ_REG_FIELD(JPEG->CONFR3, JPEG_CONFR3_XSIZE);
+  uint32_t width = READ_REG_FIELD(JPEG->CONFR3, JPEG_CONFR3_XSIZE);
+  uint32_t height = READ_REG_FIELD(JPEG->CONFR1, JPEG_CONFR1_YSIZE);
 
-  if (image.height == 0 || image.width == 0) {
+  if (width == 0 || height == 0) {
     // Image size is zero, invalid header
     return false;
   }
 
-  if (image.height > 32767 || image.width > 32767) {
+  if (width > INT16_MAX || height > INT16_MAX) {
     // Image is too large
     return false;
   }
+
+  image.width = (int16_t)width;
+  image.height = (int16_t)height;
 
   // Number of quantization tables
   int n_qt = 1 + READ_REG_FIELD(JPEG->CONFR1, JPEG_CONFR1_NF);
@@ -228,12 +231,24 @@ static bool jpegdec_start_dma_transfer(jpegdec_t *dec) {
   // Number of MCUs to decode in the current slice
   int mcu_count = MIN(MIN(n_ycbcr, n_rgb), n_row);
 
+  if (mcu_count <= 0) {
+    // Nothing to decode. A non-positive count must never reach the length
+    // computation below, where it would convert to an enormous unsigned value.
+    return false;
+  }
+
+  size_t transfer_size = dec->mcu_size * (size_t)mcu_count;
+
+  if (transfer_size > sizeof(dec->ycbcr_buffer)) {
+    // The transfer must never be able to write past the slice buffer.
+    return false;
+  }
+
   dec->slice_width = dec->mcu_width * mcu_count;
   dec->slice_height = dec->mcu_height;
 
   if (HAL_DMA_Start(&dec->hdma, (uint32_t)&JPEG->DOR,
-                    (uint32_t)dec->ycbcr_buffer,
-                    dec->mcu_size * mcu_count) != HAL_OK) {
+                    (uint32_t)dec->ycbcr_buffer, transfer_size) != HAL_OK) {
     return false;
   }
 
@@ -245,7 +260,7 @@ static bool jpegdec_start_dma_transfer(jpegdec_t *dec) {
 // Returns `true` if at least one word was written to the FIFO.
 static inline bool jpegdec_feed_fifo(jpegdec_t *dec, jpegdec_input_t *inp) {
   // Input FIFO needs data
-  uint32_t *ptr = (uint32_t *)&inp->data[inp->offset];
+  const uint32_t *ptr = (const uint32_t *)&inp->data[inp->offset];
   if (inp->offset + 16 <= inp->size) {
     // Feed the FIFO with 16 bytes
     JPEG->DIR = ptr[0];
@@ -261,8 +276,16 @@ static inline bool jpegdec_feed_fifo(jpegdec_t *dec, jpegdec_input_t *inp) {
       inp->offset += 4;
     }
     if (inp->offset < inp->size) {
-      size_t bits = (inp->size - inp->offset) * 8;
-      JPEG->DIR = *ptr & (0xFFFFFFFF >> (32 - bits));
+      // Assemble the last, possibly incomplete word byte by byte so that
+      // nothing past the end of the input buffer is read. Missing bytes stay
+      // zero.
+      const uint8_t *tail = &inp->data[inp->offset];
+      size_t remaining = inp->size - inp->offset;
+      uint32_t word = 0;
+      for (size_t i = 0; i < remaining; i++) {
+        word |= (uint32_t)tail[i] << (8 * i);
+      }
+      JPEG->DIR = word;
       inp->offset = inp->size;
     }
     return true;
@@ -289,6 +312,10 @@ jpegdec_state_t jpegdec_process(jpegdec_input_t *inp) {
     return JPEGDEC_STATE_ERROR;
   }
 
+  if (inp->offset > inp->size) {
+    return JPEGDEC_STATE_ERROR;
+  }
+
   // Check input buffer alignment
   if (inp->offset < inp->size) {
     if (!IS_ALIGNED(inp->offset, 4) ||
@@ -308,6 +335,7 @@ jpegdec_state_t jpegdec_process(jpegdec_input_t *inp) {
         return dec->state;
       }
       // pass through
+      [[fallthrough]];
     case JPEGDEC_STATE_INFO_READY:
       if (!jpegdec_start_dma_transfer(dec)) {
         dec->state = JPEGDEC_STATE_ERROR;
@@ -501,8 +529,7 @@ static void fast_copy_init(DMA_HandleTypeDef *hdma, size_t dst_stride) {
 // `dst` is expected to be a pointer to destination bitmap buffer
 static inline void fast_copy_block(DMA_HandleTypeDef *hdma, uint8_t *dst,
                                    uint8_t *src) {
-  while ((hdma->Instance->CSR & DMA_FLAG_IDLE) == 0)
-    ;
+  while ((hdma->Instance->CSR & DMA_FLAG_IDLE) == 0);
 
   hdma->Lock = 0;
   hdma->State = HAL_DMA_STATE_READY;
@@ -512,8 +539,7 @@ static inline void fast_copy_block(DMA_HandleTypeDef *hdma, uint8_t *dst,
 
 // Deinitialize the DMA base copy
 static inline void fast_copy_deinit(DMA_HandleTypeDef *hdma) {
-  while ((hdma->Instance->CSR & DMA_FLAG_IDLE) == 0)
-    ;
+  while ((hdma->Instance->CSR & DMA_FLAG_IDLE) == 0);
 
   hdma->Lock = 0;
   hdma->State = HAL_DMA_STATE_READY;

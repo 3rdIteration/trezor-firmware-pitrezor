@@ -105,14 +105,27 @@ void nrf_management_rx_cb(const uint8_t *data, uint32_t len) {
     return;
   }
 
+  if (len < 1) {
+    // insufficient data length
+    return;
+  }
+
   switch (data[0]) {
     case MGMT_RESP_INFO:
+      if (len < 1 + sizeof(nrf_info_t)) {
+        // insufficient data length
+        break;
+      }
+      memcpy(&drv->info, &data[1], sizeof(nrf_info_t));
       drv->info_valid = true;
-      memcpy(&drv->info, &data[1], MIN(len - 1, sizeof(nrf_info_t)));
       break;
     case MGMT_RESP_AUTH_RESPONSE:
+      if (len < 1 + sizeof(drv->auth_data)) {
+        // insufficient data length
+        break;
+      }
+      memcpy(&drv->auth_data, &data[1], sizeof(drv->auth_data));
       drv->auth_data_valid = true;
-      memcpy(&drv->auth_data, &data[1], MIN(len - 1, sizeof(drv->auth_data)));
       break;
     default:
       break;
@@ -190,7 +203,7 @@ void nrf_init(void) {
   EXTI_Config.Mode = EXTI_MODE_INTERRUPT;
   EXTI_Config.Trigger = EXTI_TRIGGER_RISING;
   HAL_EXTI_SetConfigLine(&drv->exti, &EXTI_Config);
-  __HAL_GPIO_EXTI_CLEAR_FLAG(NRF_EXTI_INTERRUPT_PIN);
+  __HAL_GPIO_EXTI_CLEAR_IT(NRF_EXTI_INTERRUPT_PIN);
 
 #ifdef USE_SMP
   nrf_uart_init(drv);
@@ -208,15 +221,15 @@ void nrf_init(void) {
   nrf_start();
 
 #ifdef USE_SMP
-  NVIC_SetPriority(USART3_IRQn, IRQ_PRI_NORMAL);
-  NVIC_EnableIRQ(USART3_IRQn);
+  NVIC_SetPriority(NRF_UART_IRQN, IRQ_PRI_NORMAL);
+  NVIC_EnableIRQ(NRF_UART_IRQN);
 #endif
   NVIC_SetPriority(GPDMA1_Channel1_IRQn, IRQ_PRI_NORMAL);
   NVIC_EnableIRQ(GPDMA1_Channel1_IRQn);
   NVIC_SetPriority(GPDMA1_Channel2_IRQn, IRQ_PRI_NORMAL);
   NVIC_EnableIRQ(GPDMA1_Channel2_IRQn);
-  NVIC_SetPriority(SPI1_IRQn, IRQ_PRI_NORMAL);
-  NVIC_EnableIRQ(SPI1_IRQn);
+  NVIC_SetPriority(NRF_SPI_IRQN, IRQ_PRI_NORMAL);
+  NVIC_EnableIRQ(NRF_SPI_IRQN);
   NVIC_SetPriority(NRF_EXTI_INTERRUPT_NUM, IRQ_PRI_NORMAL);
   NVIC_EnableIRQ(NRF_EXTI_INTERRUPT_NUM);
 
@@ -232,11 +245,11 @@ static void nrf_deinit_common(nrf_driver_t *drv) {
   systimer_delete(drv->timer);
 
 #ifdef USE_SMP
-  NVIC_DisableIRQ(USART3_IRQn);
+  NVIC_DisableIRQ(NRF_UART_IRQN);
 #endif
   NVIC_DisableIRQ(GPDMA1_Channel1_IRQn);
   NVIC_DisableIRQ(GPDMA1_Channel2_IRQn);
-  NVIC_DisableIRQ(SPI1_IRQn);
+  NVIC_DisableIRQ(NRF_SPI_IRQN);
 
   HAL_GPIO_DeInit(NRF_OUT_RESET_PORT, NRF_OUT_RESET_PIN);
   HAL_GPIO_DeInit(NRF_OUT_SPI_READY_PORT, NRF_OUT_SPI_READY_PIN);
@@ -309,11 +322,11 @@ void nrf_resume(void) {
   nrf_spi_init(drv);
 
 #ifdef USE_SMP
-  NVIC_EnableIRQ(USART3_IRQn);
+  NVIC_EnableIRQ(NRF_UART_IRQN);
 #endif
   NVIC_EnableIRQ(GPDMA1_Channel1_IRQn);
   NVIC_EnableIRQ(GPDMA1_Channel2_IRQn);
-  NVIC_EnableIRQ(SPI1_IRQn);
+  NVIC_EnableIRQ(NRF_SPI_IRQN);
 
   nrf_start();
 
@@ -392,7 +405,7 @@ void NRF_EXTI_INTERRUPT_HANDLER(void) {
     }
   }
   // Clear the EXTI line pending bit
-  __HAL_GPIO_EXTI_CLEAR_FLAG(NRF_EXTI_INTERRUPT_PIN);
+  __HAL_GPIO_EXTI_CLEAR_IT(NRF_EXTI_INTERRUPT_PIN);
 
   mpu_restore(mpu_mode);
   IRQ_LOG_EXIT();
@@ -472,20 +485,25 @@ bool nrf_get_info(nrf_info_t *info) {
     return false;
   }
 
+  irq_key_t key = irq_lock();
   drv->info_valid = false;
+  irq_unlock(key);
 
   uint8_t data[1] = {MGMT_CMD_INFO};
-  if (nrf_send_msg(NRF_SERVICE_MANAGEMENT, data, 1, NULL, NULL) < 0) {
+  if (!nrf_send_msg(NRF_SERVICE_MANAGEMENT, data, 1, NULL, NULL)) {
     return false;
   }
 
   uint32_t timeout = ticks_timeout(100);
 
   while (!ticks_expired(timeout)) {
+    key = irq_lock();
     if (drv->info_valid) {
       memcpy(info, &drv->info, sizeof(nrf_info_t));
+      irq_unlock(key);
       return true;
     }
+    irq_unlock(key);
   }
 
   return false;
@@ -497,24 +515,29 @@ uint32_t nrf_get_version(void) {
     return 0;
   }
 
+  irq_key_t key = irq_lock();
   drv->info_valid = false;
+  irq_unlock(key);
 
   uint8_t data[1] = {MGMT_CMD_INFO};
-  if (nrf_send_msg(NRF_SERVICE_MANAGEMENT, data, 1, NULL, NULL) < 0) {
+  if (!nrf_send_msg(NRF_SERVICE_MANAGEMENT, data, 1, NULL, NULL)) {
     return 0;
   }
 
   uint32_t timeout = ticks_timeout(100);
 
   while (!ticks_expired(timeout)) {
+    key = irq_lock();
     if (drv->info_valid) {
       uint32_t version = 0;
       version |= drv->info.version_major << 24;
       version |= drv->info.version_minor << 16;
       version |= drv->info.version_patch << 8;
       version |= drv->info.version_tweak;
+      irq_unlock(key);
       return version;
     }
+    irq_unlock(key);
   }
 
   return 0;
@@ -554,8 +577,9 @@ bool nrf_authenticate(void) {
   uint32_t timeout = ticks_timeout(5000);
 
   // check that nRF communication is running prior to auth check
+  nrf_info_t info = {0};
   while (!ticks_expired(timeout)) {
-    if (nrf_get_info(&drv->info)) {
+    if (nrf_get_info(&info)) {
       break;
     }
   }
@@ -571,21 +595,34 @@ bool nrf_authenticate(void) {
 
   memcpy(data + 1, challenge, sizeof(challenge));
 
+  // clear under lock: the callback must not land between the two stores, and
+  // neither store may be reordered past the send below
+  irq_key_t key = irq_lock();
   drv->auth_data_valid = false;
   memset(drv->auth_data, 0, sizeof(drv->auth_data));
+  irq_unlock(key);
 
-  if (nrf_send_msg(NRF_SERVICE_MANAGEMENT, data, sizeof(data), NULL, NULL) <
-      0) {
+  if (!nrf_send_msg(NRF_SERVICE_MANAGEMENT, data, sizeof(data), NULL, NULL)) {
     return false;
   }
 
   timeout = ticks_timeout(100);
 
   while (!ticks_expired(timeout)) {
-    if (drv->auth_data_valid) {
+    uint8_t auth_data[SHA256_DIGEST_LENGTH] = {0};
+
+    // copy under lock: the callback may overwrite `auth_data` mid-read
+    key = irq_lock();
+    bool auth_data_valid = drv->auth_data_valid;
+    if (auth_data_valid) {
+      memcpy(auth_data, drv->auth_data, sizeof(auth_data));
+    }
+    irq_unlock(key);
+
+    if (auth_data_valid) {
       secbool auth =
           secret_validate_nrf_pairing((uint8_t *)challenge, sizeof(challenge),
-                                      drv->auth_data, SHA256_DIGEST_LENGTH);
+                                      auth_data, sizeof(auth_data));
       return sectrue == auth;
     }
   }

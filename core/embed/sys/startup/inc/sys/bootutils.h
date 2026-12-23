@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <sys/startup_args.h>
 #include <sys/systask.h>
 
 #ifdef STM32F4
@@ -46,6 +47,16 @@ void __attribute__((noreturn)) reboot_to_off(void);
 // halting there and waiting for further user instructions.
 void __attribute__((noreturn)) reboot_to_bootloader(void);
 
+// Resets the device into the bootloader and brings up the host link straight
+// away, skipping the intro screen that reboot_to_bootloader() lands on.
+//
+// Unlike an interaction-less upgrade this carries no consent material and
+// authorizes nothing: it only chooses which screen the bootloader starts on.
+// Use it when a host is already waiting to talk -- notably when the caller has
+// just invalidated its own firmware, where the intro screen would strand the
+// device behind a tap it cannot ask for.
+void __attribute__((noreturn)) reboot_and_connect(void);
+
 // Resets the device into the bootloader and automatically continues
 // with the installation of new firmware (also known as an
 // interaction-less upgrade).
@@ -58,14 +69,14 @@ void __attribute__((noreturn)) reboot_and_upgrade(const uint8_t hash[32]);
 #ifdef USE_BOOTARGS_RSOD
 // Resets the device with post-mortem information in bootargs
 // so that the bootloader can display it.
-void __attribute__((noreturn))
-reboot_with_rsod(const systask_postmortem_t *pminfo);
+void __attribute__((noreturn)) reboot_with_rsod(
+    const systask_postmortem_t *pminfo);
 #endif
 
 // Resets the device and wipes all the user data.
 // RSOD with wipe information is displayed.
-void __attribute__((noreturn))
-reboot_and_wipe(const bootutils_wipe_info_t *info);
+void __attribute__((noreturn)) reboot_and_wipe(
+    const bootutils_wipe_info_t *info);
 
 // Allows the user to read the displayed error message and then
 // reboots the device or waits for power-off.
@@ -78,11 +89,27 @@ void __attribute__((noreturn)) reboot_or_halt_after_rsod(void);
 
 // Platform dependent alignment for vector table addresses
 #define IMAGE_CODE_ALIGN(addr) \
-  ((((uint32_t)(uintptr_t)addr) + (CODE_ALIGNMENT - 1)) & ~(CODE_ALIGNMENT - 1))
+  ((((uintptr_t)addr) + (CODE_ALIGNMENT - 1)) & ~(CODE_ALIGNMENT - 1))
 
 // Jumps to the next booting stage (e.g. bootloader to firmware).
 // `vectbl_address` points to the flash at the vector table of the next stage.
 //
+// Optionally, `args` can point to a structure with additional arguments for
+// the next stage of booting. `args` must point to a global or static variable
+// because the function will switch to a new stack before jumping and
+// smash the old stack contents.
+//
 // Before jumping, the function disables all interrupts and clears the
 // memory and registers that could contain sensitive information.
-void __attribute__((noreturn)) jump_to_next_stage(uint32_t vectbl_address);
+void __attribute__((noreturn)) jump_to_next_stage(uint32_t vectbl_address,
+                                                  const startup_args_t *args);
+
+// Ensures the device is in a compatible state before jumping to the next stage.
+// This function is used to ensure backward compatibility with older versions of
+// released bootloaders and firmware. Implementation is platform dependand.
+void ensure_compatible_display_settings_for_bootloader(void);
+
+// Ensures the device is in a compatible state before jumping to to kernel.
+// This function is used to ensure backward compatibility with older versions of
+// released bootloaders and firmware. Implementation is platform dependand.
+void ensure_compatible_display_settings(void);

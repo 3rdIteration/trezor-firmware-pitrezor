@@ -23,14 +23,21 @@
 #include <trezor_types.h>
 
 bool telemetry_get(telemetry_data_t* out) {
-  out->min_temp_c = 20.0f;
-  out->max_temp_c = 35.0f;
-  out->battery_errors.all = 0;
-  out->battery_cycles = 30.00f;
+  if (out != NULL) {
+    out->min_temp_c = 20.0f;
+    out->max_temp_c = 35.0f;
+    out->battery_errors.all = 0;
+    out->battery_cycles = 30.00f;
+  }
+
   return true;
 }
 
 void telemetry_reset(void) {
+  // No-op for emulator
+}
+
+void telemetry_update_battery_errors(telemetry_batt_errors_t errors) {
   // No-op for emulator
 }
 

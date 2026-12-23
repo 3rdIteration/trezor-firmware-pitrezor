@@ -7,8 +7,10 @@
 //   - rest is packed 4-bit glyph data
 
 use crate::ui::display::font::FontInfo;
+#[cfg(feature = "ui_font_kerning")]
+use crate::ui::display::font::KerningTable;
 
-// NOTE: glyphs of uppercase and special characters removed to save space as they are not used
+// NOTE: only space and lowercase glyphs included to save space, uppercase letters are mapped to lowercase
 
 /// ' ' (ASCII 32)
 const Font_TTSatoshi_DemiBold_42_glyph_32: [u8; 5] = [ 0, 0, 11, 0, 0 ];
@@ -129,32 +131,32 @@ const Font_TTSatoshi_DemiBold_42: [&[u8]; 95] = [
     &Font_TTSatoshi_DemiBold_42_glyph_nonprintable,
     &Font_TTSatoshi_DemiBold_42_glyph_nonprintable,
     &Font_TTSatoshi_DemiBold_42_glyph_nonprintable,
-    &Font_TTSatoshi_DemiBold_42_glyph_97,
-    &Font_TTSatoshi_DemiBold_42_glyph_98,
-    &Font_TTSatoshi_DemiBold_42_glyph_99,
-    &Font_TTSatoshi_DemiBold_42_glyph_100,
-    &Font_TTSatoshi_DemiBold_42_glyph_101,
-    &Font_TTSatoshi_DemiBold_42_glyph_102,
-    &Font_TTSatoshi_DemiBold_42_glyph_103,
-    &Font_TTSatoshi_DemiBold_42_glyph_104,
-    &Font_TTSatoshi_DemiBold_42_glyph_105,
-    &Font_TTSatoshi_DemiBold_42_glyph_106,
-    &Font_TTSatoshi_DemiBold_42_glyph_107,
-    &Font_TTSatoshi_DemiBold_42_glyph_108,
-    &Font_TTSatoshi_DemiBold_42_glyph_109,
-    &Font_TTSatoshi_DemiBold_42_glyph_110,
-    &Font_TTSatoshi_DemiBold_42_glyph_111,
-    &Font_TTSatoshi_DemiBold_42_glyph_112,
-    &Font_TTSatoshi_DemiBold_42_glyph_113,
-    &Font_TTSatoshi_DemiBold_42_glyph_114,
-    &Font_TTSatoshi_DemiBold_42_glyph_115,
-    &Font_TTSatoshi_DemiBold_42_glyph_116,
-    &Font_TTSatoshi_DemiBold_42_glyph_117,
-    &Font_TTSatoshi_DemiBold_42_glyph_118,
-    &Font_TTSatoshi_DemiBold_42_glyph_119,
-    &Font_TTSatoshi_DemiBold_42_glyph_120,
-    &Font_TTSatoshi_DemiBold_42_glyph_121,
-    &Font_TTSatoshi_DemiBold_42_glyph_122,
+    &Font_TTSatoshi_DemiBold_42_glyph_97,  // A -> a
+    &Font_TTSatoshi_DemiBold_42_glyph_98,  // B -> b
+    &Font_TTSatoshi_DemiBold_42_glyph_99,  // C -> c
+    &Font_TTSatoshi_DemiBold_42_glyph_100,  // D -> d
+    &Font_TTSatoshi_DemiBold_42_glyph_101,  // E -> e
+    &Font_TTSatoshi_DemiBold_42_glyph_102,  // F -> f
+    &Font_TTSatoshi_DemiBold_42_glyph_103,  // G -> g
+    &Font_TTSatoshi_DemiBold_42_glyph_104,  // H -> h
+    &Font_TTSatoshi_DemiBold_42_glyph_105,  // I -> i
+    &Font_TTSatoshi_DemiBold_42_glyph_106,  // J -> j
+    &Font_TTSatoshi_DemiBold_42_glyph_107,  // K -> k
+    &Font_TTSatoshi_DemiBold_42_glyph_108,  // L -> l
+    &Font_TTSatoshi_DemiBold_42_glyph_109,  // M -> m
+    &Font_TTSatoshi_DemiBold_42_glyph_110,  // N -> n
+    &Font_TTSatoshi_DemiBold_42_glyph_111,  // O -> o
+    &Font_TTSatoshi_DemiBold_42_glyph_112,  // P -> p
+    &Font_TTSatoshi_DemiBold_42_glyph_113,  // Q -> q
+    &Font_TTSatoshi_DemiBold_42_glyph_114,  // R -> r
+    &Font_TTSatoshi_DemiBold_42_glyph_115,  // S -> s
+    &Font_TTSatoshi_DemiBold_42_glyph_116,  // T -> t
+    &Font_TTSatoshi_DemiBold_42_glyph_117,  // U -> u
+    &Font_TTSatoshi_DemiBold_42_glyph_118,  // V -> v
+    &Font_TTSatoshi_DemiBold_42_glyph_119,  // W -> w
+    &Font_TTSatoshi_DemiBold_42_glyph_120,  // X -> x
+    &Font_TTSatoshi_DemiBold_42_glyph_121,  // Y -> y
+    &Font_TTSatoshi_DemiBold_42_glyph_122,  // Z -> z
     &Font_TTSatoshi_DemiBold_42_glyph_nonprintable,
     &Font_TTSatoshi_DemiBold_42_glyph_nonprintable,
     &Font_TTSatoshi_DemiBold_42_glyph_nonprintable,
@@ -193,6 +195,223 @@ const Font_TTSatoshi_DemiBold_42: [&[u8]; 95] = [
     &Font_TTSatoshi_DemiBold_42_glyph_nonprintable,
 ];
 
+/// Kerning index: (left_char, count), sorted by left_char.
+/// Start offset in kern_pairs is the sum of counts for all preceding entries.
+#[cfg(feature = "ui_font_kerning")]
+const Font_TTSatoshi_DemiBold_42_kern_index: [(u8, u8); 29] = [
+    (32, 12),  // ' '
+    (66, 2),  // 'B'
+    (67, 2),  // 'C'
+    (69, 2),  // 'E'
+    (70, 15),  // 'F'
+    (71, 2),  // 'G'
+    (74, 2),  // 'J'
+    (79, 2),  // 'O'
+    (80, 2),  // 'P'
+    (82, 1),  // 'R'
+    (84, 19),  // 'T'
+    (86, 1),  // 'V'
+    (87, 1),  // 'W'
+    (88, 13),  // 'X'
+    (89, 1),  // 'Y'
+    (98, 2),  // 'b'
+    (99, 2),  // 'c'
+    (101, 2),  // 'e'
+    (102, 15),  // 'f'
+    (103, 2),  // 'g'
+    (106, 2),  // 'j'
+    (111, 2),  // 'o'
+    (112, 2),  // 'p'
+    (114, 1),  // 'r'
+    (116, 19),  // 't'
+    (118, 1),  // 'v'
+    (119, 1),  // 'w'
+    (120, 13),  // 'x'
+    (121, 1),  // 'y'
+];
+
+/// Kerning pairs: (right_char, kern_value), grouped by left_char
+#[cfg(feature = "ui_font_kerning")]
+const Font_TTSatoshi_DemiBold_42_kern_pairs: [(u8, i8); 142] = [
+    // ' ' (32) +
+    (70, -1),  // + 'F'
+    (84, -1),  // + 'T'
+    (86, -1),  // + 'V'
+    (87, -1),  // + 'W'
+    (88, -1),  // + 'X'
+    (89, -1),  // + 'Y'
+    (102, -1),  // + 'f'
+    (116, -1),  // + 't'
+    (118, -1),  // + 'v'
+    (119, -1),  // + 'w'
+    (120, -1),  // + 'x'
+    (121, -1),  // + 'y'
+    // 'B' (66) +
+    (88, -1),  // + 'X'
+    (120, -1),  // + 'x'
+    // 'C' (67) +
+    (88, -1),  // + 'X'
+    (120, -1),  // + 'x'
+    // 'E' (69) +
+    (88, -1),  // + 'X'
+    (120, -1),  // + 'x'
+    // 'F' (70) +
+    (32, -1),  // + ' '
+    (65, -1),  // + 'A'
+    (67, -1),  // + 'C'
+    (68, -1),  // + 'D'
+    (69, -1),  // + 'E'
+    (71, -1),  // + 'G'
+    (79, -1),  // + 'O'
+    (81, -1),  // + 'Q'
+    (97, -1),  // + 'a'
+    (99, -1),  // + 'c'
+    (100, -1),  // + 'd'
+    (101, -1),  // + 'e'
+    (103, -1),  // + 'g'
+    (111, -1),  // + 'o'
+    (113, -1),  // + 'q'
+    // 'G' (71) +
+    (74, 2),  // + 'J'
+    (106, 2),  // + 'j'
+    // 'J' (74) +
+    (74, 2),  // + 'J'
+    (106, 2),  // + 'j'
+    // 'O' (79) +
+    (88, -1),  // + 'X'
+    (120, -1),  // + 'x'
+    // 'P' (80) +
+    (88, -1),  // + 'X'
+    (120, -1),  // + 'x'
+    // 'R' (82) +
+    (32, -1),  // + ' '
+    // 'T' (84) +
+    (32, -1),  // + ' '
+    (65, -1),  // + 'A'
+    (67, -1),  // + 'C'
+    (68, -1),  // + 'D'
+    (69, -1),  // + 'E'
+    (70, -1),  // + 'F'
+    (71, -1),  // + 'G'
+    (79, -1),  // + 'O'
+    (81, -1),  // + 'Q'
+    (84, -1),  // + 'T'
+    (97, -1),  // + 'a'
+    (99, -1),  // + 'c'
+    (100, -1),  // + 'd'
+    (101, -1),  // + 'e'
+    (102, -1),  // + 'f'
+    (103, -1),  // + 'g'
+    (111, -1),  // + 'o'
+    (113, -1),  // + 'q'
+    (116, -1),  // + 't'
+    // 'V' (86) +
+    (32, -1),  // + ' '
+    // 'W' (87) +
+    (32, -1),  // + ' '
+    // 'X' (88) +
+    (32, -1),  // + ' '
+    (67, -1),  // + 'C'
+    (68, -1),  // + 'D'
+    (69, -1),  // + 'E'
+    (71, -1),  // + 'G'
+    (79, -1),  // + 'O'
+    (81, -1),  // + 'Q'
+    (99, -1),  // + 'c'
+    (100, -1),  // + 'd'
+    (101, -1),  // + 'e'
+    (103, -1),  // + 'g'
+    (111, -1),  // + 'o'
+    (113, -1),  // + 'q'
+    // 'Y' (89) +
+    (32, -1),  // + ' '
+    // 'b' (98) +
+    (88, -1),  // + 'X'
+    (120, -1),  // + 'x'
+    // 'c' (99) +
+    (88, -1),  // + 'X'
+    (120, -1),  // + 'x'
+    // 'e' (101) +
+    (88, -1),  // + 'X'
+    (120, -1),  // + 'x'
+    // 'f' (102) +
+    (32, -1),  // + ' '
+    (65, -1),  // + 'A'
+    (67, -1),  // + 'C'
+    (68, -1),  // + 'D'
+    (69, -1),  // + 'E'
+    (71, -1),  // + 'G'
+    (79, -1),  // + 'O'
+    (81, -1),  // + 'Q'
+    (97, -1),  // + 'a'
+    (99, -1),  // + 'c'
+    (100, -1),  // + 'd'
+    (101, -1),  // + 'e'
+    (103, -1),  // + 'g'
+    (111, -1),  // + 'o'
+    (113, -1),  // + 'q'
+    // 'g' (103) +
+    (74, 2),  // + 'J'
+    (106, 2),  // + 'j'
+    // 'j' (106) +
+    (74, 2),  // + 'J'
+    (106, 2),  // + 'j'
+    // 'o' (111) +
+    (88, -1),  // + 'X'
+    (120, -1),  // + 'x'
+    // 'p' (112) +
+    (88, -1),  // + 'X'
+    (120, -1),  // + 'x'
+    // 'r' (114) +
+    (32, -1),  // + ' '
+    // 't' (116) +
+    (32, -1),  // + ' '
+    (65, -1),  // + 'A'
+    (67, -1),  // + 'C'
+    (68, -1),  // + 'D'
+    (69, -1),  // + 'E'
+    (70, -1),  // + 'F'
+    (71, -1),  // + 'G'
+    (79, -1),  // + 'O'
+    (81, -1),  // + 'Q'
+    (84, -1),  // + 'T'
+    (97, -1),  // + 'a'
+    (99, -1),  // + 'c'
+    (100, -1),  // + 'd'
+    (101, -1),  // + 'e'
+    (102, -1),  // + 'f'
+    (103, -1),  // + 'g'
+    (111, -1),  // + 'o'
+    (113, -1),  // + 'q'
+    (116, -1),  // + 't'
+    // 'v' (118) +
+    (32, -1),  // + ' '
+    // 'w' (119) +
+    (32, -1),  // + ' '
+    // 'x' (120) +
+    (32, -1),  // + ' '
+    (67, -1),  // + 'C'
+    (68, -1),  // + 'D'
+    (69, -1),  // + 'E'
+    (71, -1),  // + 'G'
+    (79, -1),  // + 'O'
+    (81, -1),  // + 'Q'
+    (99, -1),  // + 'c'
+    (100, -1),  // + 'd'
+    (101, -1),  // + 'e'
+    (103, -1),  // + 'g'
+    (111, -1),  // + 'o'
+    (113, -1),  // + 'q'
+    // 'y' (121) +
+    (32, -1),  // + ' '
+];
+
+#[cfg(feature = "ui_font_kerning")]
+const Font_TTSatoshi_DemiBold_42_kernings: KerningTable = KerningTable {
+    index: &Font_TTSatoshi_DemiBold_42_kern_index,
+    pairs: &Font_TTSatoshi_DemiBold_42_kern_pairs,
+};
+
 /// FontInfo struct for normal ASCII usage
 pub const Font_TTSatoshi_DemiBold_42_info: FontInfo = FontInfo {
     translation_blob_idx: 1,
@@ -201,4 +420,6 @@ pub const Font_TTSatoshi_DemiBold_42_info: FontInfo = FontInfo {
     baseline: 9,
     glyph_data: &Font_TTSatoshi_DemiBold_42,
     glyph_nonprintable: &Font_TTSatoshi_DemiBold_42_glyph_nonprintable,
+    #[cfg(feature = "ui_font_kerning")]
+    kernings: Some(&Font_TTSatoshi_DemiBold_42_kernings),
 };

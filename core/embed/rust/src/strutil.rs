@@ -1,16 +1,12 @@
 use heapless::String;
 
 #[cfg(feature = "micropython")]
-use crate::error::Error;
-
-#[cfg(feature = "micropython")]
-use crate::micropython::{buffer::StrBuffer, obj::Obj};
-
+use crate::micropython::{buffer::StrBuffer, Error, Obj};
 #[cfg(feature = "translations")]
 use crate::translations::TR;
 
 /// Unified-length String type, long enough for most simple use-cases.
-pub type ShortString = String<50>;
+pub type ShortString = String<128>;
 
 pub fn hexlify(data: &[u8], buffer: &mut [u8]) {
     const HEX_LOWER: [u8; 16] = *b"0123456789abcdef";
@@ -60,7 +56,7 @@ pub fn format_i64(num: i64, buffer: &mut [u8]) -> Option<&str> {
 /// Example: code=123, width=6 produces "0 0 0   1 2 3"
 pub fn format_pairing_code(code: u32, width: usize) -> ShortString {
     let mut buf = [0; 20];
-    let code_str = unwrap!(format_i64(code as _, &mut buf));
+    let code_str = unwrap!(format_i64(code.into(), &mut buf));
 
     let mut formatted_code = ShortString::new();
     let padding = width.saturating_sub(code_str.len());

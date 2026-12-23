@@ -1,25 +1,17 @@
-use crate::{
-    error,
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{text::op::OpTextLayout, ComponentExt, FormattedText},
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow,
-        },
-        geometry::{Alignment, Direction},
-    },
+use super::super::component::Button;
+use super::super::firmware::{
+    Header, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu, VerticalMenuScreen,
+    VerticalMenuScreenMsg,
 };
-
-use super::super::{
-    component::Button,
-    firmware::{
-        Header, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu, VerticalMenuScreen,
-        VerticalMenuScreenMsg,
-    },
-    fonts, theme,
-};
+use super::super::{fonts, theme};
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::text::op::OpTextLayout;
+use crate::ui::component::{ComponentExt, FormattedText};
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow};
+use crate::ui::geometry::{Alignment, Direction};
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub enum ShowPairingCode {
@@ -53,7 +45,7 @@ pub fn new_show_thp_pairing_code(
     title: TString<'static>,
     description: TString<'static>,
     code: TString<'static>,
-) -> Result<SwipeFlow, error::Error> {
+) -> Result<SwipeFlow, Error> {
     let mut ops = OpTextLayout::new(theme::firmware::TEXT_REGULAR);
     ops.add_text_with_font(description, fonts::FONT_SATOSHI_REGULAR_38)
         .add_newline()
@@ -80,7 +72,7 @@ pub fn new_show_thp_pairing_code(
             _ => None,
         });
 
-    let mut flow = SwipeFlow::new(&ShowPairingCode::Main)?;
+    let mut flow = SwipeFlow::new(&ShowPairingCode::Main);
     flow.add_page(&ShowPairingCode::Main, main_content)?
         .add_page(&ShowPairingCode::Menu, menu_content)?;
 

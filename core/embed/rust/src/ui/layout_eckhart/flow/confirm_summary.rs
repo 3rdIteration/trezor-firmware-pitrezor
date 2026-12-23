@@ -1,34 +1,26 @@
 use heapless::Vec;
+use sys::time::Duration;
 
-use crate::{
-    error::{self},
-    strutil::TString,
-    time::Duration,
-    translations::TR,
-    ui::{
-        component::{
-            text::paragraphs::{Paragraph, ParagraphSource, ParagraphVecShort, VecExt},
-            ComponentExt,
-        },
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow,
-        },
-        geometry::{Direction, LinearPlacement},
-        layout::util::PropsList,
-    },
+use super::super::component::Button;
+use super::super::firmware::{
+    ActionBar, Header, Hint, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu,
+    VerticalMenuScreen, VerticalMenuScreenMsg,
 };
-
-use super::super::{
-    component::Button,
-    firmware::{
-        ActionBar, Header, Hint, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu,
-        VerticalMenuScreen, VerticalMenuScreenMsg,
-    },
-    flow,
-    flow::util::content_menu_info,
-    theme::{self, gradient::Gradient},
+use super::super::flow;
+use super::super::flow::util::content_menu_info;
+use super::super::theme::gradient::Gradient;
+use super::super::theme::{self};
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::text::paragraphs::{
+    Paragraph, ParagraphSource, ParagraphVecShort, VecExt,
 };
+use crate::ui::component::ComponentExt;
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow};
+use crate::ui::geometry::{Direction, LinearPlacement};
+use crate::ui::layout::util::PropsList;
 
 const MENU_ITEM_CANCEL: usize = 0;
 const MENU_ITEM_EXTRA_INFO: usize = 1;
@@ -89,14 +81,14 @@ pub fn new_confirm_summary(
     verb_cancel: Option<TString<'static>>,
     back_button: bool,
     external_menu: bool,
-) -> Result<SwipeFlow, error::Error> {
+) -> Result<SwipeFlow, Error> {
     if external_menu
         && (account_title.is_some()
             || account_paragraphs.is_some()
             || extra_title.is_some()
             || extra_paragraphs.is_some())
     {
-        return Err(error::Error::NotImplementedError);
+        return Err(Error::NotImplementedError);
     }
     // Summary
     let mut summary_paragraphs = ParagraphVecShort::new();
@@ -241,7 +233,7 @@ pub fn new_confirm_summary(
     .with_page_limit(1)
     .map(|_| Some(FlowMsg::Confirmed));
 
-    let mut res = SwipeFlow::new(&ConfirmSummaryWithMenu::Summary)?;
+    let mut res = SwipeFlow::new(&ConfirmSummaryWithMenu::Summary);
     res.add_page(&ConfirmSummaryWithMenu::Summary, content_summary)?
         .add_page(&ConfirmSummaryWithMenu::Menu, content_menu)?
         .add_page(&ConfirmSummaryWithMenu::ExtraInfo, content_extra)?

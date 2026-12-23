@@ -1,16 +1,12 @@
 use core::convert::{TryFrom, TryInto};
 
-use crate::{
-    error::Error,
-    micropython::{buffer, gc::Gc, iter::IterBuf, list::List, obj::Obj, qstr::Qstr, util},
-};
-
-use super::{
-    defs::{FieldDef, FieldType, MsgDef},
-    error,
-    obj::MsgObj,
-    zigzag,
-};
+use super::defs::{FieldDef, FieldType, MsgDef};
+use super::obj::MsgObj;
+use super::zigzag;
+use crate::micropython::gc::Gc;
+use crate::micropython::iter::IterBuf;
+use crate::micropython::list::List;
+use crate::micropython::{buffer, util, Error, Obj};
 
 pub extern "C" fn protobuf_len(obj: Obj) -> Obj {
     let block = || {
@@ -51,10 +47,8 @@ impl Encoder {
         obj: &MsgObj,
     ) -> Result<(), Error> {
         for field in msg.fields {
-            let field_name = Qstr::from(field.name);
-
             // Lookup the field by name. If not set or None, skip.
-            let field_value = match obj.map().get(field_name) {
+            let field_value = match obj.map().get(field.name()) {
                 Ok(value) => value,
                 Err(_) => continue,
             };
@@ -64,8 +58,8 @@ impl Encoder {
 
             let field_key = {
                 let prim_type = field.get_type().primitive_type();
-                let prim_type = prim_type as u64;
-                let field_tag = field.tag as u64;
+                let prim_type = u64::from(prim_type);
+                let field_tag = u64::from(field.tag);
                 field_tag << 3 | prim_type
             };
 
@@ -90,11 +84,20 @@ impl Encoder {
         value: Obj,
     ) -> Result<(), Error> {
         match field.get_type() {
-            FieldType::UVarInt | FieldType::Enum(_) => {
+            FieldType::UVarInt32 | FieldType::Enum(_) => {
+                let uint = u32::try_from(value)?;
+                stream.write_uvarint(uint.into())?;
+            }
+            FieldType::SVarInt32 => {
+                let sint = i32::try_from(value)?;
+                let uint = zigzag::to_unsigned(i64::from(sint));
+                stream.write_uvarint(uint)?;
+            }
+            FieldType::UVarInt64 => {
                 let uint = u64::try_from(value)?;
                 stream.write_uvarint(uint)?;
             }
-            FieldType::SVarInt => {
+            FieldType::SVarInt64 => {
                 let sint = i64::try_from(value)?;
                 let uint = zigzag::to_unsigned(sint);
                 stream.write_uvarint(uint)?;
@@ -210,7 +213,7 @@ impl<'a> OutputStream for BufferStream<'a> {
                 *pos += len;
                 buf.copy_from_slice(val);
             })
-            .ok_or_else(error::end_of_buffer)
+            .ok_or(Error::EOFError)
     }
 
     fn write_byte(&mut self, val: u8) -> Result<(), Error> {
@@ -221,6 +224,6 @@ impl<'a> OutputStream for BufferStream<'a> {
                 *pos += 1;
                 *buf = val;
             })
-            .ok_or_else(error::end_of_buffer)
+            .ok_or(Error::EOFError)
     }
 }

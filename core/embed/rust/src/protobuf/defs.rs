@@ -1,10 +1,11 @@
 use core::mem;
 
 use crate::align::include_aligned;
+use crate::micropython::qstr::Attribute;
 
 macro_rules! proto_def_path {
     ($filename:expr) => {
-        concat!(env!("BUILD_DIR"), "/rust/", $filename)
+        concat!(env!("PROTOB_BLOBS_DIR"), "/", $filename)
     };
 }
 
@@ -40,7 +41,7 @@ pub struct FieldDef {
     pub tag: u8,
     flags_and_type: u8,
     enum_or_msg_offset: u16,
-    pub name: u16,
+    name: u16,
 }
 
 const STATIC_ASSERT_FIELD_DEF_ALIGNMENT: () = {
@@ -59,41 +60,49 @@ const STATIC_ASSERT_FIELD_DEF_ALIGNMENT: () = {
 impl FieldDef {
     pub fn get_type(&self) -> FieldType {
         match self.ftype() {
-            0 => FieldType::UVarInt,
-            1 => FieldType::SVarInt,
-            2 => FieldType::Bool,
-            3 => FieldType::Bytes,
-            4 => FieldType::String,
-            5 => FieldType::Enum(get_enum(self.enum_or_msg_offset)),
-            6 => FieldType::Msg(get_msg(self.enum_or_msg_offset)),
+            0 => FieldType::UVarInt32,
+            1 => FieldType::SVarInt32,
+            2 => FieldType::UVarInt64,
+            3 => FieldType::SVarInt64,
+            4 => FieldType::Bool,
+            5 => FieldType::Bytes,
+            6 => FieldType::String,
+            7 => FieldType::Enum(get_enum(self.enum_or_msg_offset)),
+            8 => FieldType::Msg(get_msg(self.enum_or_msg_offset)),
             _ => unreachable!(),
         }
     }
 
-    pub fn is_required(&self) -> bool {
+    pub const fn is_required(&self) -> bool {
         self.flags() & 0b_1000_0000 != 0
     }
 
-    pub fn is_repeated(&self) -> bool {
+    pub const fn is_repeated(&self) -> bool {
         self.flags() & 0b_0100_0000 != 0
     }
 
-    pub fn is_experimental(&self) -> bool {
+    pub const fn is_experimental(&self) -> bool {
         self.flags() & 0b_0010_0000 != 0
     }
 
-    fn flags(&self) -> u8 {
+    const fn flags(&self) -> u8 {
         self.flags_and_type & 0xF0
     }
 
-    fn ftype(&self) -> u8 {
+    const fn ftype(&self) -> u8 {
         self.flags_and_type & 0x0F
+    }
+
+    pub const fn name(&self) -> Attribute {
+        Attribute::from_u16(self.name)
     }
 }
 
 pub enum FieldType {
-    UVarInt,
-    SVarInt,
+    UVarInt32,
+    SVarInt32,
+    UVarInt64,
+    SVarInt64,
     Bool,
     Bytes,
     String,
@@ -107,9 +116,12 @@ pub const PRIMITIVE_TYPE_LENGTH_DELIMITED: u8 = 2;
 impl FieldType {
     pub fn primitive_type(&self) -> u8 {
         match self {
-            FieldType::UVarInt | FieldType::SVarInt | FieldType::Bool | FieldType::Enum(_) => {
-                PRIMITIVE_TYPE_VARINT
-            }
+            FieldType::UVarInt32
+            | FieldType::SVarInt32
+            | FieldType::UVarInt64
+            | FieldType::SVarInt64
+            | FieldType::Bool
+            | FieldType::Enum(_) => PRIMITIVE_TYPE_VARINT,
             FieldType::Bytes | FieldType::String | FieldType::Msg(_) => {
                 PRIMITIVE_TYPE_LENGTH_DELIMITED
             }
@@ -225,7 +237,10 @@ pub fn get_msg(msg_offset: u16) -> MsgDef {
     // * FieldDef has the same alignment
     debug_assert!(mem::align_of::<FieldDef>() == mem::align_of::<u16>());
     // * both msg_offset and fields_start added together keep the alignment:
-    debug_assert!(fields_byteslice.as_ptr().addr() % mem::align_of::<FieldDef>() == 0);
+    debug_assert!(fields_byteslice
+        .as_ptr()
+        .addr()
+        .is_multiple_of(mem::align_of::<FieldDef>()));
 
     // SAFETY: FieldDef is a packed struct of ints, so all bit patterns are valid.
     let (_pre, fields, _post) = unsafe { fields_byteslice.align_to::<FieldDef>() };
@@ -263,7 +278,7 @@ fn get_enum(enum_offset: u16) -> EnumDef {
 
     // enum_offset is a raw byte offset, we check that it is also a valid index of
     // an u16
-    assert!(enum_offset % SIZE == 0);
+    assert!(enum_offset.is_multiple_of(SIZE));
     let offset: usize = (enum_offset / SIZE).into();
     let count: usize = enum_defs[offset].into();
     EnumDef {

@@ -2,23 +2,19 @@ use core::slice;
 
 use heapless::Vec;
 
-use super::{
-    ffi,
-    iter::IterBuf,
-    map::{Map, MapElem},
-    obj::Obj,
-    qstr::Qstr,
-    runtime::{catch_exception, raise_exception},
-};
-use crate::error::{value_error, Error};
+use super::error::Error;
+use super::iter::IterBuf;
+use super::map::{Map, MapElem};
+use super::obj::Obj;
+use super::qstr::{Attribute, Qstr};
+use super::runtime::catch_exception;
+use super::{exception, ffi};
 
 /// Perform a call and convert errors into a raised MicroPython exception.
 /// Should only called when returning from Rust to C. See `raise_exception` for
 /// details.
 pub unsafe fn try_or_raise<T>(func: impl FnOnce() -> Result<T, Error>) -> T {
-    func().unwrap_or_else(|err| unsafe {
-        raise_exception(err);
-    })
+    func().unwrap_or_else(|err| unsafe { err.into_exception().raise() })
 }
 
 /// Extract kwargs from a C call and pass them into Rust. Raise exception if an
@@ -86,13 +82,6 @@ pub unsafe fn try_with_args_and_kwargs_inline(
     unsafe { try_or_raise(block) }
 }
 
-pub fn new_tuple(args: &[Obj]) -> Result<Obj, Error> {
-    // SAFETY: Safe.
-    // EXCEPTION: Raises if allocation fails, does not return NULL.
-    let obj = catch_exception(|| unsafe { ffi::mp_obj_new_tuple(args.len(), args.as_ptr()) })?;
-    Ok(obj)
-}
-
 /// Create a new "attrtuple", which is essentially a namedtuple / ad-hoc object.
 ///
 /// It is recommended to use the attr_tuple! macro instead of this function:
@@ -103,7 +92,7 @@ pub fn new_tuple(args: &[Obj]) -> Result<Obj, Error> {
 ///     // ...
 /// }
 /// ```
-pub fn new_attrtuple(field_qstrs: &'static [Qstr], values: &[Obj]) -> Result<Obj, Error> {
+pub fn new_attrtuple(field_qstrs: &'static [Attribute], values: &[Obj]) -> Result<Obj, Error> {
     if field_qstrs.len() != values.len() {
         return Err(Error::TypeError);
     }
@@ -112,17 +101,10 @@ pub fn new_attrtuple(field_qstrs: &'static [Qstr], values: &[Obj]) -> Result<Obj
     //   pointer in the last tuple item. Hence the requirement that `fields` is
     //   'static. See objattrtuple.c:79
     // * we cast `field_qstrs` to the required type `qstr`, which is internally
-    //   usize. (py/qstr.h:48). This is valid for as long as Qstr is
-    //   repr(transparent) and the only field is a usize. Check generated qstr.rs.
+    //   usize. (py/qstr.h:48). This is valid for as long as Attribute is
+    //   repr(transparent) over the ffi::qstr type.
     // EXCEPTION: Raises if allocation fails, does not return NULL.
-    let obj = catch_exception(|| unsafe {
-        ffi::mp_obj_new_attrtuple(
-            field_qstrs.as_ptr() as *const _,
-            values.len(),
-            values.as_ptr(),
-        )
-    })?;
-    Ok(obj)
+    catch_exception!(unsafe { ffi::mp_obj_new_attrtuple } => { field_qstrs.as_ptr() as *const _, values.len(), values.as_ptr() })
 }
 
 pub fn iter_into_array<T, E, const N: usize>(iterable: Obj) -> Result<[T; N], Error>
@@ -133,7 +115,7 @@ where
     let vec: Vec<T, N> = iter_into_vec(iterable)?;
     // Returns error if array.len() != N
     vec.into_array()
-        .map_err(|_| value_error!(c"Invalid iterable length"))
+        .map_err(|_| Error::ValueError(c"Invalid iterable length"))
 }
 
 pub fn iter_into_vec<T, E, const N: usize>(iterable: Obj) -> Result<Vec<T, N>, Error>
@@ -144,13 +126,25 @@ where
     let mut vec = Vec::<T, N>::new();
     for item in IterBuf::new().try_iterate(iterable)? {
         vec.push(item.try_into()?)
-            .map_err(|_| value_error!(c"Invalid iterable length"))?;
+            .map_err(|_| Error::ValueError(c"Invalid iterable length"))?;
     }
     Ok(vec)
 }
 
 pub fn modulo_format(format: Obj, args: &[Obj]) -> Result<Obj, Error> {
-    catch_exception(|| unsafe {
-        ffi::str_modulo_format(format, args.len(), args.as_ptr(), Obj::const_none())
-    })
+    catch_exception!(unsafe { ffi::str_modulo_format } => { format, args.len(), args.as_ptr(), Obj::const_none() })
 }
+
+/// Return `obj[offset : offset + len]`.
+pub fn get_slice(obj: Obj, offset: u16, len: u16) -> Result<Obj, Error> {
+    let start = Obj::small_int(offset);
+    let stop = Obj::small_int(offset.checked_add(len).ok_or(Error::OutOfRange)?);
+    let step = Obj::small_int(1);
+    let slice_obj = catch_exception!(unsafe { ffi::mp_obj_new_slice } => { start, stop, step })?;
+    catch_exception!(unsafe { ffi::mp_obj_subscr } => { obj, slice_obj, Obj::const_sentinel() })
+}
+
+pub static EXTERNAL_DATA_ERROR: exception::ExceptionType = exception::ExceptionType::new(
+    exception::builtin::ValueError,
+    Qstr::MP_QSTR_ExternalDataError,
+);

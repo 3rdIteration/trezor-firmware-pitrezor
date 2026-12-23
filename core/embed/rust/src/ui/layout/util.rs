@@ -1,23 +1,14 @@
-use crate::{
-    error::{value_error, Error},
-    io::BinaryData,
-    micropython::{
-        buffer::{hexlify_bytes, StrBuffer},
-        gc::Gc,
-        list::List,
-        obj::Obj,
-        util::{iter_into_array, try_or_raise},
-    },
-    storage::{get_avatar_len, load_avatar},
-    strutil::TString,
-    ui::{
-        component::text::{
-            paragraphs::{Paragraph, ParagraphSource},
-            TextStyle,
-        },
-        util::set_animation_disabled,
-    },
-};
+use crate::io::BinaryData;
+use crate::micropython::buffer::{hexlify_bytes, StrBuffer};
+use crate::micropython::gc::Gc;
+use crate::micropython::list::List;
+use crate::micropython::util::{iter_into_array, try_or_raise};
+use crate::micropython::{Error, Obj};
+use crate::storage::{get_avatar_len, load_avatar};
+use crate::strutil::TString;
+use crate::ui::component::text::paragraphs::{Paragraph, ParagraphSource};
+use crate::ui::component::text::TextStyle;
+use crate::ui::util::set_animation_disabled;
 
 cfg_if::cfg_if! {
     if #[cfg(feature = "layout_bolt")] {
@@ -159,7 +150,7 @@ impl ParagraphSource<'static> for PropsList {
             let obj: Obj;
             let style: &TextStyle;
 
-            if index % 2 == 0 {
+            if index.is_multiple_of(2) {
                 if !key.is_str() && key != Obj::const_none() {
                     return Err(Error::TypeError);
                 }
@@ -244,7 +235,7 @@ impl TryFrom<u32> for RecoveryType {
             0 => Ok(RecoveryType::Normal),
             1 => Ok(RecoveryType::DryRun),
             2 => Ok(RecoveryType::UnlockRepeatedBackup),
-            _ => Err(value_error!(c"Invalid RecoveryType")),
+            _ => Err(Error::ValueError(c"Invalid RecoveryType")),
         }
     }
 }

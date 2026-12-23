@@ -28,8 +28,9 @@ bech32_decode = bech32.decode  # reexported
 
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from enum import IntEnum
-    from typing import Sequence, TypeVar
+    from typing import TypeVar
 
     A = TypeVar("A")
     B = TypeVar("B")
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
     # but not (None, somelist)
     OptionalTuple2 = tuple[None, None] | tuple[A, B]
 else:
-    IntEnum = object
+    IntEnum = int
 
 
 class Encoding(IntEnum):

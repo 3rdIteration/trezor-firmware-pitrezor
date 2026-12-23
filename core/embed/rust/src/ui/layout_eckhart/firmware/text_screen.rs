@@ -1,29 +1,21 @@
-use crate::{
-    strutil::TString,
-    ui::{
-        component::{
-            swipe_detect::SwipeConfig,
-            text::{
-                layout::LayoutFit,
-                paragraphs::{Checklist, ParagraphSource, Paragraphs},
-                TextStyle,
-            },
-            Component, Event, EventCtx, FormattedText, Label, Paginate, TextLayout,
-        },
-        flow::Swipable,
-        geometry::{Offset, Rect},
-        shape::Renderer,
-        util::Pager,
-    },
+use super::theme::{self, ScreenBackground, CONTENT_INSETS_NO_HEADER, SIDE_INSETS};
+use super::{ActionBar, ActionBarMsg, FidoAccountName, FidoCredential, Header, HeaderMsg, Hint};
+use crate::strutil::TString;
+use crate::ui::component::swipe_detect::SwipeConfig;
+use crate::ui::component::text::layout::LayoutFit;
+use crate::ui::component::text::paragraphs::{Checklist, ParagraphSource, Paragraphs};
+use crate::ui::component::text::TextStyle;
+use crate::ui::component::{
+    Component, Event, EventCtx, FormattedText, Label, Paginate, TextLayout,
 };
-
-use super::{
-    theme::{self, ScreenBackground, CONTENT_INSETS_NO_HEADER, SIDE_INSETS},
-    ActionBar, ActionBarMsg, FidoAccountName, FidoCredential, Header, HeaderMsg, Hint,
-};
+use crate::ui::flow::Swipable;
+use crate::ui::geometry::{Offset, Rect};
+use crate::ui::shape::Renderer;
+use crate::ui::util::Pager;
 
 const SUBTITLE_HEIGHT: i16 = 44;
 const SUBTITLE_DOUBLE_HEIGHT: i16 = 76;
+const SUBTITLE_TRIPLE_HEIGHT: i16 = 108;
 
 /// Full-screen component for rendering text.
 ///
@@ -302,16 +294,24 @@ fn place_textscreen(
 
     // 2) Subtitle
     let mut content_footer_area = subtitle.map_or(rest, |s| {
-        let subtitle_height = if let LayoutFit::OutOfBounds { .. } = s.text().map(|text| {
-            TextLayout::new(theme::TEXT_MEDIUM_EXTRA_LIGHT)
-                .with_bounds(
-                    Rect::from_size(Offset::new(rest.width(), SUBTITLE_HEIGHT)).inset(SIDE_INSETS),
-                )
-                .fit_text(text)
-        }) {
+        let fits = |height: i16| {
+            !matches!(
+                s.text().map(|text| {
+                    TextLayout::new(theme::TEXT_MEDIUM_EXTRA_LIGHT)
+                        .with_bounds(
+                            Rect::from_size(Offset::new(rest.width(), height)).inset(SIDE_INSETS),
+                        )
+                        .fit_text(text)
+                }),
+                LayoutFit::OutOfBounds { .. }
+            )
+        };
+        let subtitle_height = if fits(SUBTITLE_HEIGHT) {
+            SUBTITLE_HEIGHT
+        } else if fits(SUBTITLE_DOUBLE_HEIGHT) {
             SUBTITLE_DOUBLE_HEIGHT
         } else {
-            SUBTITLE_HEIGHT
+            SUBTITLE_TRIPLE_HEIGHT
         };
         let (subtitle_area, rest) = rest.split_top(subtitle_height);
         s.place(subtitle_area.inset(SIDE_INSETS));
@@ -400,9 +400,10 @@ where
             t.child("ActionBar", ab);
         }
         if let Some(page_limit) = self.page_limit {
-            t.int("page_limit", page_limit as i64);
+            t.int("page_limit", i64::from(page_limit));
         }
-        t.int("page_count", self.content.pager().total() as i64);
+        t.int("active_page", i64::from(self.content_pager().current()));
+        t.int("page_count", i64::from(self.content_pager().total()));
 
         debug_assert!(!(self.external_menu && self.has_flow_menu));
         t.bool("has_menu", self.external_menu);

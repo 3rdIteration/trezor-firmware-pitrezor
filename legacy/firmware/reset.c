@@ -34,8 +34,8 @@
 #include "util.h"
 
 static uint32_t strength;
-static uint8_t int_entropy[32];
-static uint8_t seed[64];
+static uint8_t CONFIDENTIAL int_entropy[32];
+static uint8_t CONFIDENTIAL seed[64];
 static const char *reset_mnemonic;
 static bool skip_backup = false;
 static bool no_backup = false;
@@ -111,13 +111,21 @@ void reset_entropy(const uint8_t *ext_entropy, uint32_t len) {
   if (reset_state != RESET_ENTROPY_REQUEST) {
     fsm_sendFailure(FailureType_Failure_UnexpectedMessage,
                     _("Entropy not requested"));
+    reset_abort();
+    return;
+  }
+
+  if (len * 8 < strength) {
+    fsm_sendFailure(FailureType_Failure_ProcessError,
+                    _("Insufficient external entropy"));
+    reset_abort();
     return;
   }
 
   uint8_t secret[SHA256_DIGEST_LENGTH] = {0};
   SHA256_CTX ctx = {0};
   sha256_Init(&ctx);
-  SHA256_UPDATE_BYTES(&ctx, int_entropy, 32);
+  SHA256_UPDATE_BYTES(&ctx, int_entropy, sizeof(int_entropy));
   sha256_Update(&ctx, ext_entropy, len);
   sha256_Final(&ctx, secret);
   reset_mnemonic = mnemonic_from_data(secret, strength / 8);
@@ -137,6 +145,7 @@ void reset_continue(bool finish) {
   if (reset_state != RESET_ENTROPY_CHECK_READY) {
     fsm_sendFailure(FailureType_Failure_UnexpectedMessage,
                     _("Entropy check not ready"));
+    reset_abort();
     return;
   }
 
@@ -177,7 +186,7 @@ const uint8_t *reset_get_seed(void) {
   return seed;
 }
 
-static char current_word[10];
+static CONFIDENTIAL char current_word[10];
 
 // separated == true if called as a separate workflow via BackupMessage
 void reset_backup(bool separated, const char *mnemonic) {
@@ -211,6 +220,7 @@ void reset_backup(bool separated, const char *mnemonic) {
       }
       layoutResetWord(current_word, pass, word_pos, mnemonic[i] == 0);
       if (!protectButton(ButtonRequestType_ButtonRequest_ConfirmWord, true)) {
+        memzero(current_word, sizeof(current_word));
         if (!separated) {
           session_clear(true);
         }
@@ -221,6 +231,7 @@ void reset_backup(bool separated, const char *mnemonic) {
       word_pos++;
     }
   }
+  memzero(current_word, sizeof(current_word));
 
   config_setUnfinishedBackup(false);
 
@@ -251,8 +262,8 @@ void reset_abort(void) {
 #if DEBUG_LINK
 
 uint32_t reset_get_int_entropy(uint8_t *entropy) {
-  memcpy(entropy, int_entropy, 32);
-  return 32;
+  memcpy(entropy, int_entropy, sizeof(int_entropy));
+  return sizeof(int_entropy);
 }
 
 const char *reset_get_word(void) { return current_word; }

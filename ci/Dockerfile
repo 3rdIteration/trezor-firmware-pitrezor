@@ -11,16 +11,16 @@ ADD alpine-minirootfs-${ALPINE_VERSION}-${ALPINE_ARCH}.tar.gz /
 RUN apk add --no-cache --update openssl \
   && echo hosts: files dns > /etc/nsswitch.conf
 # Add basic packages
-RUN apk update && apk add bash git python3
+RUN apk add --no-cache --update bash coreutils git python3
 
 # Download Nix and install it into the system.
-ARG NIX_VERSION=2.4
+ARG NIX_VERSION=2.31.4
 RUN wget https://nixos.org/releases/nix/nix-${NIX_VERSION}/nix-${NIX_VERSION}-${ALPINE_ARCH}-linux.tar.xz \
   && tar xf nix-${NIX_VERSION}-${ALPINE_ARCH}-linux.tar.xz \
   && addgroup -g 30000 -S nixbld \
   && for i in $(seq 1 30); do adduser -S -D -h /var/empty -g "Nix build user $i" -u $((30000 + i)) -G nixbld nixbld$i ; done \
   && mkdir -m 0755 /etc/nix \
-  && echo 'sandbox = false' > /etc/nix/nix.conf \
+  && printf 'sandbox = false\nfilter-syscalls = false\n' > /etc/nix/nix.conf \
   && mkdir -m 0755 /nix && USER=root sh nix-${NIX_VERSION}-${ALPINE_ARCH}-linux/install \
   && ln -s /nix/var/nix/profiles/default/etc/profile.d/nix.sh /etc/profile.d/ \
   && rm -r /nix-${NIX_VERSION}-${ALPINE_ARCH}-linux* \
@@ -38,8 +38,6 @@ ENV \
 
 # Trezor specific stuff starts here
 
-COPY shell.nix shell.nix
-COPY pyright/ pyright/
 # add and install git-filter-repo for common sync job
 COPY common_sync/git-filter-repo git-filter-repo
 RUN mv git-filter-repo $(git --exec-path)
@@ -49,6 +47,10 @@ RUN mv git-filter-repo $(git --exec-path)
 ARG FULLDEPS_TESTING=0
 ENV FULLDEPS_TESTING=${FULLDEPS_TESTING}
 
+# nix-shell picks up shell.nix from the working directory, both here and in
+# the containers started by build-docker.sh
+COPY env/ /env/
+WORKDIR /env
 RUN nix-shell --arg fullDeps "$([ ${FULLDEPS_TESTING} = 1 ] && echo true || echo false)" --run "echo deps pre-installed"
 
 CMD [ "nix-shell" ]

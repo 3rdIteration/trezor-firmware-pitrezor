@@ -1,10 +1,10 @@
 ENTRY(reset_handler)
 
 MEMORY {
-  FLASH  (rx)     : ORIGIN = FIRMWARE_P1_START, LENGTH = FIRMWARE_P1_MAXSIZE
-  FLASH2 (r)      : ORIGIN = FIRMWARE_P2_START, LENGTH = FIRMWARE_P2_MAXSIZE
-  AUX1_RAM (wal)  : ORIGIN = AUX1_RAM_START, LENGTH = AUX1_RAM_SIZE
-  AUX2_RAM (wal)  : ORIGIN = AUX2_RAM_START, LENGTH = AUX2_RAM_SIZE
+  FLASH  (rx)   : ORIGIN = FIRMWARE_P1_START, LENGTH = FIRMWARE_P1_MAXSIZE
+  FLASH2 (rx)   : ORIGIN = FIRMWARE_P2_START, LENGTH = FIRMWARE_P2_MAXSIZE
+  AUX1_RAM (rw) : ORIGIN = AUX1_RAM_START, LENGTH = AUX1_RAM_SIZE
+  AUX2_RAM (rw) : ORIGIN = AUX2_RAM_START, LENGTH = AUX2_RAM_SIZE
 }
 
 _stack_section_start = ADDR(.stack);
@@ -31,31 +31,27 @@ SECTIONS {
     KEEP(*(.header));
   } >FLASH AT>FLASH
 
-  .flash2 : ALIGN(CODE_ALIGNMENT) {
-    build/firmware/frozen_mpy.o(.rodata*);
-    . = ALIGN(4);
-    */libtrezor_lib.a:(.text*);
-    . = ALIGN(4);
-    */libtrezor_lib.a:(.rodata*);
-    . = ALIGN(512);
-  } >FLASH2 AT>FLASH2
-
   .flash : ALIGN(512) {
     KEEP(*(.kernel));
     . = ALIGN(COREAPP_ALIGNMENT);
-    KEEP(*(.vector_table));
+    KEEP(*(.coreapp_header));
     . = ALIGN(4);
     *(.text*);
     . = ALIGN(4);
-    *(.rodata*);
-    . = ALIGN(4);
     KEEP(*(.bootloader));
     *(.bootloader*);
-    . = ALIGN(512);
+    . = ALIGN(4);
   } >FLASH AT>FLASH
 
+  .flash2 : ALIGN(512) {
+    *frozen_mpy.o(.rodata*);
+    . = ALIGN(4);
+    *(.rodata*);
+    . = ALIGN(512);
+  } >FLASH2 AT>FLASH2
+
   .stack : ALIGN(8) {
-    . = 16K; /* Exactly 16K allocated for stack. Overflow causes MemManage fault (when using MPU). */
+    . += 16K; /* Exactly 16K allocated for stack. Overflow causes MemManage fault (when using MPU). */
   } >AUX1_RAM
 
   .data : ALIGN(4) {
@@ -68,17 +64,17 @@ SECTIONS {
     . = ALIGN(4);
   } >AUX1_RAM
 
-  .buf : ALIGN(4) {
+  .buf (NOLOAD) : ALIGN(4) {
     *(.buf*);
     . = ALIGN(4);
   } >AUX1_RAM
 
   .heap : ALIGN(4) {
-    . = 37K; /* this acts as a build time assertion that at least this much memory is available for heap use */
+    . += 37K; /* this acts as a build time assertion that at least this much memory is available for heap use */
     . = ABSOLUTE(ORIGIN(AUX1_RAM) + LENGTH(AUX1_RAM)); /* this explicitly sets the end of the heap */
   } >AUX1_RAM
 
-  .data_ccm : ALIGN(4) {
+  .data_ccm (NOLOAD) : ALIGN(4) {
     *(.no_dma_buffers*);
     . = ALIGN(4);
   } >AUX2_RAM

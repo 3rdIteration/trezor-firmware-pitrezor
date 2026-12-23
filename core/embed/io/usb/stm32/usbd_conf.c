@@ -128,7 +128,9 @@ void HAL_PCD_MspInit(PCD_HandleTypeDef *hpcd)
     /* Enable USB FS Clocks */
     __HAL_RCC_USB_OTG_FS_CLK_ENABLE();
 
-#ifdef STM32U5
+#if defined(STM32U5) && defined(SECURE_MODE)
+    // If not in secure mode, this initialization is done
+    // in secure monitor
 
     /* Enable VDDUSB */
     __HAL_RCC_PWR_CLK_ENABLE();
@@ -681,6 +683,38 @@ USBD_StatusTypeDef USBD_LL_FlushEP(USBD_HandleTypeDef *pdev, uint8_t ep_addr)
 }
 
 /**
+  * @brief  Checks that an endpoint address is in usable bounds.
+  *
+  * @param  pdev: Device handle
+  * @param  ep_addr: Endpoint address (bit 7 = direction, bits 3..0 = number)
+  * @retval true if the address is valid, false otherwise
+  */
+static bool USBD_LL_IsValidEP(USBD_HandleTypeDef *pdev, uint8_t ep_addr)
+{
+  PCD_HandleTypeDef *hpcd = pdev->pData;
+  uint8_t ep_num = ep_addr & 0x0F;
+
+  if (!USBD_IsValidEpAddr(ep_addr))
+  {
+    return false;
+  }
+
+  if (ep_num >= ARRAY_LENGTH(hpcd->IN_ep) || ep_num >= ARRAY_LENGTH(hpcd->OUT_ep))
+  {
+    return false;
+  }
+
+  /* Endpoints beyond the configured hardware count are not backed by any
+     peripheral state, matching the bound HAL_PCD_EP_ClrStall() applies */
+  if (ep_num >= hpcd->Init.dev_endpoints)
+  {
+    return false;
+  }
+
+  return true;
+}
+
+/**
   * @brief  Sets a Stall condition on an endpoint of the Low Level Driver.
   * @param  pdev: Device handle
   * @param  ep_addr: Endpoint Number
@@ -688,6 +722,11 @@ USBD_StatusTypeDef USBD_LL_FlushEP(USBD_HandleTypeDef *pdev, uint8_t ep_addr)
   */
 USBD_StatusTypeDef USBD_LL_StallEP(USBD_HandleTypeDef *pdev, uint8_t ep_addr)
 {
+  if (!USBD_LL_IsValidEP(pdev, ep_addr))
+  {
+    return USBD_FAIL;
+  }
+
   HAL_PCD_EP_SetStall(pdev->pData, ep_addr);
   return USBD_OK;
 }
@@ -700,6 +739,11 @@ USBD_StatusTypeDef USBD_LL_StallEP(USBD_HandleTypeDef *pdev, uint8_t ep_addr)
   */
 USBD_StatusTypeDef USBD_LL_ClearStallEP(USBD_HandleTypeDef *pdev, uint8_t ep_addr)
 {
+  if (!USBD_LL_IsValidEP(pdev, ep_addr))
+  {
+    return USBD_FAIL;
+  }
+
   HAL_PCD_EP_ClrStall(pdev->pData, ep_addr);
   return USBD_OK;
 }
@@ -714,13 +758,18 @@ uint8_t USBD_LL_IsStallEP(USBD_HandleTypeDef *pdev, uint8_t ep_addr)
 {
   PCD_HandleTypeDef *hpcd = pdev->pData;
 
+  if (!USBD_LL_IsValidEP(pdev, ep_addr))
+  {
+    return 0;
+  }
+
   if((ep_addr & 0x80) == 0x80)
   {
-    return hpcd->IN_ep[ep_addr & 0x7F].is_stall;
+    return hpcd->IN_ep[ep_addr & 0x0F].is_stall;
   }
   else
   {
-    return hpcd->OUT_ep[ep_addr & 0x7F].is_stall;
+    return hpcd->OUT_ep[ep_addr & 0x0F].is_stall;
   }
 }
 
@@ -766,7 +815,31 @@ USBD_StatusTypeDef USBD_LL_PrepareReceive(USBD_HandleTypeDef *pdev,
                                           uint8_t  *pbuf,
                                           uint16_t  size)
 {
-  HAL_PCD_EP_Receive(pdev->pData, ep_addr, pbuf, size);
+  PCD_HandleTypeDef *hpcd = pdev->pData;
+  uint8_t ep_num = ep_addr & 0x0F;
+
+  if (!USBD_LL_IsValidEP(pdev, ep_addr))
+  {
+    return USBD_FAIL;
+  }
+
+  USB_OTG_OUTEndpointTypeDef *ep =
+      (USB_OTG_OUTEndpointTypeDef *)((uint32_t)hpcd->Instance +
+                                     USB_OTG_OUT_ENDPOINT_BASE +
+                                     ep_num * USB_OTG_EP_REG_SIZE);
+
+  /* An OUT endpoint stays enabled until the completion of a received
+     packet is popped from the RX FIFO. Re-arming it before that would
+     rewind the buffer pointer and let the core accept another packet, so
+     both would be written one after another into a buffer sized for one. */
+  if (((ep->DOEPCTL & USB_OTG_DOEPCTL_EPENA) != 0U) &&
+      ((ep->DOEPTSIZ & USB_OTG_DOEPTSIZ_PKTCNT) == 0U))
+  {
+    /* A packet was received and is still being processed */
+    return USBD_OK;
+  }
+
+  HAL_PCD_EP_Receive(hpcd, ep_addr, pbuf, size);
   return USBD_OK;
 }
 

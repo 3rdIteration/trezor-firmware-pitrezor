@@ -2,8 +2,8 @@ syntax = "proto2";
 package hw.trezor.messages.definitions;
 
 // Sugar for easier handling in Java
-option java_package = "com.satoshilabs.trezor.lib.protobuf";
 option java_outer_classname = "TrezorMessageDefinitions";
+option java_package = "com.satoshilabs.trezor.lib.protobuf";
 
 /**
  * Definitions type enum.
@@ -13,6 +13,7 @@ enum DefinitionType {
     ETHEREUM_NETWORK = 0;
     ETHEREUM_TOKEN = 1;
     SOLANA_TOKEN = 2;
+    ETHEREUM_DISPLAY_FORMAT = 3;
 }
 
 // ****** CROSS-PARSEABILITY NOTE ******
@@ -23,9 +24,12 @@ enum DefinitionType {
 //
 // To achieve that, we vary the wire types of the fields in order:
 //
-// * EthereumNetworkInfo: varint, length-delimited, ...
+// * EthereumNetworkInfo: varint, length-delimited, varint, ...
 // * EthereumTokenInfo: length-delimited, varint, ...
 // * SolanaTokenInfo: length-delimited, length-delimited, ...
+// * EthereumDisplayFormat: varint, length-delimited, length-delimited, ...
+
+// ****** ETHEREUM_NETWORK ******
 
 /**
  * Ethereum network definition.
@@ -37,6 +41,8 @@ message EthereumNetworkInfo {
     required uint32 slip44 = 3;
     required string name = 4;
 }
+
+// ****** ETHEREUM_TOKEN ******
 
 /**
  * Ethereum token definition.
@@ -50,12 +56,243 @@ message EthereumTokenInfo {
     required string name = 5;
 }
 
+// ****** SOLANA_TOKEN ******
+
 /**
  * Solana token definition.
  * @embed
  */
 message SolanaTokenInfo {
-    required bytes mint = 1;         // token mint - unique token id
+    required bytes mint = 1;  // token mint - unique token id
     required string symbol = 2;
     required string name = 3;
+}
+
+// ****** ETHEREUM_DISPLAY_FORMAT ******
+
+/**
+ * Solidity types.
+ * @embed
+ */
+enum EthereumABIType {
+    ABI_ADDRESS = 0;
+
+    ABI_UINT256 = 1;
+    ABI_UINT248 = 2;
+    ABI_UINT216 = 50;
+    ABI_UINT160 = 3;
+    ABI_UINT128 = 4;
+    ABI_UINT120 = 5;
+    ABI_UINT112 = 6;
+    ABI_UINT96 = 7;
+    ABI_UINT72 = 8;
+    ABI_UINT64 = 9;
+    ABI_UINT48 = 10;
+    ABI_UINT40 = 11;
+    ABI_UINT32 = 12;
+    ABI_UINT24 = 13;
+    ABI_UINT16 = 14;
+    ABI_UINT8 = 15;
+
+    ABI_BOOL = 16;
+
+    ABI_INT160 = 17;
+    ABI_INT128 = 18;
+    ABI_INT64 = 19;
+    ABI_INT32 = 40;
+    ABI_INT24 = 41;
+    ABI_INT256 = 42;
+
+    ABI_BYTES32 = 20;
+    ABI_BYTES16 = 21;
+    ABI_BYTES8 = 22;
+    ABI_BYTES4 = 23;
+    ABI_BYTES20 = 24;
+
+    // dynamic types
+    ABI_BYTES = 30;
+    ABI_STRING = 31;
+}
+
+/**
+ * Solidity struct / tuple.
+ * @embed
+ */
+message EthereumABITupleInfo {
+    repeated EthereumABIValueInfo fields = 1;
+    // To be deprecated. No longer used.
+    optional bool is_dynamic = 2;
+}
+
+/**
+ * Ethereum ERC-20 function parameter.
+ * @embed
+ */
+message EthereumABIValueInfo {
+    // Exactly one of the following should be set:
+    optional EthereumABIType atomic = 1;      // Atomic(parser)
+    optional EthereumABIType dynamic = 2;     // DynamicLeaf(parser)
+    optional EthereumABITupleInfo tuple = 3;  // Tuple(fields, is_dynamic)
+    optional EthereumABIValueInfo array = 4;  // Array(element_type)
+    // TODO: to be implemented. Simply consume the parameter during data traversal. Value not shown to user, doesn't
+    // require parsing.
+    optional bool skip_item = 5;
+}
+
+/**
+ * All available ERC-7730 field formatters.
+ * @embed
+ */
+enum EthereumERC7730FieldFormatterType {
+    FORMATTER_ADDRESS_NAME = 0;
+    FORMATTER_AMOUNT = 1;
+    FORMATTER_TOKEN_AMOUNT = 2;
+    FORMATTER_UNIT = 3;
+    FORMATTER_RAW = 4;
+    FORMATTER_DATE = 5;
+    FORMATTER_CALLDATA = 6;
+    FORMATTER_ENUM = 7;
+    FORMATTER_DURATION = 8;
+
+    // Reserved for future. Not supported yet.
+    FORMATTER_NFT_NAME = 9;
+}
+
+/**
+ * ERC-7730 container path (paths starting with @).
+ * Note: keep this in sync with `ContainerPath` from `clear_signing.py`
+ * @embed
+ */
+enum EthereumERC7730ContainerPath {
+    FROM = 1;
+    VALUE = 2;
+    TO = 3;
+    CHAIN_ID = 4;
+}
+
+/**
+ * Path used in ERC-7730 field definitions to access values.
+ * We currently support three kinds of value sources:
+ *  * paths that access function parameters
+ *  * container paths (starting with `@`)
+ *  * constant values (a literal resolved by the parser, e.g. a `$.metadata.constants.*`
+ *    reference or a literal `value`), not walked from calldata
+ * @embed
+ */
+message EthereumERC7730Path {
+    // Exactly one of the following 3 should be set:
+    // Deprecated. Use ..PathStep instead.
+    // https://github.com/trezor/trezor-firmware/issues/8337
+    repeated sint32 path = 1;         // eg. (0,) is encoded as [0], (1, 2) is encoded as [1, 2], etc.
+    optional EthereumERC7730ContainerPath container_path = 2;
+    optional string const_value = 3;  // a literal constant value, not walked from calldata
+
+    // Deprecated. Use ..PathStep instead.
+    // https://github.com/trezor/trezor-firmware/issues/8337
+    // Slice parameters when `(sint32) path` is specified.
+    optional sint32 slice_start = 4;
+    optional sint32 slice_end = 5;
+
+    repeated EthereumERC7730PathStep steps = 6;  // 1,4,5, should be absent when this is set.
+
+    // e.g. Something like amounts.[].data[5].value.[].name would be a sequence like [0 (amounts posistion in function
+    // args), each, 4 (data is the 5th attribute of amounts struct), 5, 2(value), each, 1(name) ]
+    message EthereumERC7730PathStep {
+        // exactly one kind per step
+        optional uint32 field = 1;  // tuple member or top-level parameter
+        optional sint32 index = 2;  // array element, negative = from the end
+        optional bool each = 3;     // `.[]`
+        optional sint32 slice_start = 4;
+        optional sint32 slice_end = 5;
+    }
+}
+
+/**
+ * Definition of a single field according to ERC-7730.
+ * @embed
+ */
+message EthereumERC7730FieldInfo {
+    required EthereumERC7730Path path = 1;
+    required string label = 2;
+    required EthereumERC7730FieldFormatterType formatter = 3;
+
+    // TokenAmountFormatter params
+    optional EthereumERC7730Path token_path = 4;
+    optional bytes threshold = 5;
+    optional string threshold_message = 13;
+    repeated bytes native_currency_address = 14;
+
+    // UnitFormatter params
+    optional uint32 decimals = 6;
+    optional string base = 7;
+    optional bool prefix = 8;
+
+    // Constant token address, specific to the contract.
+    // Typically a metadata value, resolved by the parser.
+    optional bytes const_token_address = 9;
+
+    // chain ID, mirroring token_path / const_token_address
+    optional EthereumERC7730Path chain_id_path = 21;
+    optional uint64 const_chain_id = 22;
+
+    // CalldataFormatter params
+    optional EthereumERC7730Path callee_path = 10;    // address of the called contract
+    optional bytes const_callee = 25;                 // 20 bytes, callee not in calldata
+
+    optional EthereumERC7730Path selector_path = 28;  // inner @.selector, when the embedded calldata is args-only
+    optional bytes selector = 11;                     // 4-byte selector, when the embedded calldata is args-only
+
+    optional EthereumERC7730Path amount_path = 23;    // inner @.value
+    optional bytes const_amount = 29;                 // inner @.value
+
+    optional EthereumERC7730Path spender_path = 24;   // inner @.from
+    optional bytes const_spender = 26;                // 20 bytes
+
+    optional bool is_delegate_call = 27;              // forward compatibility, not in the spec yet
+
+    // EnumFormatter params
+    repeated EthereumERC7730EnumEntry enum_values = 12;
+
+    // AddressNameFormatter params
+    // https://eips.ethereum.org/EIPS/eip-7730#address-types-and-sources
+    // True when the addressName has `types` parameter in (contract, token)
+    // To be deprecated in favour of `lookup_token` and `lookup_contract` flags.
+    // https://github.com/trezor/trezor-firmware/issues/8337
+    optional bool lookup_address = 15 [default = false];
+
+    optional bool lookup_token = 16 [default = false];
+    optional bool lookup_contract = 17 [default = false];
+
+    // conditional visibility
+    repeated bytes if_not_in = 18;
+    repeated bytes must_match = 19;
+
+    // bundled iteration
+    optional uint32 bundle_id = 20;
+}
+
+/**
+ * One entry of an ERC-7730 enum formatter: maps a value
+ * found in calldata to the string displayed to the user.
+ * @embed
+ */
+message EthereumERC7730EnumEntry {
+    required uint32 key = 1;
+    required string value = 2;
+    // big-endian; `key` is 0xFFFFFFFF (reserved) when this is set
+    optional bytes wide_key = 3;
+}
+
+/**
+ * Ethereum display format - corresponding to `DisplayFormat` in `clear_signing.py`.
+ * @embed
+ */
+message EthereumDisplayFormatInfo {
+    required uint64 chain_id = 1;
+    required bytes address = 2;
+    required bytes func_sig = 3;
+    required string intent = 4;
+    repeated EthereumABIValueInfo parameter_definitions = 5;
+    repeated EthereumERC7730FieldInfo field_definitions = 6;
+    optional string provider_name = 7;
 }

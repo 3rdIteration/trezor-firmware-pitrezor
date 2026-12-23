@@ -22,7 +22,6 @@
 #include <trezor_bsp.h>
 #include <trezor_rtl.h>
 
-#include <io/suspend.h>
 #include <sys/irq.h>
 #include <sys/mpu.h>
 #include <sys/rtc.h>
@@ -64,9 +63,12 @@ bool rtc_init(void) {
     return false;
   }
 
+#ifdef SECURE_MODE
   // Allow waking up from STOP mode
+  // (with a secure monitor, it sets these bits as they may be secure)
   RCC->APB3SMENR |= RCC_APB3SMENR_RTCAPBSMEN;
   RCC->SRDAMR |= RCC_SRDAMR_RTCAPBAMEN;
+#endif
 
   NVIC_ClearPendingIRQ(RTC_IRQn);
   NVIC_SetPriority(RTC_IRQn, IRQ_PRI_NORMAL);

@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -60,10 +60,13 @@ def do_recover_core(
     session: Session, mnemonic: list[str], mismatch: bool = False
 ) -> None:
     with session.test_ctx as client:
-        client.watch_layout()
         IF = InputFlowBip39RecoveryDryRun(session, mnemonic, mismatch=mismatch)
         client.set_input_flow(IF.get())
-        return device.recover(session, type=messages.RecoveryType.DryRun)
+        return device.recover(
+            session,
+            type=messages.RecoveryType.DryRun,
+            backup_method=messages.BackupMethod.Display,
+        )
 
 
 def do_recover(session: Session, mnemonic: list[str], mismatch: bool = False) -> None:
@@ -95,13 +98,13 @@ def test_invalid_seed_t1(session: Session):
 @pytest.mark.models("core")
 def test_invalid_seed_core(session: Session):
     with session.test_ctx as client:
-        client.watch_layout()
         IF = InputFlowBip39RecoveryDryRunInvalid(session)
         client.set_input_flow(IF.get())
         with pytest.raises(exceptions.Cancelled):
             return device.recover(
                 session,
                 type=messages.RecoveryType.DryRun,
+                backup_method=messages.BackupMethod.Display,
             )
 
 
@@ -117,6 +120,7 @@ DRY_RUN_ALLOWED_FIELDS = (
     "enforce_wordlist",
     "input_method",
     "show_tutorial",
+    "backup_method",
 )
 
 

@@ -1,17 +1,12 @@
-use super::theme;
-use crate::{
-    strutil::TString,
-    ui::{
-        component::{
-            base::ComponentExt, label::Label, text::TextStyle, Child, Component, Event, EventCtx,
-        },
-        display::Icon,
-        geometry::{Alignment, Insets, Offset, Rect},
-        shape::Renderer,
-    },
-};
-
-use super::{Button, ButtonMsg, CancelInfoConfirmMsg};
+use super::{theme, Button, ButtonMsg, CancelInfoConfirmMsg};
+use crate::strutil::TString;
+use crate::ui::component::base::ComponentExt;
+use crate::ui::component::label::Label;
+use crate::ui::component::text::TextStyle;
+use crate::ui::component::{Child, Component, Event, EventCtx};
+use crate::ui::display::Icon;
+use crate::ui::geometry::{Alignment, Insets, Offset, Rect};
+use crate::ui::shape::Renderer;
 
 pub struct Frame<T> {
     border: Insets,
@@ -19,6 +14,8 @@ pub struct Frame<T> {
     subtitle: Option<Child<Label<'static>>>,
     button: Option<Child<Button>>,
     button_msg: CancelInfoConfirmMsg,
+    #[cfg(feature = "ui_debug")]
+    has_menu: bool,
     content: Child<T>,
 }
 
@@ -44,6 +41,8 @@ where
             border: theme::borders(),
             button: None,
             button_msg: CancelInfoConfirmMsg::Cancelled,
+            #[cfg(feature = "ui_debug")]
+            has_menu: false,
             content: Child::new(content),
         }
     }
@@ -94,7 +93,41 @@ where
     }
 
     pub fn with_info_button(self) -> Self {
-        self.with_button(theme::ICON_CORNER_INFO, CancelInfoConfirmMsg::Info)
+        #[cfg(feature = "ui_debug")]
+        let mut this = self;
+        #[cfg(not(feature = "ui_debug"))]
+        let this = self;
+        #[cfg(feature = "ui_debug")]
+        {
+            // `has_menu` marks the corner button as a detour the tests should visit,
+            // in line with the other layouts (see #5189). Bolt has an info page
+            // rather than a multi-item menu; when real menus arrive, this flag will
+            // cover them too.
+            this.has_menu = true;
+        }
+        this.with_button(theme::ICON_CORNER_INFO, CancelInfoConfirmMsg::Info)
+    }
+
+    pub fn with_menu_button(self) -> Self {
+        self.with_menu_button_msg(CancelInfoConfirmMsg::Info)
+    }
+
+    fn with_menu_button_msg(mut self, msg: CancelInfoConfirmMsg) -> Self {
+        // The touch area is intentionally not expanded downwards so that the
+        // button does not overlap interactive content right below it (e.g.
+        // the number input's increment button).
+        let touch_area = Insets {
+            left: self.border.left * 4,
+            bottom: 0,
+            ..self.border
+        };
+        self.button = Some(Child::new(
+            Button::with_icon(theme::ICON_CORNER_MENU)
+                .with_expanded_touch_area(touch_area)
+                .styled(theme::button_moreinfo()),
+        ));
+        self.button_msg = msg;
+        self
     }
 
     pub fn inner(&self) -> &T {
@@ -193,6 +226,9 @@ where
         }
         if let Some(button) = &self.button {
             t.child("button", button);
+        }
+        if self.has_menu {
+            t.bool("has_menu", true);
         }
     }
 }

@@ -1,10 +1,9 @@
-use crate::{
-    error::Error,
-    micropython::{
-        ffi, macros::obj_type, obj::Obj, qstr::Qstr, simple_type::SimpleTypeObj, typ::Type, util,
-    },
-    ui::{CommonUI, ModelUI},
-};
+use crate::micropython::macros::obj_type;
+use crate::micropython::qstr::{Attribute, Qstr};
+use crate::micropython::simple_type::SimpleTypeObj;
+use crate::micropython::typ::FullType;
+use crate::micropython::{ffi, util, Error, Obj};
+use crate::ui::{CommonUI, ModelUI};
 
 /*
  * This whole module should be removed, in favor of fully
@@ -15,7 +14,7 @@ use crate::{
  * things stay forever. Written in May 2024.)
  */
 
-static BACKLIGHT_LEVELS_TYPE: Type = obj_type! {
+static BACKLIGHT_LEVELS_TYPE: FullType = obj_type! {
     name: Qstr::MP_QSTR_BacklightLevels,
     attr_fn: backlight_levels_attr,
 };
@@ -27,8 +26,8 @@ unsafe extern "C" fn backlight_levels_attr(_self_in: Obj, attr: ffi::qstr, dest:
             // Null destination would mean a `setattr`.
             return Err(Error::TypeError);
         }
-        let attr = Qstr::from_u16(attr as _);
-        let value = match attr {
+        let attr = Attribute::from_raw(attr);
+        let value = match attr.into() {
             Qstr::MP_QSTR_NONE => ModelUI::get_backlight_none(),
             Qstr::MP_QSTR_NORMAL => ModelUI::get_backlight_normal(),
             Qstr::MP_QSTR_LOW => ModelUI::get_backlight_low(),

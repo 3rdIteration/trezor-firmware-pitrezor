@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -171,7 +171,7 @@ def test_change_invalid_current(session: Session):
     _check_pin(session, PIN4)
 
     with session.test_ctx as client, pytest.raises(TrezorFailure):
-        IF = InputFlowWrongPIN(session, PIN60)
+        IF = InputFlowWrongPIN(session, PIN_MAX)
         client.set_input_flow(IF.get())
 
         device.change_pin(session)

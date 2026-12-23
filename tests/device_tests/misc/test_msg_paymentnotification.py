@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2025 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -39,7 +39,6 @@ def test_paymentnotification(session: Session):
 
     nonce = misc.get_nonce(session)
     payment_request = make_payment_request(
-        session,
         recipient_name="trezor.io",
         slip44=None,
         outputs=None,

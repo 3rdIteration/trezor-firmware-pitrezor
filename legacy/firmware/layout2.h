@@ -29,7 +29,6 @@
 #include "messages-bitcoin.pb.h"
 #include "messages-crypto.pb.h"
 #include "messages-management.pb.h"
-#include "messages-nem.pb.h"
 
 extern void *layoutLast;
 
@@ -59,7 +58,6 @@ void layoutBusyscreen(void);
 void layoutHome(void);
 void layoutConfirmOutput(const CoinInfo *coin, AmountUnit amount_unit,
                          const TxOutputType *out);
-void layoutConfirmOmni(const uint8_t *data, uint32_t size);
 void layoutConfirmOpReturn(const uint8_t *data, uint32_t size);
 void layoutConfirmTx(const CoinInfo *coin, AmountUnit amount_unit,
                      uint64_t total_in, uint64_t external_in,
@@ -80,7 +78,8 @@ void layoutConfirmUnverifiedExternalInputs(void);
 void layoutConfirmNondefaultLockTime(uint32_t lock_time,
                                      bool lock_time_disabled);
 void layoutAuthorizeCoinJoin(const CoinInfo *coin, uint64_t max_rounds,
-                             uint32_t max_fee_per_kvbyte);
+                             uint32_t max_fee_per_kvbyte,
+                             uint32_t max_coordinator_fee_rate, int page);
 void layoutConfirmCoinjoinAccess(void);
 void layoutVerifyAddress(const CoinInfo *coin, const char *address);
 void layoutCipherKeyValue(bool encrypt, const char *key);
@@ -98,23 +97,6 @@ void layoutSignIdentity(const IdentityType *identity, const char *challenge);
 void layoutDecryptIdentity(const IdentityType *identity);
 void layoutU2FDialog(const char *verb, const char *appname);
 void layoutShowPassphrase(const char *passphrase);
-
-void layoutNEMDialog(const BITMAP *icon, const char *btnNo, const char *btnYes,
-                     const char *desc, const char *line1, const char *address);
-void layoutNEMTransferXEM(const char *desc, uint64_t quantity,
-                          const bignum256 *multiplier, uint64_t fee);
-void layoutNEMNetworkFee(const char *desc, bool confirm, const char *fee1_desc,
-                         uint64_t fee1, const char *fee2_desc, uint64_t fee2);
-void layoutNEMTransferMosaic(const NEMMosaicDefinition *definition,
-                             uint64_t quantity, const bignum256 *multiplier,
-                             uint8_t network);
-void layoutNEMTransferUnknownMosaic(const char *namespace, const char *mosaic,
-                                    uint64_t quantity,
-                                    const bignum256 *multiplier);
-void layoutNEMTransferPayload(const uint8_t *payload, size_t length,
-                              bool encrypted);
-void layoutNEMMosaicDescription(const char *description);
-void layoutNEMLevy(const NEMMosaicDefinition *definition, uint8_t network);
 
 void layoutConfirmAutoLockDelay(uint32_t delay_ms);
 void layoutConfirmSafetyChecks(SafetyCheckLevel safety_checks_level);

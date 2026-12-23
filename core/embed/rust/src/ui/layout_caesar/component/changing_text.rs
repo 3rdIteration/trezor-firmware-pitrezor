@@ -1,15 +1,11 @@
-use crate::{
-    strutil::ShortString,
-    ui::{
-        component::{Component, Event, EventCtx, Never, Pad},
-        display::Font,
-        geometry::{Alignment, Point, Rect},
-        shape::{self, Renderer},
-        util::long_line_content_with_ellipsis,
-    },
-};
-
-use super::{super::fonts, theme};
+use super::super::fonts;
+use super::theme;
+use crate::strutil::ShortString;
+use crate::ui::component::{Component, Event, EventCtx, Never, Pad};
+use crate::ui::display::Font;
+use crate::ui::geometry::{Alignment, Point, Rect};
+use crate::ui::shape::{self, Renderer};
+use crate::ui::util::long_line_content_with_ellipsis;
 
 /// Component that allows for "allocating" a standalone line of text anywhere
 /// on the screen and updating it arbitrarily - without affecting the rest
@@ -138,7 +134,11 @@ impl ChangingTextLine {
         // Creating the notion of motion by shifting the text left and right with
         // each new text character.
         // (So that it is apparent for the user that the text is changing.)
-        let x_offset = if self.text.len() % 2 == 0 { 0 } else { 2 };
+        let x_offset = if self.text.len().is_multiple_of(2) {
+            0
+        } else {
+            2
+        };
 
         let baseline = Point::new(self.pad.area.x0 + x_offset, self.y_baseline());
         shape::Text::new(baseline, &text_to_display, self.font).render(target);

@@ -14,6 +14,8 @@ pub mod button_request;
 pub mod cached_jpeg;
 pub mod connect;
 pub mod empty;
+#[cfg(feature = "touch")]
+pub mod eye_hint;
 pub mod image;
 #[cfg(all(feature = "ui_jpeg", feature = "micropython"))]
 pub mod jpeg;
@@ -59,8 +61,6 @@ pub use qr_code::Qr;
 pub use swipe::Swipe;
 #[cfg(feature = "touch")]
 pub use swipe_detect::SwipeDetect;
-pub use text::{
-    formatted::FormattedText,
-    layout::{LineBreaking, PageBreaking, TextLayout},
-};
+pub use text::formatted::FormattedText;
+pub use text::layout::{LineBreaking, PageBreaking, TextLayout};
 pub use timeout::Timeout;

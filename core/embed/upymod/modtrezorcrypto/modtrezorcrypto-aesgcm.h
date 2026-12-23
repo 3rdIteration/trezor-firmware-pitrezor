@@ -20,21 +20,21 @@
 #include "py/objstr.h"
 
 #include "aes/aesgcm.h"
+#include "consteq.h"
 #include "memzero.h"
 
 /// package: trezorcrypto.__init__
 
-/// class aesgcm:
+/// class aesgcm_encrypt:
 ///     """
-///     AES-GCM context.
+///     AES-GCM context for encryption.
 ///     """
 typedef struct _mp_obj_AesGcm_t {
   mp_obj_base_t base;
   gcm_ctx ctx;
   enum {
     STATE_INIT,
-    STATE_ENCRYPTING,
-    STATE_DECRYPTING,
+    STATE_PROCESSING,
     STATE_FINISHED,
     STATE_FAILED,
   } state;
@@ -42,9 +42,9 @@ typedef struct _mp_obj_AesGcm_t {
 
 /// def __init__(self, key: AnyBytes, iv: AnyBytes) -> None:
 ///     """
-///     Initialize the AES-GCM context for encryption or decryption.
+///     Initialize the AES-GCM context for encryption.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_AesGcm_make_new(const mp_obj_type_t *type,
+static mp_obj_t mod_trezorcrypto_AesGcm_make_new(const mp_obj_type_t *type,
                                                  size_t n_args, size_t n_kw,
                                                  const mp_obj_t *args) {
   mp_arg_check_num(n_args, n_kw, 2, 2, false);
@@ -53,11 +53,10 @@ STATIC mp_obj_t mod_trezorcrypto_AesGcm_make_new(const mp_obj_type_t *type,
   mp_get_buffer_raise(args[1], &iv, MP_BUFFER_READ);
   if (key.len != 16 && key.len != 24 && key.len != 32) {
     mp_raise_ValueError(MP_ERROR_TEXT(
-        "Invalid length of key (has to be 128, 192 or 256 bits)"));
+        "Invalid length of key (has to be 128, 192 or 256 bits)."));
   }
 
-  mp_obj_AesGcm_t *o = m_new_obj_with_finaliser(mp_obj_AesGcm_t);
-  o->base.type = type;
+  mp_obj_AesGcm_t *o = mp_obj_malloc_with_finaliser(mp_obj_AesGcm_t, type);
   o->state = STATE_INIT;
   if (gcm_init_and_key(key.buf, key.len, &(o->ctx)) != RETURN_GOOD ||
       gcm_init_message(iv.buf, iv.len, &(o->ctx)) != RETURN_GOOD) {
@@ -67,128 +66,15 @@ STATIC mp_obj_t mod_trezorcrypto_AesGcm_make_new(const mp_obj_type_t *type,
   return MP_OBJ_FROM_PTR(o);
 }
 
-/// def reset(self, iv: AnyBytes) -> None:
-///     """
-///     Reset the IV for encryption or decryption.
-///     """
-STATIC mp_obj_t mod_trezorcrypto_AesGcm_reset(mp_obj_t self, mp_obj_t iv) {
-  mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
-  mp_buffer_info_t in = {0};
-  mp_get_buffer_raise(iv, &in, MP_BUFFER_READ);
-  if (gcm_init_message(in.buf, in.len, &(o->ctx)) != RETURN_GOOD) {
-    o->state = STATE_FAILED;
-    mp_raise_type(&mp_type_RuntimeError);
-  }
-  o->state = STATE_INIT;
-  return mp_const_none;
-}
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_reset_obj,
-                                 mod_trezorcrypto_AesGcm_reset);
-
-/// def encrypt(self, data: AnyBytes) -> bytes:
-///     """
-///     Encrypt data chunk.
-///     """
-STATIC mp_obj_t mod_trezorcrypto_AesGcm_encrypt(mp_obj_t self, mp_obj_t data) {
-  mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
-  if (o->state != STATE_INIT && o->state != STATE_ENCRYPTING) {
-    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Invalid state."));
-  }
-  o->state = STATE_ENCRYPTING;
-  mp_buffer_info_t in = {0};
-  mp_get_buffer_raise(data, &in, MP_BUFFER_READ);
-  vstr_t vstr = {0};
-  vstr_init_len(&vstr, in.len);
-  memcpy(vstr.buf, in.buf, in.len);
-  if (gcm_encrypt((unsigned char *)vstr.buf, in.len, &(o->ctx)) !=
-      RETURN_GOOD) {
-    o->state = STATE_FAILED;
-    mp_raise_type(&mp_type_RuntimeError);
-  }
-  return mp_obj_new_str_from_vstr(&mp_type_bytes, &vstr);
-}
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_encrypt_obj,
-                                 mod_trezorcrypto_AesGcm_encrypt);
-
-/// def encrypt_in_place(self, data: AnyBuffer) -> int:
-///     """
-///     Encrypt data chunk in place. Returns the length of the encrypted data.
-///     """
-STATIC mp_obj_t mod_trezorcrypto_AesGcm_encrypt_in_place(mp_obj_t self,
-                                                         mp_obj_t data) {
-  mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
-  if (o->state != STATE_INIT && o->state != STATE_ENCRYPTING) {
-    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Invalid state."));
-  }
-  o->state = STATE_ENCRYPTING;
-  mp_buffer_info_t in = {0};
-  mp_get_buffer_raise(data, &in, MP_BUFFER_READ | MP_BUFFER_WRITE);
-  if (gcm_encrypt((unsigned char *)in.buf, in.len, &(o->ctx)) != RETURN_GOOD) {
-    o->state = STATE_FAILED;
-    mp_raise_type(&mp_type_RuntimeError);
-  }
-  return mp_obj_new_int(in.len);
-}
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_encrypt_in_place_obj,
-                                 mod_trezorcrypto_AesGcm_encrypt_in_place);
-
-/// def decrypt(self, data: AnyBytes) -> bytes:
-///     """
-///     Decrypt data chunk.
-///     """
-STATIC mp_obj_t mod_trezorcrypto_AesGcm_decrypt(mp_obj_t self, mp_obj_t data) {
-  mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
-  if (o->state != STATE_INIT && o->state != STATE_DECRYPTING) {
-    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Invalid state."));
-  }
-  o->state = STATE_DECRYPTING;
-  mp_buffer_info_t in = {0};
-  mp_get_buffer_raise(data, &in, MP_BUFFER_READ);
-  vstr_t vstr = {0};
-  vstr_init_len(&vstr, in.len);
-  memcpy(vstr.buf, in.buf, in.len);
-  if (gcm_decrypt((unsigned char *)vstr.buf, in.len, &(o->ctx)) !=
-      RETURN_GOOD) {
-    o->state = STATE_FAILED;
-    mp_raise_type(&mp_type_RuntimeError);
-  }
-  return mp_obj_new_str_from_vstr(&mp_type_bytes, &vstr);
-}
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_decrypt_obj,
-                                 mod_trezorcrypto_AesGcm_decrypt);
-
-/// def decrypt_in_place(self, data: AnyBuffer) -> int:
-///     """
-///     Decrypt data chunk in place. Returns the length of the decrypted data.
-///     """
-STATIC mp_obj_t mod_trezorcrypto_AesGcm_decrypt_in_place(mp_obj_t self,
-                                                         mp_obj_t data) {
-  mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
-  if (o->state != STATE_INIT && o->state != STATE_DECRYPTING) {
-    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Invalid state."));
-  }
-  o->state = STATE_DECRYPTING;
-  mp_buffer_info_t in = {0};
-  mp_get_buffer_raise(data, &in, MP_BUFFER_READ | MP_BUFFER_WRITE);
-  if (gcm_decrypt((unsigned char *)in.buf, in.len, &(o->ctx)) != RETURN_GOOD) {
-    o->state = STATE_FAILED;
-    mp_raise_type(&mp_type_RuntimeError);
-  }
-  return mp_obj_new_int(in.len);
-}
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_decrypt_in_place_obj,
-                                 mod_trezorcrypto_AesGcm_decrypt_in_place);
-
 /// def auth(self, data: AnyBytes) -> None:
 ///     """
 ///     Include authenticated data chunk in the GCM authentication tag. This can
 ///     be called repeatedly to add authenticated data at any point before
 ///     finish().
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_AesGcm_auth(mp_obj_t self, mp_obj_t data) {
+static mp_obj_t mod_trezorcrypto_AesGcm_auth(mp_obj_t self, mp_obj_t data) {
   mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
-  if (o->state != STATE_INIT && o->state != STATE_ENCRYPTING &&
-      o->state != STATE_DECRYPTING) {
+  if (o->state != STATE_INIT && o->state != STATE_PROCESSING) {
     mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Invalid state."));
   }
   mp_buffer_info_t in = {0};
@@ -199,19 +85,84 @@ STATIC mp_obj_t mod_trezorcrypto_AesGcm_auth(mp_obj_t self, mp_obj_t data) {
   }
   return mp_const_none;
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_auth_obj,
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_auth_obj,
                                  mod_trezorcrypto_AesGcm_auth);
+
+/// def reset(self, iv: AnyBytes) -> None:
+///     """
+///     Reset the IV for encryption.
+///     """
+static mp_obj_t mod_trezorcrypto_AesGcm_reset(mp_obj_t self, mp_obj_t iv) {
+  mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
+  mp_buffer_info_t in = {0};
+  mp_get_buffer_raise(iv, &in, MP_BUFFER_READ);
+  if (gcm_init_message(in.buf, in.len, &(o->ctx)) != RETURN_GOOD) {
+    o->state = STATE_FAILED;
+    mp_raise_type(&mp_type_RuntimeError);
+  }
+  o->state = STATE_INIT;
+  return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_reset_obj,
+                                 mod_trezorcrypto_AesGcm_reset);
+
+/// def encrypt(self, data: AnyBytes) -> bytes:
+///     """
+///     Encrypt data chunk.
+///     """
+static mp_obj_t mod_trezorcrypto_AesGcm_encrypt(mp_obj_t self, mp_obj_t data) {
+  mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
+  if (o->state != STATE_INIT && o->state != STATE_PROCESSING) {
+    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Invalid state."));
+  }
+  o->state = STATE_PROCESSING;
+  mp_buffer_info_t in = {0};
+  mp_get_buffer_raise(data, &in, MP_BUFFER_READ);
+  vstr_t vstr = {0};
+  vstr_init_len(&vstr, in.len);
+  memcpy(vstr.buf, in.buf, in.len);
+  if (gcm_encrypt((unsigned char *)vstr.buf, in.len, &(o->ctx)) !=
+      RETURN_GOOD) {
+    o->state = STATE_FAILED;
+    mp_raise_type(&mp_type_RuntimeError);
+  }
+  return mp_obj_new_bytes_from_vstr(&vstr);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_encrypt_obj,
+                                 mod_trezorcrypto_AesGcm_encrypt);
+
+/// def encrypt_in_place(self, data: AnyBuffer) -> int:
+///     """
+///     Encrypt data chunk in place. Returns the length of the encrypted data.
+///     """
+static mp_obj_t mod_trezorcrypto_AesGcm_encrypt_in_place(mp_obj_t self,
+                                                         mp_obj_t data) {
+  mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
+  if (o->state != STATE_INIT && o->state != STATE_PROCESSING) {
+    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Invalid state."));
+  }
+  o->state = STATE_PROCESSING;
+  mp_buffer_info_t in = {0};
+  mp_get_buffer_raise(data, &in, MP_BUFFER_READ | MP_BUFFER_WRITE);
+  if (gcm_encrypt((unsigned char *)in.buf, in.len, &(o->ctx)) != RETURN_GOOD) {
+    o->state = STATE_FAILED;
+    mp_raise_type(&mp_type_RuntimeError);
+  }
+  return mp_obj_new_int(in.len);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_encrypt_in_place_obj,
+                                 mod_trezorcrypto_AesGcm_encrypt_in_place);
 
 /// def finish(self) -> bytes:
 ///     """
-///     Compute GCM authentication tag.
+///     Compute the GCM authentication tag.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_AesGcm_finish(mp_obj_t self) {
+static mp_obj_t mod_trezorcrypto_AesGcm_encrypt_finish(mp_obj_t self) {
   mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
-  if (o->state != STATE_INIT && o->state != STATE_ENCRYPTING &&
-      o->state != STATE_DECRYPTING) {
+  if (o->state != STATE_INIT && o->state != STATE_PROCESSING) {
     mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Invalid state."));
   }
+
   o->state = STATE_FINISHED;
   vstr_t tag = {0};
   vstr_init_len(&tag, 16);
@@ -220,42 +171,172 @@ STATIC mp_obj_t mod_trezorcrypto_AesGcm_finish(mp_obj_t self) {
     o->state = STATE_FAILED;
     mp_raise_type(&mp_type_RuntimeError);
   }
-  return mp_obj_new_str_from_vstr(&mp_type_bytes, &tag);
+  return mp_obj_new_bytes_from_vstr(&tag);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_AesGcm_finish_obj,
-                                 mod_trezorcrypto_AesGcm_finish);
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_AesGcm_encrypt_finish_obj,
+                                 mod_trezorcrypto_AesGcm_encrypt_finish);
 
-STATIC mp_obj_t mod_trezorcrypto_AesGcm___del__(mp_obj_t self) {
+/// class aesgcm_decrypt:
+///     """
+///     AES-GCM context for decryption.
+///     """
+
+/// def __init__(self, key: AnyBytes, iv: AnyBytes) -> None:
+///     """
+///     Initialize the AES-GCM context for decryption.
+///     """
+
+/// def auth(self, data: AnyBytes) -> None:
+///     """
+///     Include authenticated data chunk in the GCM authentication tag. This can
+///     be called repeatedly to add authenticated data at any point before
+///     finish().
+///     """
+
+/// def reset(self, iv: AnyBytes) -> None:
+///     """
+///     Reset the IV for decryption.
+///     """
+
+/// def decrypt(self, data: AnyBytes) -> bytes:
+///     """
+///     Decrypt data chunk.
+///     """
+static mp_obj_t mod_trezorcrypto_AesGcm_decrypt(mp_obj_t self, mp_obj_t data) {
+  mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
+  if (o->state != STATE_INIT && o->state != STATE_PROCESSING) {
+    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Invalid state."));
+  }
+  o->state = STATE_PROCESSING;
+  mp_buffer_info_t in = {0};
+  mp_get_buffer_raise(data, &in, MP_BUFFER_READ);
+  vstr_t vstr = {0};
+  vstr_init_len(&vstr, in.len);
+  memcpy(vstr.buf, in.buf, in.len);
+  if (gcm_decrypt((unsigned char *)vstr.buf, in.len, &(o->ctx)) !=
+      RETURN_GOOD) {
+    o->state = STATE_FAILED;
+    mp_raise_type(&mp_type_RuntimeError);
+  }
+  return mp_obj_new_bytes_from_vstr(&vstr);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_decrypt_obj,
+                                 mod_trezorcrypto_AesGcm_decrypt);
+
+/// def decrypt_in_place(self, data: AnyBuffer) -> int:
+///     """
+///     Decrypt data chunk in place. Returns the length of the decrypted data.
+///     """
+static mp_obj_t mod_trezorcrypto_AesGcm_decrypt_in_place(mp_obj_t self,
+                                                         mp_obj_t data) {
+  mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
+  if (o->state != STATE_INIT && o->state != STATE_PROCESSING) {
+    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Invalid state."));
+  }
+  o->state = STATE_PROCESSING;
+  mp_buffer_info_t in = {0};
+  mp_get_buffer_raise(data, &in, MP_BUFFER_READ | MP_BUFFER_WRITE);
+  if (gcm_decrypt((unsigned char *)in.buf, in.len, &(o->ctx)) != RETURN_GOOD) {
+    o->state = STATE_FAILED;
+    mp_raise_type(&mp_type_RuntimeError);
+  }
+  return mp_obj_new_int(in.len);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_decrypt_in_place_obj,
+                                 mod_trezorcrypto_AesGcm_decrypt_in_place);
+
+/// def finish(self, expected_tag: AnyBytes) -> None:
+///     """
+///     Verify the GCM authentication tag.
+///     """
+static mp_obj_t mod_trezorcrypto_AesGcm_decrypt_finish(mp_obj_t self,
+                                                       mp_obj_t expected_tag) {
+  mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
+  if (o->state != STATE_INIT && o->state != STATE_PROCESSING) {
+    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Invalid state."));
+  }
+
+  o->state = STATE_FINISHED;
+  mp_buffer_info_t exp_tag = {0};
+  mp_get_buffer_raise(expected_tag, &exp_tag, MP_BUFFER_READ);
+  if (exp_tag.len != 16) {
+    mp_raise_ValueError(
+        MP_ERROR_TEXT("Invalid length of the tag. It has to be 16 bytes."));
+  }
+  vstr_t tag = {0};
+  vstr_init_len(&tag, 16);
+  if (gcm_compute_tag((unsigned char *)tag.buf, tag.len, &(o->ctx)) !=
+      RETURN_GOOD) {
+    o->state = STATE_FAILED;
+    mp_raise_type(&mp_type_RuntimeError);
+  }
+
+  if (!consteq(tag.buf, exp_tag.buf, exp_tag.len)) {
+    mp_raise_msg(&mp_type_AuthenticationError,
+                 MP_ERROR_TEXT("Authentication failed."));
+  }
+
+  return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_AesGcm_decrypt_finish_obj,
+                                 mod_trezorcrypto_AesGcm_decrypt_finish);
+
+static mp_obj_t mod_trezorcrypto_AesGcm___del__(mp_obj_t self) {
   mp_obj_AesGcm_t *o = MP_OBJ_TO_PTR(self);
   memzero(&(o->ctx), sizeof(gcm_ctx));
   return mp_const_none;
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_AesGcm___del___obj,
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_AesGcm___del___obj,
                                  mod_trezorcrypto_AesGcm___del__);
 
-STATIC const mp_rom_map_elem_t mod_trezorcrypto_AesGcm_locals_dict_table[] = {
-    {MP_ROM_QSTR(MP_QSTR_reset),
-     MP_ROM_PTR(&mod_trezorcrypto_AesGcm_reset_obj)},
-    {MP_ROM_QSTR(MP_QSTR_encrypt),
-     MP_ROM_PTR(&mod_trezorcrypto_AesGcm_encrypt_obj)},
-    {MP_ROM_QSTR(MP_QSTR_encrypt_in_place),
-     MP_ROM_PTR(&mod_trezorcrypto_AesGcm_encrypt_in_place_obj)},
-    {MP_ROM_QSTR(MP_QSTR_decrypt),
-     MP_ROM_PTR(&mod_trezorcrypto_AesGcm_decrypt_obj)},
-    {MP_ROM_QSTR(MP_QSTR_decrypt_in_place),
-     MP_ROM_PTR(&mod_trezorcrypto_AesGcm_decrypt_in_place_obj)},
-    {MP_ROM_QSTR(MP_QSTR_auth), MP_ROM_PTR(&mod_trezorcrypto_AesGcm_auth_obj)},
-    {MP_ROM_QSTR(MP_QSTR_finish),
-     MP_ROM_PTR(&mod_trezorcrypto_AesGcm_finish_obj)},
-    {MP_ROM_QSTR(MP_QSTR___del__),
-     MP_ROM_PTR(&mod_trezorcrypto_AesGcm___del___obj)},
+static const mp_rom_map_elem_t
+    mod_trezorcrypto_AesGcmEncrypt_locals_dict_table[] = {
+        {MP_ROM_QSTR(MP_QSTR_auth),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm_auth_obj)},
+        {MP_ROM_QSTR(MP_QSTR_reset),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm_reset_obj)},
+        {MP_ROM_QSTR(MP_QSTR_encrypt),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm_encrypt_obj)},
+        {MP_ROM_QSTR(MP_QSTR_encrypt_in_place),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm_encrypt_in_place_obj)},
+        {MP_ROM_QSTR(MP_QSTR_finish),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm_encrypt_finish_obj)},
+        {MP_ROM_QSTR(MP_QSTR___del__),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm___del___obj)},
 };
-STATIC MP_DEFINE_CONST_DICT(mod_trezorcrypto_AesGcm_locals_dict,
-                            mod_trezorcrypto_AesGcm_locals_dict_table);
 
-STATIC const mp_obj_type_t mod_trezorcrypto_AesGcm_type = {
-    {&mp_type_type},
-    .name = MP_QSTR_AesGcm,
-    .make_new = mod_trezorcrypto_AesGcm_make_new,
-    .locals_dict = (void *)&mod_trezorcrypto_AesGcm_locals_dict,
+static MP_DEFINE_CONST_DICT(mod_trezorcrypto_AesGcmEncrypt_locals_dict,
+                            mod_trezorcrypto_AesGcmEncrypt_locals_dict_table);
+
+static const mp_rom_map_elem_t
+    mod_trezorcrypto_AesGcmDecrypt_locals_dict_table[] = {
+        {MP_ROM_QSTR(MP_QSTR_auth),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm_auth_obj)},
+        {MP_ROM_QSTR(MP_QSTR_reset),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm_reset_obj)},
+        {MP_ROM_QSTR(MP_QSTR_decrypt),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm_decrypt_obj)},
+        {MP_ROM_QSTR(MP_QSTR_decrypt_in_place),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm_decrypt_in_place_obj)},
+        {MP_ROM_QSTR(MP_QSTR_finish),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm_decrypt_finish_obj)},
+        {MP_ROM_QSTR(MP_QSTR___del__),
+         MP_ROM_PTR(&mod_trezorcrypto_AesGcm___del___obj)},
 };
+
+static MP_DEFINE_CONST_DICT(mod_trezorcrypto_AesGcmDecrypt_locals_dict,
+                            mod_trezorcrypto_AesGcmDecrypt_locals_dict_table);
+
+// clang-format off
+static MP_DEFINE_CONST_OBJ_TYPE(mod_trezorcrypto_AesGcmEncrypt_type,
+  MP_QSTR_aesgcm_encrypt, MP_TYPE_FLAG_NONE,
+  make_new, mod_trezorcrypto_AesGcm_make_new,
+  locals_dict, &mod_trezorcrypto_AesGcmEncrypt_locals_dict);
+// clang-format on
+
+// clang-format off
+static MP_DEFINE_CONST_OBJ_TYPE(mod_trezorcrypto_AesGcmDecrypt_type,
+  MP_QSTR_aesgcm_decrypt, MP_TYPE_FLAG_NONE,
+  make_new, mod_trezorcrypto_AesGcm_make_new,
+  locals_dict, &mod_trezorcrypto_AesGcmDecrypt_locals_dict);
+// clang-format on

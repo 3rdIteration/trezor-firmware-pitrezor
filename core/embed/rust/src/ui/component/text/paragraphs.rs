@@ -1,17 +1,15 @@
 use heapless::Vec;
 
-use crate::{
-    strutil::TString,
-    ui::{
-        component::{paginated::SinglePage, Component, Event, EventCtx, Never, Paginate},
-        display::{font::Font, toif::Icon, Color},
-        geometry::{Alignment, Dimensions, Insets, LinearPlacement, Offset, Point, Rect},
-        shape::{self, Renderer},
-        util::Pager,
-    },
-};
-
 use super::layout::{LayoutFit, TextLayout, TextStyle};
+use crate::strutil::TString;
+use crate::ui::component::paginated::SinglePage;
+use crate::ui::component::{Component, Event, EventCtx, Never, Paginate};
+use crate::ui::display::font::Font;
+use crate::ui::display::toif::Icon;
+use crate::ui::display::Color;
+use crate::ui::geometry::{Alignment, Dimensions, Insets, LinearPlacement, Offset, Point, Rect};
+use crate::ui::shape::{self, Renderer};
+use crate::ui::util::Pager;
 
 /// Used as an upper bound of number of different styles we may render on single
 /// page.
@@ -142,7 +140,7 @@ where
         }
     }
 
-    fn break_pages_from(&self, offset: Option<PageOffset>) -> PageBreakIterator<T> {
+    fn break_pages_from(&self, offset: Option<PageOffset>) -> PageBreakIterator<'_, T> {
         PageBreakIterator {
             paragraphs: self,
             current: offset,
@@ -152,14 +150,14 @@ where
     /// Break pages from the start of the document.
     ///
     /// The first pagebreak is at the start of the first screen.
-    fn break_pages_from_start(&self) -> PageBreakIterator<T> {
+    fn break_pages_from_start(&self) -> PageBreakIterator<'_, T> {
         self.break_pages_from(None)
     }
 
     /// Break pages, continuing from the current page.
     ///
     /// The first pagebreak is at the start of the next screen.
-    fn break_pages_from_next(&self) -> PageBreakIterator<T> {
+    fn break_pages_from_next(&self) -> PageBreakIterator<'_, T> {
         self.break_pages_from(Some(self.offset))
     }
 
@@ -275,9 +273,8 @@ where
 
 #[cfg(feature = "ui_debug")]
 pub mod trace {
-    use crate::ui::component::text::layout::trace::TraceSink;
-
     use super::*;
+    use crate::ui::component::text::layout::trace::TraceSink;
 
     impl<'a, T: ParagraphSource<'a>> crate::trace::Trace for Paragraphs<T> {
         fn trace(&self, t: &mut dyn crate::trace::Tracer) {
@@ -482,14 +479,13 @@ impl PageOffset {
 
         let layout = TextLayoutProxy::new(self, used);
 
-        let page_full: bool;
-        match fit {
+        let page_full = match fit {
             LayoutFit::Fitting { .. } => {
                 // Continue with start of next paragraph.
                 self.par += 1;
                 self.chr = 0;
                 // Handle hard break if requested for this paragraph.
-                page_full = paragraph.break_after;
+                paragraph.break_after
             }
             LayoutFit::OutOfBounds {
                 processed_chars, ..
@@ -497,9 +493,9 @@ impl PageOffset {
                 // Reached end of the page and not all content fits.
                 self.chr += processed_chars;
                 // Do not render more paragraphs.
-                page_full = true;
+                true
             }
-        }
+        };
 
         PageOffsetAdvance {
             offset: self,
@@ -765,7 +761,8 @@ impl<'a, T: ParagraphSource<'a>> crate::trace::Trace for Checklist<T> {
 
 #[cfg(feature = "micropython")]
 mod micropython {
-    use crate::{error::Error, micropython::obj::Obj, ui::layout::obj::ComponentMsgObj};
+    use crate::micropython::{Error, Obj};
+    use crate::ui::layout::obj::ComponentMsgObj;
     impl<'a, T: super::ParagraphSource<'a>> ComponentMsgObj for super::Checklist<T> {
         fn msg_try_into_obj(&self, _msg: Self::Msg) -> Result<Obj, Error> {
             unreachable!();

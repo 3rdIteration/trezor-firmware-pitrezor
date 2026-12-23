@@ -1,4 +1,6 @@
-enum Qstr {
+#include <stdint.h>
+
+enum Qstr : uint16_t {
 
 // Copied from `vendor/micropython/py/qstr.h`:
 

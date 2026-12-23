@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2021 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -26,68 +26,104 @@ from .signtx import forge_prevtx
 
 VECTORS = (  # path, script_types
     # GreenAddress A m/[1,4]/address_index
-    (
+    pytest.param(
         "m/4/255",
         (
             messages.InputScriptType.SPENDADDRESS,
             messages.InputScriptType.SPENDWITNESS,
             messages.InputScriptType.SPENDP2SHWITNESS,
         ),
+        id="greenaddress_a",
     ),
     # GreenAddress B m/3'/[1-100]'/[1,4]/address_index
-    (
+    pytest.param(
         "m/3h/100h/4/255",
         (
             messages.InputScriptType.SPENDADDRESS,
             messages.InputScriptType.SPENDWITNESS,
             messages.InputScriptType.SPENDP2SHWITNESS,
         ),
+        id="greenaddress_b",
     ),
     # GreenAdress Sign A m/1195487518
-    (
+    pytest.param(
         "m/1195487518",
         (
             messages.InputScriptType.SPENDADDRESS,
             messages.InputScriptType.SPENDWITNESS,
             messages.InputScriptType.SPENDP2SHWITNESS,
         ),
+        id="greenaddress_sign_a",
     ),
     # GreenAdress Sign B m/1195487518/6/address_index
-    (
+    pytest.param(
         "m/1195487518/6/255",
         (
             messages.InputScriptType.SPENDADDRESS,
             messages.InputScriptType.SPENDWITNESS,
             messages.InputScriptType.SPENDP2SHWITNESS,
         ),
+        id="greenaddress_sign_b",
     ),
     # Casa m/49/coin_type/account/change/address_index
-    (
+    pytest.param(
         "m/49/0/63/0/255",
         (messages.InputScriptType.SPENDP2SHWITNESS,),
+        id="casa",
     ),
 )
 
 # 2-of-3 multisig, first path is ours
 VECTORS_MULTISIG = (  # paths, address_index
     # GreenAddress A m/[1,4]/address_index
-    (("m/1", "m/1", "m/4"), [255]),
+    pytest.param(("m/1", "m/1", "m/4"), [255], id="greenaddress_a"),
     # GreenAddress B m/3'/[1-100]'/[1,4]/address_index
-    (("m/3h/100h/1", "m/3h/99h/1", "m/3h/98h/1"), [255]),
+    pytest.param(
+        ("m/3h/100h/1", "m/3h/99h/1", "m/3h/98h/1"), [255], id="greenaddress_b"
+    ),
     # GreenAdress Sign A m/1195487518
-    (("m/1195487518", "m/1195487518", "m/1195487518"), []),
+    pytest.param(
+        ("m/1195487518", "m/1195487518", "m/1195487518"), [], id="greenaddress_sign_a"
+    ),
     # GreenAdress Sign B m/1195487518/6/address_index
-    (("m/1195487518/6", "m/1195487518/6", "m/1195487518/6"), [255]),
+    pytest.param(
+        ("m/1195487518/6", "m/1195487518/6", "m/1195487518/6"),
+        [255],
+        id="greenaddress_sign_b",
+    ),
     # Unchained hardened m/45'/coin_type'/account'/[0-1000000]/change/address_index
-    (
+    pytest.param(
         ("m/45h/0h/63h/1000000", "m/45h/0h/62h/1000000", "m/45h/0h/61h/1000000"),
         [0, 255],
+        id="unchained_hardened",
     ),
     # Unchained unhardened m/45'/coin_type/account/[0-1000000]/change/address_index
-    (("m/45h/0/63/1000000", "m/45h/0/62/1000000", "m/45h/0/61/1000000"), [0, 255]),
+    pytest.param(
+        ("m/45h/0/63/1000000", "m/45h/0/62/1000000", "m/45h/0/61/1000000"),
+        [0, 255],
+        id="unchained_unhardened",
+    ),
     # Casa Paths
-    (("m/45h/0/60/1", "m/45h/1/60/0", "m/45h/2/60/0"), [255]),
+    pytest.param(("m/45h/0/60/1", "m/45h/1/60/0", "m/45h/2/60/0"), [255], id="casa"),
 )
+
+
+def _get_public_node(
+    session: Session, path: str, **kwargs: object
+) -> messages.PublicKey:
+    # Paths shorter than 2 levels show an xpub export warning, see
+    # test_getpublickey_restricted.py.
+    with session.test_ctx as client:
+        if is_core(session):
+            IF = InputFlowConfirmAllWarnings(session)
+            client.set_input_flow(IF.get())
+        return btc.get_public_node(
+            session, parse_path(path), coin_name="Bitcoin", **kwargs
+        )
+
+
+def _get_public_nodes(session: Session, paths: list[str]) -> list[messages.HDNodeType]:
+    return [_get_public_node(session, path).node for path in paths]
 
 
 # Has AlwaysMatchingSchema but let's make sure the nonstandard paths are
@@ -97,9 +133,7 @@ def test_getpublicnode(
     session: Session, path: str, script_types: list[messages.InputScriptType]
 ):
     for script_type in script_types:
-        res = btc.get_public_node(
-            session, parse_path(path), coin_name="Bitcoin", script_type=script_type
-        )
+        res = _get_public_node(session, path, script_type=script_type)
 
         assert res.xpub
 
@@ -192,13 +226,8 @@ def test_getaddress_multisig(
     session: Session, paths: list[str], address_index: list[int]
 ):
     pubs = [
-        messages.HDNodePathType(
-            node=btc.get_public_node(
-                session, parse_path(path), coin_name="Bitcoin"
-            ).node,
-            address_n=address_index,
-        )
-        for path in paths
+        messages.HDNodePathType(node=node, address_n=address_index)
+        for node in _get_public_nodes(session, paths)
     ]
     multisig = messages.MultisigRedeemScriptType(pubkeys=pubs, m=2)
 
@@ -222,13 +251,8 @@ def test_getaddress_multisig(
 @pytest.mark.parametrize("paths, address_index", VECTORS_MULTISIG)
 def test_signtx_multisig(session: Session, paths: list[str], address_index: list[int]):
     pubs = [
-        messages.HDNodePathType(
-            node=btc.get_public_node(
-                session, parse_path(path), coin_name="Bitcoin"
-            ).node,
-            address_n=address_index,
-        )
-        for path in paths
+        messages.HDNodePathType(node=node, address_n=address_index)
+        for node in _get_public_nodes(session, paths)
     ]
     signatures = [b""] * 3
     multisig = messages.MultisigRedeemScriptType(

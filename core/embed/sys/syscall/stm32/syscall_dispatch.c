@@ -19,7 +19,6 @@
 
 #ifdef KERNEL
 #include <stdint.h>
-#include "embed/io/ble/inc/io/ble.h"
 
 #include <trezor_rtl.h>
 
@@ -28,10 +27,10 @@
 #include <io/notify.h>
 #include <io/translations.h>
 #include <io/usb.h>
+#include <sec/boot_image.h>
 #include <sec/fwutils.h>
+#include <sec/random_delays.h>
 #include <sec/rng_strong.h>
-#include <sec/secret.h>
-#include <sec/secret_keys.h>
 #include <sec/unit_properties.h>
 #include <sys/bootutils.h>
 #include <sys/irq.h>
@@ -40,12 +39,24 @@
 #include <sys/system.h>
 #include <sys/systick.h>
 
+#ifdef USE_APP_LOADING
+#include <io/app_arena.h>
+#endif
+
+#ifdef USE_SECRET
+#include <sec/secret.h>
+#endif
+
 #ifdef USE_BLE
 #include <io/ble.h>
 #endif
 
 #ifdef USE_NRF
 #include <io/nrf.h>
+#endif
+
+#ifdef USE_NFC
+#include <io/nfc.h>
 #endif
 
 #ifdef USE_BUTTON
@@ -84,26 +95,17 @@
 #include <sec/telemetry.h>
 #endif
 
-#if PRODUCTION || BOOTLOADER_QA
-#include <sec/boot_image.h>
-#endif
-
 #include "syscall_context.h"
 #include "syscall_internal.h"
 #include "syscall_verifiers.h"
 
-__attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
-                                                       uint32_t syscall,
-                                                       void *applet) {
-  syscall_set_context((applet_t *)applet);
+// Limited syscall handler for applets without unlimited_syscalls privilege
+// (optimize("no-jump-tables") used for FIH)
+__attribute((no_stack_protector, optimize("no-jump-tables"))) static void
+syscall_handler_limited(uint32_t *args, uint32_t syscall, void *applet_ptr) {
+  applet_t *applet = (applet_t *)applet_ptr;
 
   switch (syscall) {
-    case SYSCALL_RETURN_FROM_CALLBACK: {
-      syscall_get_context()->task.in_callback = false;
-      systask_yield_to(systask_kernel());
-      break;
-    }
-
     case SYSCALL_SYSTEM_EXIT: {
       int exit_code = (int)args[0];
       system_exit__verified(exit_code);
@@ -129,6 +131,93 @@ __attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
       system_exit_fatal__verified(message, message_len, file, file_len, line);
     } break;
 
+    case SYSCALL_SYSTICK_MS: {
+      args[0] = systick_ms();
+    } break;
+
+    case SYSCALL_SYSEVENTS_POLL: {
+      const sysevents_t *awaited = (sysevents_t *)args[0];
+      sysevents_t *signalled = (sysevents_t *)args[1];
+      uint32_t deadline = args[2];
+      if (!syscall_get_context()->task.in_callback) {
+        sysevents_poll__verified(awaited, signalled, deadline);
+      }
+    } break;
+
+#ifdef USE_DBG_CONSOLE
+    case SYSCALL_SYSLOG_START_RECORD: {
+      const log_source_t *source = (const log_source_t *)args[0];
+      uint8_t level = (uint8_t)args[1];
+      args[0] = syslog_start_record__verified(source, level);
+    } break;
+
+    case SYSCALL_SYSLOG_WRITE_CHUNK: {
+      const char *text = (const char *)args[0];
+      size_t text_len = (size_t)args[1];
+      bool end_record = (bool)args[2];
+      args[0] = syslog_write_chunk__verified(text, text_len, end_record);
+    } break;
+#endif  // USE_DBG_CONSOLE
+
+#ifdef USE_IPC
+    case SYSCALL_IPC_REGISTER: {
+      systask_id_t origin = (systask_id_t)args[0];
+      void *buffer = (void *)args[1];
+      size_t size = (size_t)args[2];
+      args[0] = ipc_register__verified(origin, buffer, size);
+    } break;
+
+    case SYSCALL_IPC_UNREGISTER: {
+      systask_id_t origin = (systask_id_t)args[0];
+      ipc_unregister(origin);
+    } break;
+
+    case SYSCALL_IPC_TRY_RECEIVE: {
+      ipc_message_t *msg = (ipc_message_t *)args[0];
+      args[0] = ipc_try_receive__verified(msg);
+    } break;
+
+    case SYSCALL_IPC_FREE_MESSAGE: {
+      ipc_message_t *msg = (ipc_message_t *)args[0];
+      ipc_message_free__verified(msg);
+    } break;
+
+    case SYSCALL_IPC_SEND: {
+      systask_id_t remote = (systask_id_t)args[0];
+      uint16_t service = (uint16_t)args[1];
+      uint16_t message_id = (uint16_t)args[2];
+      const void *data = (const void *)args[3];
+      size_t data_size = (size_t)args[4];
+      args[0] =
+          ipc_send__verified(remote, service, message_id, data, data_size);
+    } break;
+#endif  // USE_IPC
+
+    default:
+      applet_exit_fatal(applet, "Invalid syscall", __FILE_NAME__, __LINE__);
+      break;
+  }
+}
+
+// Syscall handler for applets with unlimited_syscalls privilege
+__attribute((no_stack_protector)) static void syscall_handler_default(
+    uint32_t *args, uint32_t syscall, void *applet_ptr) {
+  applet_t *applet = (applet_t *)applet_ptr;
+
+  __COMPILER_BARRIER();  // FIH
+  if (applet->privileges.unlimited_syscalls != sectrue) {
+    // We should never reach this point
+    reboot_device();
+    return;
+  }
+
+  switch (syscall) {
+    case SYSCALL_RETURN_FROM_CALLBACK: {
+      syscall_get_context()->task.in_callback = false;
+      systask_yield_to(systask_kernel());
+      break;
+    }
+
     case SYSCALL_SYSTICK_CYCLES: {
       uint64_t cycles = systick_cycles();
       args[0] = cycles & 0xFFFFFFFF;
@@ -141,24 +230,11 @@ __attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
       args[1] = cycles >> 32;
     } break;
 
-    case SYSCALL_SYSTICK_MS: {
-      args[0] = systick_ms();
-    } break;
-
     case SYSCALL_SYSTICK_US_TO_CYCLES: {
       uint64_t us = args[0] + ((uint64_t)args[1] << 32);
       uint64_t cycles = systick_us_to_cycles(us);
       args[0] = cycles & 0xFFFFFFFF;
       args[1] = cycles >> 32;
-    } break;
-
-    case SYSCALL_SYSEVENTS_POLL: {
-      const sysevents_t *awaited = (sysevents_t *)args[0];
-      sysevents_t *signalled = (sysevents_t *)args[1];
-      uint32_t deadline = args[2];
-      if (!syscall_get_context()->task.in_callback) {
-        sysevents_poll__verified(awaited, signalled, deadline);
-      }
     } break;
 
     case SYSCALL_SYSHANDLE_READ: {
@@ -188,58 +264,12 @@ __attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
       args[0] = dbg_console_write__verified(data, data_size);
     } break;
 
-    case SYSCALL_SYSLOG_START_RECORD: {
-      const log_source_t *source = (const log_source_t *)args[0];
-      uint8_t level = (uint8_t)args[1];
-      args[0] = syslog_start_record__verified(source, level);
-    } break;
-
-    case SYSCALL_SYSLOG_WRITE_CHUNK: {
-      const char *text = (const char *)args[0];
-      size_t text_len = (size_t)args[1];
-      bool end_record = (bool)args[2];
-      args[0] = syslog_write_chunk__verified(text, text_len, end_record);
-    } break;
-
     case SYSCALL_SYSLOG_SET_FILTER: {
       const char *filter = (const char *)args[0];
       size_t filter_len = (size_t)args[1];
       args[0] = syslog_set_filter__verified(filter, filter_len);
     } break;
-
 #endif
-
-#ifdef USE_IPC
-    case SYSCALL_IPC_REGISTER: {
-      systask_id_t origin = (systask_id_t)args[0];
-      void *buffer = (void *)args[1];
-      size_t size = (size_t)args[2];
-      args[0] = ipc_register__verified(origin, buffer, size);
-    } break;
-
-    case SYSCALL_IPC_UNREGISTER: {
-      systask_id_t origin = (systask_id_t)args[0];
-      ipc_unregister(origin);
-    } break;
-
-    case SYSCALL_IPC_TRY_RECEIVE: {
-      ipc_message_t *msg = (ipc_message_t *)args[0];
-      args[0] = ipc_try_receive__verified(msg);
-    } break;
-
-    case SYSCALL_IPC_FREE_MESSAGE: {
-      ipc_message_t *msg = (ipc_message_t *)args[0];
-      ipc_message_free__verified(msg);
-    } break;
-
-    case SYSCALL_IPC_SEND: {
-      systask_id_t remote = (systask_id_t)args[0];
-      uint32_t fn = (uint32_t)args[1];
-      const void *data = (const void *)args[2];
-      size_t data_size = (size_t)args[3];
-      args[0] = ipc_send__verified(remote, fn, data, data_size);
-    } break;
-#endif  // USE_IPC
 
     case SYSCALL_BOOT_IMAGE_CHECK: {
       const boot_image_t *image = (const boot_image_t *)args[0];
@@ -257,6 +287,10 @@ __attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
 
     case SYSCALL_REBOOT_TO_BOOTLOADER: {
       reboot_to_bootloader();
+    } break;
+
+    case SYSCALL_REBOOT_AND_CONNECT: {
+      reboot_and_connect();
     } break;
 
     case SYSCALL_REBOOT_AND_UPGRADE: {
@@ -377,10 +411,12 @@ __attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
                                                  device_sn_size);
     } break;
 
+#ifdef USE_SECRET
 #ifdef LOCKABLE_BOOTLOADER
     case SYSCALL_SECRET_BOOTLOADER_LOCKED: {
       args[0] = secret_bootloader_locked();
     } break;
+#endif
 #endif
 
 #ifdef USE_BUTTON
@@ -394,7 +430,18 @@ __attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
     case SYSCALL_TOUCH_GET_EVENT: {
       args[0] = touch_get_event();
     } break;
-#endif
+
+#ifdef USE_TOUCH_WAKEUP
+    case SYSCALL_TOUCH_WAKEUP_SET_ENABLED: {
+      bool enabled = (args[0] != 0);
+      touch_wakeup_set_enabled(enabled);
+    } break;
+
+    case SYSCALL_TOUCH_WAKEUP_GET_ENABLED: {
+      args[0] = touch_wakeup_get_enabled();
+    } break;
+#endif  // USE_TOUCH_WAKEUP
+#endif  // USE_TOUCH
 
 #ifdef USE_RGB_LED
     case SYSCALL_RGB_LED_SET_ENABLED: {
@@ -489,17 +536,43 @@ __attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
       args[0] = optiga_read_sec__verified(sec);
     } break;
 
-#if PYOPT == 0
+#if USE_OPTIGA_TESTING
     case SYSCALL_OPTIGA_SET_SEC_MAX: {
       optiga_set_sec_max();
     } break;
 #endif
 #endif  // USE_OPTIGA
 
+#ifdef USE_SECRET_KEYS
     case SYSCALL_SECRET_KEYS_GET_DELEGATED_IDENTITY_KEY: {
-      uint8_t *dest = (uint8_t *)args[0];
-      args[0] = secret_key_delegated_identity__verified(dest);
+      uint16_t rotation_index = args[0];
+      uint8_t *dest = (uint8_t *)args[1];
+      args[0] = secret_key_delegated_identity__verified(rotation_index, dest);
     } break;
+#endif
+
+#ifdef USE_MCU_ATTESTATION
+    case SYSCALL_MCU_ATTESTATION_CERT_SIZE: {
+      size_t *cert_size = (size_t *)args[0];
+      args[0] = mcu_attestation_cert_size__verified(cert_size);
+    } break;
+
+    case SYSCALL_MCU_ATTESTATION_CERT_READ: {
+      uint8_t *cert = (uint8_t *)args[0];
+      size_t max_cert_size = (size_t)args[1];
+      size_t *cert_size = (size_t *)args[2];
+      args[0] =
+          mcu_attestation_cert_read__verified(cert, max_cert_size, cert_size);
+    } break;
+
+    case SYSCALL_MCU_ATTESTATION_SIGN: {
+      const uint8_t *challenge = (const uint8_t *)args[0];
+      size_t challenge_size = (size_t)args[1];
+      uint8_t *signature = (uint8_t *)args[2];
+      args[0] =
+          mcu_attestation_sign__verified(challenge, challenge_size, signature);
+    } break;
+#endif  // USE_MCU_ATTESTATION
 
 #ifdef USE_TELEMETRY
     case SYSCALL_TELEMETRY_GET: {
@@ -612,13 +685,13 @@ __attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
       const uint8_t *data = (const uint8_t *)args[0];
       uint32_t offset = args[1];
       uint32_t len = args[2];
-      args[0] = translations_write(data, offset, len);
+      args[0] = translations_write__verified(data, offset, len);
     } break;
 
     case SYSCALL_TRANSLATIONS_READ: {
       uint32_t *len = (uint32_t *)args[0];
       uint32_t offset = args[1];
-      args[0] = (uint32_t)translations_read(len, offset);
+      args[0] = (uint32_t)translations_read__verified(len, offset);
     } break;
 
     case SYSCALL_TRANSLATIONS_ERASE: {
@@ -638,25 +711,28 @@ __attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
     case SYSCALL_RNG_FILL_BUFFER_STRONG: {
       void *buffer = (void *)args[0];
       size_t buffer_size = (size_t)args[1];
-      args[0] = rng_fill_buffer_strong__verified(buffer, buffer_size);
+      rng_fill_buffer_strong__verified(buffer, buffer_size);
     } break;
 
     case SYSCALL_FIRMWARE_GET_VENDOR: {
       char *buff = (char *)args[0];
       size_t buff_size = args[1];
-      args[0] = firmware_get_vendor__verified(buff, buff_size);
+      ts_t status = firmware_get_vendor__verified(buff, buff_size);
+      args[0] = ts_code(status);
     } break;
 
     case SYSCALL_FIRMWARE_HASH_START: {
       const uint8_t *challenge = (const uint8_t *)args[0];
       size_t challenge_len = args[1];
-      args[0] = firmware_hash_start__verified(challenge, challenge_len);
+      ts_t status = firmware_hash_start__verified(challenge, challenge_len);
+      args[0] = ts_code(status);
     } break;
 
     case SYSCALL_FIRMWARE_HASH_CONTINUE: {
-      uint8_t *hash = (uint8_t *)args[0];
-      size_t hash_len = args[1];
-      args[0] = firmware_hash_continue__verified(hash, hash_len);
+      firmware_hash_t *hash = (firmware_hash_t *)args[0];
+      int32_t *progress = (int32_t *)args[1];
+      ts_t status = firmware_hash_continue__verified(hash, progress);
+      args[0] = ts_code(status);
     } break;
 
 #ifdef USE_BLE
@@ -782,6 +858,29 @@ __attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
 
     case SYSCALL_NRF_REBOOT: {
       nrf_reboot();
+    } break;
+
+#endif
+
+#ifdef USE_NFC
+    case SYSCALL_NFC_START_DISCOVERY: {
+      args[0] = ts_code(nfc_start_discovery());
+    } break;
+    case SYSCALL_NFC_STOP_DISCOVERY: {
+      args[0] = ts_code(nfc_stop_discovery());
+    } break;
+    case SYSCALL_NFC_GET_EVENT: {
+      nfc_event_t *event = (nfc_event_t *)args[0];
+      args[0] = nfc_get_event__verified(event);
+    } break;
+    case SYSCALL_NFC_GET_DEVICE_INFO: {
+      nfc_dev_info_t *dev_info = (nfc_dev_info_t *)args[0];
+      args[0] = ts_code(nfc_get_device_info__verified(dev_info));
+    } break;
+    case SYSCALL_NFC_TRANSCEIVE: {
+      const nfc_apdu_message_t *cmd = (const nfc_apdu_message_t *)args[0];
+      nfc_apdu_message_t *resp = (nfc_apdu_message_t *)args[1];
+      args[0] = ts_code(nfc_transceive__verified(cmd, resp));
     } break;
 
 #endif
@@ -934,61 +1033,144 @@ __attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
       uint16_t *size = (uint16_t *)args[2];
       args[0] = tropic_data_read__verified(udata_slot, data, size);
     } break;
+
+    case SYSCALL_TROPIC_ENSURE_FW_UPDATED: {
+      args[0] = tropic_ensure_fw_updated__verified();
+    } break;
+
+    case SYSCALL_TROPIC_GET_UPDATE_STATE: {
+      args[0] = tropic_get_update_state__verified();
+    } break;
 #endif
 
 #ifdef USE_APP_LOADING
-    case SYSCALL_APP_TASK_SPAWN: {
-      const app_hash_t *hash = (const app_hash_t *)args[0];
+    case SYSCALL_APP_ROOT_UPDATE: {
+      const void *root_packet = (const void *)args[0];
+      size_t root_packet_size = (size_t)args[1];
+      app_root_state_t *state = (app_root_state_t *)args[2];
+      ts_t status =
+          app_root_update__verified(root_packet, root_packet_size, state);
+      args[0] = ts_code(status);
+    } break;
+
+    case SYSCALL_APP_ROOT_IS_LOADED: {
+      app_ring_t ring = (app_ring_t)args[0];
+      args[0] = (uint32_t)app_root_is_loaded(ring);
+    } break;
+
+    case SYSCALL_APP_ROOT_GET_TIMESTAMP: {
+      app_ring_t ring = (app_ring_t)args[0];
+      int64_t *timestamp = (int64_t *)args[1];
+      ts_t status = app_root_get_timestamp__verified(ring, timestamp);
+      args[0] = ts_code(status);
+    } break;
+
+    case SYSCALL_APP_ARENA_GET_INFO: {
+      app_arena_info_t *info = (app_arena_info_t *)args[0];
+      ts_t status = app_arena_get_info__verified(info);
+      args[0] = ts_code(status);
+    } break;
+
+    case SYSCALL_APP_ARENA_CLEAR_EVENT: {
+      ts_t status = app_arena_clear_event();
+      args[0] = ts_code(status);
+    } break;
+
+    case SYSCALL_APP_ARENA_CREATE_IMAGE: {
+      const void *header = (const void *)args[0];
+      size_t header_size = (size_t)args[1];
+      const sha256_digest_t *proof = (const sha256_digest_t *)args[2];
+      size_t proof_size = (size_t)args[3];
+      app_image_handle_t *handle = (app_image_handle_t *)args[4];
+      ts_t status = app_arena_create_image__verified(header, header_size, proof,
+                                                     proof_size, handle);
+      args[0] = ts_code(status);
+    } break;
+
+    case SYSCALL_APP_ARENA_NEXT_IMAGE: {
+      app_image_iter_t *state = (app_image_iter_t *)args[0];
+      app_image_handle_t *handle = (app_image_handle_t *)args[1];
+      ts_t status = app_arena_next_image__verified(state, handle);
+      args[0] = ts_code(status);
+    } break;
+
+    case SYSCALL_APP_IMAGE_GET_INFO: {
+      app_image_handle_t handle = (app_image_handle_t)args[0];
+      app_image_info_t *info = (app_image_info_t *)args[1];
+      ts_t status = app_image_get_info__verified(handle, info);
+      args[0] = ts_code(status);
+    } break;
+
+    case SYSCALL_APP_IMAGE_WRITE_CHUNK: {
+      app_image_handle_t handle = (app_image_handle_t)args[0];
+      const void *data = (const void *)args[1];
+      size_t size = (size_t)args[2];
+      sha256_digest_t *hash = (sha256_digest_t *)args[3];
+      ts_t status = app_image_write_chunk__verified(handle, data, size, hash);
+      args[0] = ts_code(status);
+    } break;
+
+    case SYSCALL_APP_IMAGE_DELETE: {
+      app_image_handle_t handle = (app_image_handle_t)args[0];
+      ts_t status = app_image_delete(handle);
+      args[0] = ts_code(status);
+    } break;
+
+    case SYSCALL_APP_IMAGE_RUN: {
+      app_image_handle_t handle = (app_image_handle_t)args[0];
       systask_id_t *task_id = (systask_id_t *)args[1];
-      ts_t status = app_task_spawn__verified(hash, task_id);
+      ts_t status = app_image_run__verified(handle, task_id);
       args[0] = ts_code(status);
     } break;
 
-    case SYSCALL_APP_TASK_IS_RUNNING: {
-      systask_id_t task_id = (systask_id_t)args[0];
-      args[0] = app_task_is_running(task_id);
+    case SYSCALL_APP_IMAGE_STOP: {
+      app_image_handle_t handle = (app_image_handle_t)args[0];
+      ts_t status = app_image_stop(handle);
+      args[0] = ts_code(status);
     } break;
 
-    case SYSCALL_APP_TASK_GET_PMINFO: {
-      systask_id_t task_id = (systask_id_t)args[0];
+    case SYSCALL_APP_IMAGE_GET_PMINFO: {
+      app_image_handle_t handle = (app_image_handle_t)args[0];
       systask_postmortem_t *pminfo = (systask_postmortem_t *)args[1];
-      ts_t status = app_task_get_pminfo__verified(task_id, pminfo);
+      ts_t status = app_image_get_pminfo__verified(handle, pminfo);
       args[0] = ts_code(status);
     } break;
-
-    case SYSCALL_APP_TASK_UNLOAD: {
-      systask_id_t task_id = (systask_id_t)args[0];
-      app_task_unload(task_id);
-    } break;
-
-    case SYSCALL_APP_CACHE_CREATE_IMAGE: {
-      const app_hash_t *hash = (const app_hash_t *)args[0];
-      size_t image_size = (size_t)args[1];
-      args[0] = (uintptr_t)app_cache_create_image__verified(hash, image_size);
-    } break;
-
-    case SYSCALL_APP_CACHE_WRITE_IMAGE: {
-      app_cache_handle_t handle = (app_cache_handle_t)args[0];
-      uintptr_t offset = (uintptr_t)args[1];
-      const void *data = (const void *)args[2];
-      size_t size = (size_t)args[3];
-      ts_t status = app_cache_write_image__verified(handle, offset, data, size);
-      args[0] = ts_code(status);
-    } break;
-
-    case SYSCALL_APP_CACHE_FINALIZE_IMAGE: {
-      app_cache_handle_t handle = (app_cache_handle_t)args[0];
-      bool accept = (bool)args[1];
-      ts_t status = app_cache_finalize_image(handle, accept);
-      args[0] = ts_code(status);
-    } break;
-
-#endif
+#endif  // USE_APP_LOADING
 
     default:
-      system_exit_fatal("Invalid syscall", __FILE__, __LINE__);
+      syscall_handler_limited(args, syscall, applet_ptr);
       break;
   }
+}
+
+__attribute((no_stack_protector)) void syscall_handler(uint32_t *args,
+                                                       uint32_t syscall,
+                                                       void *applet_ptr) {
+  applet_t *applet = (applet_t *)applet_ptr;
+
+  if (applet->privileges.unlimited_syscalls != sectrue) {
+    wait_random();  // FIH
+  }
+
+  applet_t *prev_context = syscall_get_context();
+  syscall_set_context(applet);
+
+  __COMPILER_BARRIER();  // FIH
+  if (applet->privileges.unlimited_syscalls == sectrue) {
+    syscall_handler_default(args, syscall, applet_ptr);
+
+    __COMPILER_BARRIER();  // FIH
+    if (applet->privileges.unlimited_syscalls != sectrue) {
+      // We should never reach this point
+      reboot_device();
+      return;
+    }
+  } else {
+    syscall_handler_limited(args, syscall, applet_ptr);
+  }
+
+  // FIH: Clears (or restores) the current applet context
+  syscall_set_context(prev_context);
 }
 
 #endif  // KERNEL

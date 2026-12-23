@@ -43,9 +43,6 @@
 #if USE_KECCAK
 #include "ed25519-donna/ed25519-keccak.h"
 #endif
-#if USE_NEM
-#include "nem.h"
-#endif
 #include "memzero.h"
 
 const curve_info ed25519_info = {
@@ -86,6 +83,39 @@ const curve_info curve25519_info = {
     .hasher_script = HASHER_SHA2,
 };
 
+bool hdnode_validate_private_key(const curve_info *curve,
+                                 const uint8_t private_key[32]) {
+  if (curve->params == NULL) {
+    // ed25519 and curve25519 accept any 32-byte string as a private key
+    return true;
+  }
+  bool valid = true;
+  bignum256 a = {0};
+  bn_read_be(private_key, &a);
+  if (bn_is_zero(&a)) {  // == 0
+    valid = false;
+  } else if (!bn_is_less(&a, &curve->params->order)) {  // >= order
+    valid = false;
+  }
+  memzero(&a, sizeof(a));
+  return valid;
+}
+
+bool hdnode_validate_public_key(const curve_info *curve,
+                                const uint8_t public_key[33]) {
+  if (curve->params == NULL) {
+    // SLIP-10 prefixes ed25519 and curve25519 node public keys with 0x00
+    return public_key[0] == 0x00;
+  }
+  curve_point point = {0};
+  // only the compressed form fits in the 33 bytes the caller provides,
+  // ecdsa_read_pubkey() would read the 0x04 form past their end
+  bool valid = (public_key[0] == 0x02 || public_key[0] == 0x03) &&
+               ecdsa_read_pubkey(curve->params, public_key, &point);
+  memzero(&point, sizeof(point));
+  return valid;
+}
+
 int hdnode_from_xpub(uint32_t depth, uint32_t child_num,
                      const uint8_t *chain_code, const uint8_t *public_key,
                      const char *curve, HDNode *out) {
@@ -93,7 +123,10 @@ int hdnode_from_xpub(uint32_t depth, uint32_t child_num,
   if (info == 0) {
     return 0;
   }
-  if (public_key[0] != 0x02 && public_key[0] != 0x03) {  // invalid pubkey
+  if (info->params == NULL) {  // ecdsa curves only
+    return 0;
+  }
+  if (!hdnode_validate_public_key(info, public_key)) {
     return 0;
   }
   out->curve = info;
@@ -110,24 +143,11 @@ int hdnode_from_xpub(uint32_t depth, uint32_t child_num,
 int hdnode_from_xprv(uint32_t depth, uint32_t child_num,
                      const uint8_t *chain_code, const uint8_t *private_key,
                      const char *curve, HDNode *out) {
-  bool failed = false;
   const curve_info *info = get_curve_by_name(curve);
   if (info == 0) {
-    failed = true;
-  } else if (info->params) {
-    bignum256 a = {0};
-    bn_read_be(private_key, &a);
-    if (bn_is_zero(&a)) {  // == 0
-      failed = true;
-    } else {
-      if (!bn_is_less(&a, &info->params->order)) {  // >= order
-        failed = true;
-      }
-    }
-    memzero(&a, sizeof(a));
+    return 0;
   }
-
-  if (failed) {
+  if (!hdnode_validate_private_key(info, private_key)) {
     return 0;
   }
 
@@ -142,7 +162,7 @@ int hdnode_from_xprv(uint32_t depth, uint32_t child_num,
   return 1;
 }
 
-int hdnode_from_seed(const uint8_t *seed, int seed_len, const char *curve,
+int hdnode_from_seed(const uint8_t *seed, size_t seed_len, const char *curve,
                      HDNode *out) {
   LOCAL_CONFIDENTIAL uint8_t I[32 + 32];
   memzero(out, sizeof(HDNode));
@@ -158,20 +178,11 @@ int hdnode_from_seed(const uint8_t *seed, int seed_len, const char *curve,
   hmac_sha512_Update(&ctx, seed, seed_len);
   hmac_sha512_Final(&ctx, I);
 
-  if (out->curve->params) {
-    bignum256 a = {0};
-    while (true) {
-      bn_read_be(I, &a);
-      if (!bn_is_zero(&a)                                   // != 0
-          && bn_is_less(&a, &out->curve->params->order)) {  // < order
-        break;
-      }
-      hmac_sha512_Init(&ctx, (const uint8_t *)out->curve->bip32_name,
-                       strlen(out->curve->bip32_name));
-      hmac_sha512_Update(&ctx, I, sizeof(I));
-      hmac_sha512_Final(&ctx, I);
-    }
-    memzero(&a, sizeof(a));
+  while (!hdnode_validate_private_key(out->curve, I)) {
+    hmac_sha512_Init(&ctx, (const uint8_t *)out->curve->bip32_name,
+                     strlen(out->curve->bip32_name));
+    hmac_sha512_Update(&ctx, I, sizeof(I));
+    hmac_sha512_Final(&ctx, I);
   }
   memcpy(out->private_key, I, 32);
   memcpy(out->chain_code, I + 32, 32);
@@ -339,7 +350,7 @@ int hdnode_public_ckd(HDNode *inout, uint32_t i) {
 #if USE_BIP32_CACHE
 static bool private_ckd_cache_root_set = false;
 static CONFIDENTIAL HDNode private_ckd_cache_root;
-static int private_ckd_cache_index = 0;
+static size_t private_ckd_cache_index = 0;
 
 static CONFIDENTIAL struct {
   bool set;
@@ -436,7 +447,7 @@ int hdnode_get_address_raw(HDNode *node, uint32_t version, uint8_t *addr_raw) {
 }
 
 int hdnode_get_address(HDNode *node, uint32_t version, char *addr,
-                       int addrsize) {
+                       size_t addrsize) {
   if (hdnode_fill_public_key(node) != 0) {
     return 1;
   }
@@ -509,112 +520,6 @@ int hdnode_get_ethereum_pubkeyhash(const HDNode *node, uint8_t *pubkeyhash) {
 }
 #endif
 
-#if USE_NEM
-int hdnode_get_nem_address(HDNode *node, uint8_t version, char *address) {
-  if (node->curve != &ed25519_keccak_info) {
-    return 0;
-  }
-
-  if (hdnode_fill_public_key(node) != 0) {
-    return 0;
-  }
-
-  return nem_get_address(&node->public_key[1], version, address);
-}
-
-int hdnode_get_nem_shared_key(const HDNode *node,
-                              const ed25519_public_key peer_public_key,
-                              const uint8_t *salt, ed25519_public_key mul,
-                              uint8_t *shared_key) {
-  if (node->curve != &ed25519_keccak_info) {
-    return 0;
-  }
-
-  // sizeof(ed25519_public_key) == SHA3_256_DIGEST_LENGTH
-  if (mul == NULL) mul = shared_key;
-
-  if (ed25519_scalarmult_keccak(mul, node->private_key, peer_public_key)) {
-    return 0;
-  }
-
-  for (size_t i = 0; i < 32; i++) {
-    shared_key[i] = mul[i] ^ salt[i];
-  }
-
-  keccak_256(shared_key, 32, shared_key);
-  return 1;
-}
-
-int hdnode_nem_encrypt(const HDNode *node, const ed25519_public_key public_key,
-                       const uint8_t *iv_immut, const uint8_t *salt,
-                       const uint8_t *payload, size_t size, uint8_t *buffer) {
-  uint8_t last_block[AES_BLOCK_SIZE] = {0};
-  uint8_t remainder = size % AES_BLOCK_SIZE;
-
-  // Round down to last whole block
-  size -= remainder;
-  // Copy old last block
-  memcpy(last_block, &payload[size], remainder);
-  // Pad new last block with number of missing bytes
-  memset(&last_block[remainder], AES_BLOCK_SIZE - remainder,
-         AES_BLOCK_SIZE - remainder);
-
-  // the IV gets mutated, so we make a copy not to touch the original
-  uint8_t iv[AES_BLOCK_SIZE] = {0};
-  memcpy(iv, iv_immut, AES_BLOCK_SIZE);
-
-  uint8_t shared_key[SHA3_256_DIGEST_LENGTH] = {0};
-  if (!hdnode_get_nem_shared_key(node, public_key, salt, NULL, shared_key)) {
-    return 0;
-  }
-
-  aes_encrypt_ctx ctx = {0};
-
-  int ret = aes_encrypt_key256(shared_key, &ctx);
-  memzero(shared_key, sizeof(shared_key));
-
-  if (ret != EXIT_SUCCESS) {
-    return 0;
-  }
-
-  if (aes_cbc_encrypt(payload, buffer, size, iv, &ctx) != EXIT_SUCCESS) {
-    return 0;
-  }
-
-  if (aes_cbc_encrypt(last_block, &buffer[size], sizeof(last_block), iv,
-                      &ctx) != EXIT_SUCCESS) {
-    return 0;
-  }
-
-  return 1;
-}
-
-int hdnode_nem_decrypt(const HDNode *node, const ed25519_public_key public_key,
-                       uint8_t *iv, const uint8_t *salt, const uint8_t *payload,
-                       size_t size, uint8_t *buffer) {
-  uint8_t shared_key[SHA3_256_DIGEST_LENGTH] = {0};
-
-  if (!hdnode_get_nem_shared_key(node, public_key, salt, NULL, shared_key)) {
-    return 0;
-  }
-
-  aes_decrypt_ctx ctx = {0};
-
-  int ret = aes_decrypt_key256(shared_key, &ctx);
-  memzero(shared_key, sizeof(shared_key));
-
-  if (ret != EXIT_SUCCESS) {
-    return 0;
-  }
-
-  if (aes_cbc_decrypt(payload, buffer, size, iv, &ctx) != EXIT_SUCCESS) {
-    return 0;
-  }
-
-  return 1;
-}
-#endif
-
 // msg is a data to be signed
 // msg_len is the message length
 int hdnode_sign(HDNode *node, const uint8_t *msg, uint32_t msg_len,
@@ -655,7 +560,7 @@ int hdnode_sign_digest(HDNode *node, const uint8_t *digest, uint8_t *sig,
 }
 
 int hdnode_get_shared_key(const HDNode *node, const uint8_t *peer_public_key,
-                          uint8_t *session_key, int *result_size) {
+                          uint8_t *session_key, size_t *result_size) {
   // Use elliptic curve Diffie-Helman to compute shared session key
   if (node->curve->params) {
     if (ecdh_multiply(node->curve->params, node->private_key, peer_public_key,
@@ -681,9 +586,9 @@ int hdnode_get_shared_key(const HDNode *node, const uint8_t *peer_public_key,
   }
 }
 
-static int hdnode_serialize(const HDNode *node, uint32_t fingerprint,
-                            uint32_t version, bool use_private, char *str,
-                            int strsize) {
+static size_t hdnode_serialize(const HDNode *node, uint32_t fingerprint,
+                               uint32_t version, bool use_private, char *str,
+                               size_t strsize) {
   uint8_t node_data[78] = {0};
   write_be(node_data, version);
   node_data[4] = node->depth;
@@ -696,23 +601,22 @@ static int hdnode_serialize(const HDNode *node, uint32_t fingerprint,
   } else {
     memcpy(node_data + 45, node->public_key, 33);
   }
-  int ret = base58_encode_check(node_data, sizeof(node_data),
-                                node->curve->hasher_base58, str, strsize);
+  size_t ret = base58_encode_check(node_data, sizeof(node_data),
+                                   node->curve->hasher_base58, str, strsize);
   memzero(node_data, sizeof(node_data));
   return ret;
 }
 
-int hdnode_serialize_public(const HDNode *node, uint32_t fingerprint,
-                            uint32_t version, char *str, int strsize) {
+size_t hdnode_serialize_public(const HDNode *node, uint32_t fingerprint,
+                               uint32_t version, char *str, size_t strsize) {
   return hdnode_serialize(node, fingerprint, version, false, str, strsize);
 }
 
-int hdnode_serialize_private(const HDNode *node, uint32_t fingerprint,
-                             uint32_t version, char *str, int strsize) {
+size_t hdnode_serialize_private(const HDNode *node, uint32_t fingerprint,
+                                uint32_t version, char *str, size_t strsize) {
   return hdnode_serialize(node, fingerprint, version, true, str, strsize);
 }
 
-// check for validity of curve point in case of public data not performed
 static int hdnode_deserialize(const char *str, uint32_t version,
                               bool use_private, const char *curve, HDNode *node,
                               uint32_t *fingerprint) {
@@ -720,6 +624,10 @@ static int hdnode_deserialize(const char *str, uint32_t version,
   uint8_t node_data[78] = {0};
   memzero(node, sizeof(HDNode));
   node->curve = get_curve_by_name(curve);
+  if (node->curve == NULL) {
+    ret = -4;  // invalid curve
+    goto cleanup;
+  }
   if (base58_decode_check(str, node->curve->hasher_base58, node_data,
                           sizeof(node_data)) != sizeof(node_data)) {
     ret = -1;
@@ -736,10 +644,18 @@ static int hdnode_deserialize(const char *str, uint32_t version,
       ret = -2;
       goto cleanup;
     }
+    if (!hdnode_validate_private_key(node->curve, node_data + 46)) {
+      ret = -5;  // invalid key
+      goto cleanup;
+    }
     memcpy(node->private_key, node_data + 46, 32);
     memzero(node->public_key, sizeof(node->public_key));
     node->is_public_key_set = false;
   } else {
+    if (!hdnode_validate_public_key(node->curve, node_data + 45)) {
+      ret = -5;  // invalid key
+      goto cleanup;
+    }
     memzero(node->private_key, sizeof(node->private_key));
     memcpy(node->public_key, node_data + 45, 33);
     node->is_public_key_set = true;
@@ -777,12 +693,6 @@ const curve_info *get_curve_by_name(const char *curve_name) {
   }
   if (strcmp(curve_name, SECP256K1_DECRED_NAME) == 0) {
     return &secp256k1_decred_info;
-  }
-  if (strcmp(curve_name, SECP256K1_GROESTL_NAME) == 0) {
-    return &secp256k1_groestl_info;
-  }
-  if (strcmp(curve_name, SECP256K1_SMART_NAME) == 0) {
-    return &secp256k1_smart_info;
   }
   if (strcmp(curve_name, NIST256P1_NAME) == 0) {
     return &nist256p1_info;

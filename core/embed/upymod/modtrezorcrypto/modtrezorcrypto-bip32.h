@@ -19,16 +19,13 @@
 
 #include "py/objstr.h"
 
-#include "embed/upymod/trezorobj.h"
+#include "../trezorobj.h"
 #include "hdnode.h"
 
 #include "bip32.h"
 #include "bip39.h"
 #include "curves.h"
 #include "memzero.h"
-#if !BITCOIN_ONLY
-#include "nem.h"
-#endif
 
 /// package: trezorcrypto.bip32
 
@@ -49,10 +46,10 @@
 /// ) -> None:
 ///     """
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_make_new(const mp_obj_type_t *type,
+static mp_obj_t mod_trezorcrypto_HDNode_make_new(const mp_obj_type_t *type,
                                                  size_t n_args, size_t n_kw,
                                                  const mp_obj_t *args) {
-  STATIC const mp_arg_t allowed_args[] = {
+  static const mp_arg_t allowed_args[] = {
       {MP_QSTR_depth,
        MP_ARG_REQUIRED | MP_ARG_KW_ONLY | MP_ARG_OBJ,
        {.u_obj = mp_const_none}},
@@ -114,9 +111,16 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_make_new(const mp_obj_type_t *type,
   if (NULL == curve) {
     mp_raise_ValueError(MP_ERROR_TEXT("curve_name is invalid"));
   }
+  if (32 == private_key.len &&
+      !hdnode_validate_private_key(curve, private_key.buf)) {
+    mp_raise_ValueError(MP_ERROR_TEXT("private_key is invalid"));
+  }
+  if (33 == public_key.len &&
+      !hdnode_validate_public_key(curve, public_key.buf)) {
+    mp_raise_ValueError(MP_ERROR_TEXT("public_key is invalid"));
+  }
 
-  mp_obj_HDNode_t *o = m_new_obj_with_finaliser(mp_obj_HDNode_t);
-  o->base.type = type;
+  mp_obj_HDNode_t *o = mp_obj_malloc_with_finaliser(mp_obj_HDNode_t, type);
   o->fingerprint = fingerprint;
   o->hdnode.depth = depth;
   o->hdnode.child_num = child_num;
@@ -146,7 +150,7 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_make_new(const mp_obj_type_t *type,
 ///     """
 ///     Derive a BIP0032 child node in place.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_derive(size_t n_args,
+static mp_obj_t mod_trezorcrypto_HDNode_derive(size_t n_args,
                                                const mp_obj_t *args) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(args[0]);
   uint32_t i = trezor_obj_get_uint(args[1]);
@@ -177,7 +181,7 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_derive(size_t n_args,
 
   return mp_const_none;
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_trezorcrypto_HDNode_derive_obj,
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_trezorcrypto_HDNode_derive_obj,
                                            2, 3,
                                            mod_trezorcrypto_HDNode_derive);
 
@@ -186,7 +190,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_trezorcrypto_HDNode_derive_obj,
 ///     Go through a list of indexes and iteratively derive a child node in
 ///     place.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_derive_path(mp_obj_t self,
+static mp_obj_t mod_trezorcrypto_HDNode_derive_path(mp_obj_t self,
                                                     mp_obj_t path) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
 
@@ -213,14 +217,14 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_derive_path(mp_obj_t self,
 
   return mp_const_none;
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_HDNode_derive_path_obj,
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_HDNode_derive_path_obj,
                                  mod_trezorcrypto_HDNode_derive_path);
 
 /// def serialize_public(self, version: int) -> str:
 ///     """
 ///     Serialize the public info from HD node to base58 string.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_serialize_public(mp_obj_t self,
+static mp_obj_t mod_trezorcrypto_HDNode_serialize_public(mp_obj_t self,
                                                          mp_obj_t version) {
   uint32_t ver = trezor_obj_get_uint(version);
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
@@ -230,120 +234,120 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_serialize_public(mp_obj_t self,
 
   vstr_t xpub = {0};
   vstr_init_len(&xpub, XPUB_MAXLEN);
-  int written = hdnode_serialize_public(&o->hdnode, o->fingerprint, ver,
-                                        xpub.buf, xpub.alloc);
-  if (written <= 0) {
+  size_t written = hdnode_serialize_public(&o->hdnode, o->fingerprint, ver,
+                                           xpub.buf, xpub.alloc);
+  if (written == 0) {
     vstr_clear(&xpub);
     mp_raise_ValueError(MP_ERROR_TEXT("Failed to serialize"));
   }
   // written includes NULL at the end of the string
   xpub.len = written - 1;
-  return mp_obj_new_str_from_vstr(&mp_type_str, &xpub);
+  return mp_obj_new_str_from_vstr(&xpub);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_HDNode_serialize_public_obj,
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_HDNode_serialize_public_obj,
                                  mod_trezorcrypto_HDNode_serialize_public);
 
 /// def clone(self) -> HDNode:
 ///     """
 ///     Returns a copy of the HD node.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_clone(mp_obj_t self) {
+static mp_obj_t mod_trezorcrypto_HDNode_clone(mp_obj_t self) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
-  mp_obj_HDNode_t *copy = m_new_obj_with_finaliser(mp_obj_HDNode_t);
-  copy->base.type = &mod_trezorcrypto_HDNode_type;
+  mp_obj_HDNode_t *copy = mp_obj_malloc_with_finaliser(
+      mp_obj_HDNode_t, &mod_trezorcrypto_HDNode_type);
   copy->hdnode = o->hdnode;
   copy->fingerprint = o->fingerprint;
   return MP_OBJ_FROM_PTR(copy);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_clone_obj,
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_clone_obj,
                                  mod_trezorcrypto_HDNode_clone);
 
 /// def depth(self) -> int:
 ///     """
 ///     Returns a depth of the HD node.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_depth(mp_obj_t self) {
+static mp_obj_t mod_trezorcrypto_HDNode_depth(mp_obj_t self) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
   return mp_obj_new_int_from_uint(o->hdnode.depth);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_depth_obj,
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_depth_obj,
                                  mod_trezorcrypto_HDNode_depth);
 
 /// def fingerprint(self) -> int:
 ///     """
 ///     Returns a fingerprint of the HD node (hash of the parent public key).
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_fingerprint(mp_obj_t self) {
+static mp_obj_t mod_trezorcrypto_HDNode_fingerprint(mp_obj_t self) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
   return mp_obj_new_int_from_uint(o->fingerprint);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_fingerprint_obj,
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_fingerprint_obj,
                                  mod_trezorcrypto_HDNode_fingerprint);
 
 /// def child_num(self) -> int:
 ///     """
 ///     Returns a child index of the HD node.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_child_num(mp_obj_t self) {
+static mp_obj_t mod_trezorcrypto_HDNode_child_num(mp_obj_t self) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
   return mp_obj_new_int_from_uint(o->hdnode.child_num);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_child_num_obj,
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_child_num_obj,
                                  mod_trezorcrypto_HDNode_child_num);
 
 /// def chain_code(self) -> bytes:
 ///     """
 ///     Returns a chain code of the HD node.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_chain_code(mp_obj_t self) {
+static mp_obj_t mod_trezorcrypto_HDNode_chain_code(mp_obj_t self) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
   return mp_obj_new_bytes(o->hdnode.chain_code, sizeof(o->hdnode.chain_code));
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_chain_code_obj,
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_chain_code_obj,
                                  mod_trezorcrypto_HDNode_chain_code);
 
 /// def private_key(self) -> bytes:
 ///     """
 ///     Returns a private key of the HD node.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_private_key(mp_obj_t self) {
+static mp_obj_t mod_trezorcrypto_HDNode_private_key(mp_obj_t self) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
   return mp_obj_new_bytes(o->hdnode.private_key, sizeof(o->hdnode.private_key));
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_private_key_obj,
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_private_key_obj,
                                  mod_trezorcrypto_HDNode_private_key);
 
 /// def private_key_ext(self) -> bytes:
 ///     """
 ///     Returns a private key extension of the HD node.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_private_key_ext(mp_obj_t self) {
+static mp_obj_t mod_trezorcrypto_HDNode_private_key_ext(mp_obj_t self) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
   return mp_obj_new_bytes(o->hdnode.private_key_extension,
                           sizeof(o->hdnode.private_key_extension));
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_private_key_ext_obj,
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_private_key_ext_obj,
                                  mod_trezorcrypto_HDNode_private_key_ext);
 
 /// def public_key(self) -> bytes:
 ///     """
 ///     Returns a public key of the HD node.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_public_key(mp_obj_t self) {
+static mp_obj_t mod_trezorcrypto_HDNode_public_key(mp_obj_t self) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
   if (hdnode_fill_public_key(&o->hdnode) != 0) {
     mp_raise_ValueError(MP_ERROR_TEXT("Invalid private key"));
   }
   return mp_obj_new_bytes(o->hdnode.public_key, sizeof(o->hdnode.public_key));
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_public_key_obj,
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode_public_key_obj,
                                  mod_trezorcrypto_HDNode_public_key);
 
 /// def address(self, version: int) -> str:
 ///     """
 ///     Compute a base58-encoded address string from the HD node.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_address(mp_obj_t self,
+static mp_obj_t mod_trezorcrypto_HDNode_address(mp_obj_t self,
                                                 mp_obj_t version) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
 
@@ -355,101 +359,26 @@ STATIC mp_obj_t mod_trezorcrypto_HDNode_address(mp_obj_t self,
     mp_raise_ValueError(MP_ERROR_TEXT("Failed to get address"));
   }
   address.len = strlen(address.buf);
-  return mp_obj_new_str_from_vstr(&mp_type_str, &address);
+  return mp_obj_new_str_from_vstr(&address);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_HDNode_address_obj,
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_HDNode_address_obj,
                                  mod_trezorcrypto_HDNode_address);
 
 #if !BITCOIN_ONLY
-
-#if USE_NEM
-/// def nem_address(self, network: int) -> str:
-///     """
-///     Compute a NEM address string from the HD node.
-///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_nem_address(mp_obj_t self,
-                                                    mp_obj_t network) {
-  mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
-
-  uint8_t n = trezor_obj_get_uint8(network);
-
-  vstr_t address = {0};
-  vstr_init_len(&address, NEM_ADDRESS_SIZE);
-  if (!hdnode_get_nem_address(&o->hdnode, n, address.buf)) {
-    vstr_clear(&address);
-    mp_raise_ValueError(MP_ERROR_TEXT("Failed to compute a NEM address"));
-  }
-  address.len = strlen(address.buf);
-  return mp_obj_new_str_from_vstr(&mp_type_str, &address);
-}
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_HDNode_nem_address_obj,
-                                 mod_trezorcrypto_HDNode_nem_address);
-
-/// def nem_encrypt(
-///     self,
-///     transfer_public_key: AnyBytes,
-///     iv: AnyBytes,
-///     salt: AnyBytes,
-///     payload: AnyBytes,
-/// ) -> bytes:
-///     """
-///     Encrypts payload using the transfer's public key
-///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_nem_encrypt(size_t n_args,
-                                                    const mp_obj_t *args) {
-  mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(args[0]);
-
-  mp_buffer_info_t transfer_pk = {0};
-  mp_get_buffer_raise(args[1], &transfer_pk, MP_BUFFER_READ);
-  if (transfer_pk.len != 32) {
-    mp_raise_ValueError(
-        MP_ERROR_TEXT("transfer_public_key has invalid length"));
-  }
-
-  mp_buffer_info_t iv = {0};
-  mp_get_buffer_raise(args[2], &iv, MP_BUFFER_READ);
-  if (iv.len != 16) {
-    mp_raise_ValueError(MP_ERROR_TEXT("iv has invalid length"));
-  }
-  mp_buffer_info_t salt = {0};
-  mp_get_buffer_raise(args[3], &salt, MP_BUFFER_READ);
-  if (salt.len != NEM_SALT_SIZE) {
-    mp_raise_ValueError(MP_ERROR_TEXT("salt has invalid length"));
-  }
-  mp_buffer_info_t payload = {0};
-  mp_get_buffer_raise(args[4], &payload, MP_BUFFER_READ);
-  if (payload.len == 0) {
-    mp_raise_ValueError(MP_ERROR_TEXT("payload is empty"));
-  }
-
-  vstr_t vstr = {0};
-  vstr_init_len(&vstr, NEM_ENCRYPTED_SIZE(payload.len));
-  if (!hdnode_nem_encrypt(
-          &o->hdnode, *(const ed25519_public_key *)transfer_pk.buf, iv.buf,
-          salt.buf, payload.buf, payload.len, (uint8_t *)vstr.buf)) {
-    mp_raise_ValueError(MP_ERROR_TEXT("HDNode nem encrypt failed"));
-  }
-  return mp_obj_new_str_from_vstr(&mp_type_bytes, &vstr);
-}
-STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(
-    mod_trezorcrypto_HDNode_nem_encrypt_obj, 5, 5,
-    mod_trezorcrypto_HDNode_nem_encrypt);
-
-#endif
 
 /// def ethereum_pubkeyhash(self) -> bytes:
 ///     """
 ///     Compute an Ethereum pubkeyhash (aka address) from the HD node.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode_ethereum_pubkeyhash(mp_obj_t self) {
+static mp_obj_t mod_trezorcrypto_HDNode_ethereum_pubkeyhash(mp_obj_t self) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
 
   vstr_t pkh = {0};
   vstr_init_len(&pkh, 20);
   hdnode_get_ethereum_pubkeyhash(&o->hdnode, (uint8_t *)pkh.buf);
-  return mp_obj_new_str_from_vstr(&mp_type_bytes, &pkh);
+  return mp_obj_new_bytes_from_vstr(&pkh);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(
+static MP_DEFINE_CONST_FUN_OBJ_1(
     mod_trezorcrypto_HDNode_ethereum_pubkeyhash_obj,
     mod_trezorcrypto_HDNode_ethereum_pubkeyhash);
 
@@ -459,16 +388,16 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(
 ///     """
 ///     Cleans up sensitive memory.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_HDNode___del__(mp_obj_t self) {
+static mp_obj_t mod_trezorcrypto_HDNode___del__(mp_obj_t self) {
   mp_obj_HDNode_t *o = MP_OBJ_TO_PTR(self);
   o->fingerprint = 0;
   memzero(&o->hdnode, sizeof(o->hdnode));
   return mp_const_none;
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode___del___obj,
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_trezorcrypto_HDNode___del___obj,
                                  mod_trezorcrypto_HDNode___del__);
 
-STATIC const mp_rom_map_elem_t mod_trezorcrypto_HDNode_locals_dict_table[] = {
+static const mp_rom_map_elem_t mod_trezorcrypto_HDNode_locals_dict_table[] = {
     {MP_ROM_QSTR(MP_QSTR___del__),
      MP_ROM_PTR(&mod_trezorcrypto_HDNode___del___obj)},
     {MP_ROM_QSTR(MP_QSTR_derive),
@@ -496,25 +425,19 @@ STATIC const mp_rom_map_elem_t mod_trezorcrypto_HDNode_locals_dict_table[] = {
     {MP_ROM_QSTR(MP_QSTR_address),
      MP_ROM_PTR(&mod_trezorcrypto_HDNode_address_obj)},
 #if !BITCOIN_ONLY
-#if USE_NEM
-    {MP_ROM_QSTR(MP_QSTR_nem_address),
-     MP_ROM_PTR(&mod_trezorcrypto_HDNode_nem_address_obj)},
-    {MP_ROM_QSTR(MP_QSTR_nem_encrypt),
-     MP_ROM_PTR(&mod_trezorcrypto_HDNode_nem_encrypt_obj)},
-#endif
     {MP_ROM_QSTR(MP_QSTR_ethereum_pubkeyhash),
      MP_ROM_PTR(&mod_trezorcrypto_HDNode_ethereum_pubkeyhash_obj)},
 #endif
 };
-STATIC MP_DEFINE_CONST_DICT(mod_trezorcrypto_HDNode_locals_dict,
+static MP_DEFINE_CONST_DICT(mod_trezorcrypto_HDNode_locals_dict,
                             mod_trezorcrypto_HDNode_locals_dict_table);
 
-const mp_obj_type_t mod_trezorcrypto_HDNode_type = {
-    {&mp_type_type},
-    .name = MP_QSTR_HDNode,
-    .make_new = mod_trezorcrypto_HDNode_make_new,
-    .locals_dict = (void *)&mod_trezorcrypto_HDNode_locals_dict,
-};
+// clang-format off
+MP_DEFINE_CONST_OBJ_TYPE(mod_trezorcrypto_HDNode_type,
+  MP_QSTR_HDNode, MP_TYPE_FLAG_NONE,
+  make_new, mod_trezorcrypto_HDNode_make_new,
+  locals_dict, &mod_trezorcrypto_HDNode_locals_dict);
+// clang-format on
 
 /// mock:global
 
@@ -522,7 +445,7 @@ const mp_obj_type_t mod_trezorcrypto_HDNode_type = {
 ///     """
 ///     Construct a BIP0032 HD node from a BIP0039 seed value.
 ///     """
-STATIC mp_obj_t mod_trezorcrypto_bip32_from_seed(mp_obj_t seed,
+static mp_obj_t mod_trezorcrypto_bip32_from_seed(mp_obj_t seed,
                                                  mp_obj_t curve_name) {
   mp_buffer_info_t seedb = {0};
   mp_get_buffer_raise(seed, &seedb, MP_BUFFER_READ);
@@ -535,32 +458,35 @@ STATIC mp_obj_t mod_trezorcrypto_bip32_from_seed(mp_obj_t seed,
     mp_raise_ValueError(MP_ERROR_TEXT("Invalid curve name"));
   }
 
+  mp_obj_HDNode_t *o = mp_obj_malloc_with_finaliser(
+      mp_obj_HDNode_t, &mod_trezorcrypto_HDNode_type);
   HDNode hdnode = {0};
   int res = hdnode_from_seed(seedb.buf, seedb.len, curveb.buf, &hdnode);
 
   if (!res) {
+    memzero(&hdnode, sizeof(hdnode));
+    m_del_obj(mp_obj_HDNode_t, o);
     mp_raise_ValueError(MP_ERROR_TEXT("Failed to derive the root node"));
   }
 
-  mp_obj_HDNode_t *o = m_new_obj_with_finaliser(mp_obj_HDNode_t);
-  o->base.type = &mod_trezorcrypto_HDNode_type;
   o->hdnode = hdnode;
+  memzero(&hdnode, sizeof(hdnode));
   o->fingerprint = 0;
   return MP_OBJ_FROM_PTR(o);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_bip32_from_seed_obj,
+static MP_DEFINE_CONST_FUN_OBJ_2(mod_trezorcrypto_bip32_from_seed_obj,
                                  mod_trezorcrypto_bip32_from_seed);
 
-STATIC const mp_rom_map_elem_t mod_trezorcrypto_bip32_globals_table[] = {
+static const mp_rom_map_elem_t mod_trezorcrypto_bip32_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_bip32)},
     {MP_ROM_QSTR(MP_QSTR_HDNode), MP_ROM_PTR(&mod_trezorcrypto_HDNode_type)},
     {MP_ROM_QSTR(MP_QSTR_from_seed),
      MP_ROM_PTR(&mod_trezorcrypto_bip32_from_seed_obj)},
 };
-STATIC MP_DEFINE_CONST_DICT(mod_trezorcrypto_bip32_globals,
+static MP_DEFINE_CONST_DICT(mod_trezorcrypto_bip32_globals,
                             mod_trezorcrypto_bip32_globals_table);
 
-STATIC const mp_obj_module_t mod_trezorcrypto_bip32_module = {
+static const mp_obj_module_t mod_trezorcrypto_bip32_module = {
     .base = {&mp_type_module},
     .globals = (mp_obj_dict_t *)&mod_trezorcrypto_bip32_globals,
 };

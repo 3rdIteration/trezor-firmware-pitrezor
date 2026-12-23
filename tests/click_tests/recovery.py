@@ -1,8 +1,25 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 from typing import TYPE_CHECKING
 
 from trezorlib.debuglink import LayoutType
+from trezorlib.testing import translations as TR
 
-from .. import translations as TR
+from ..recovery_helpers import navigate_to_keyboard
 from .common import go_next
 
 if TYPE_CHECKING:
@@ -54,7 +71,9 @@ def enter_word(
         raise ValueError("Unknown model")
 
 
-def confirm_recovery(debug: "DebugLink", title: str = "recovery__title") -> None:
+def confirm_recovery(
+    debug: "DebugLink", title: str = "recovery__title_recover"
+) -> None:
     expected_title = TR.translate(title)
     # exlicitly wait, in case the recovery was started asynchronously (e.g. using BackgroundDeviceHandler)
     layout = debug.synchronize_at(expected_title)
@@ -144,21 +163,16 @@ def select_number_of_words(
         if debug.layout_type is LayoutType.Caesar:
             assert TR.recovery__enter_backup in layout.text_content()
         else:
-            assert (
-                TR.recovery__only_first_n_letters in layout.text_content()
-                or TR.recovery__enter_each_word in layout.text_content()
-            )
+            assert TR.recovery__enter_each_word in layout.text_content()
     elif num_of_words in (20, 33):
         assert (
             TR.recovery__enter_backup in layout.text_content()
             or TR.recovery__enter_any_share in layout.text_content()
-            or TR.recovery__only_first_n_letters in layout.text_content()
             or TR.recovery__enter_each_word in layout.text_content()
         )
     else:  # BIP-39
         assert (
             TR.recovery__enter_backup in layout.text_content()
-            or TR.recovery__only_first_n_letters in layout.text_content()
             or TR.recovery__enter_each_word in layout.text_content()
         )
 
@@ -178,7 +192,7 @@ def enter_share(
     debug: "DebugLink",
     share: str,
     is_first: bool = True,
-    before_title: str = "recovery__title_recover",
+    before_title: str = "recovery__title",
 ) -> "LayoutContent":
     if debug.layout_type is LayoutType.Bolt:
         assert TR.translate(before_title) in debug.read_layout().title()
@@ -194,8 +208,7 @@ def enter_share(
         debug.swipe_up()
         layout = debug.read_layout()
     elif debug.layout_type is LayoutType.Eckhart:
-        debug.click(debug.screen_buttons.ok())
-        layout = debug.read_layout()
+        layout = navigate_to_keyboard(debug)
     else:
         raise ValueError("Unknown model")
 
@@ -211,7 +224,7 @@ def check_share_success(
     debug: "DebugLink",
     index: int,
     shares: list[str],
-    enter_share_before_title: str = "recovery__title_recover",
+    enter_share_before_title: str = "recovery__title",
 ) -> None:
     # FIXME: when ui-t3t1 done for shamir, we want to check the template below
     if debug.layout_type is LayoutType.Eckhart:
@@ -228,7 +241,7 @@ def check_share_success(
 def enter_shares(
     debug: "DebugLink",
     shares: list[str],
-    enter_share_before_title: str = "recovery__title_recover",
+    enter_share_before_title: str = "recovery__title",
     text: str = "recovery__enter_any_share",
     after_layout_text: str | None = "recovery__wallet_recovered",
     start_idx: int = 0,
@@ -237,7 +250,6 @@ def enter_shares(
         assert (
             TR.recovery__enter_backup in debug.read_layout().text_content()
             or TR.recovery__enter_any_share in debug.read_layout().text_content()
-            or TR.recovery__only_first_n_letters in debug.read_layout().text_content()
             or TR.recovery__enter_each_word in debug.read_layout().text_content()
             or TR.translate(text) in debug.read_layout().text_content()
         )
@@ -326,7 +338,6 @@ def prepare_enter_seed(
 ) -> None:
     assert (
         TR.recovery__enter_backup in debug.read_layout().text_content()
-        or TR.recovery__only_first_n_letters in debug.read_layout().text_content()
         or TR.recovery__enter_each_word in debug.read_layout().text_content()
         or TR.translate(layout_text) in debug.read_layout().text_content()
     )
@@ -378,7 +389,6 @@ def cancel_recovery(debug: "DebugLink", recovery_type: str = "dry_run") -> None:
         for _ in range(layout.page_count()):
             debug.press_right()
     elif debug.layout_type in (LayoutType.Delizia, LayoutType.Eckhart):
-
         TR.translate(f"recovery__cancel_{recovery_type}")
 
         # go to menu

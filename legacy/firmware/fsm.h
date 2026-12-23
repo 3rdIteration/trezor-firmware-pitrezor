@@ -26,12 +26,8 @@
 #include "messages-debug.pb.h"
 #include "messages-ethereum.pb.h"
 #include "messages-management.pb.h"
-#include "messages-nem.pb.h"
 #include "messages-stellar.pb.h"
 #include "messages.pb.h"
-
-// CoinJoin fee rate multiplier.
-#define FEE_RATE_DECIMALS (1000000)
 
 // message functions
 
@@ -119,14 +115,6 @@ void fsm_msgEthereumSignMessage(const EthereumSignMessage *msg);
 void fsm_msgEthereumVerifyMessage(const EthereumVerifyMessage *msg);
 void fsm_msgEthereumSignTypedHash(const EthereumSignTypedHash *msg);
 
-// nem
-void fsm_msgNEMGetAddress(
-    NEMGetAddress *msg);  // not const because we mutate msg->network
-void fsm_msgNEMSignTx(
-    NEMSignTx *msg);  // not const because we mutate msg->network
-void fsm_msgNEMDecryptMessage(
-    NEMDecryptMessage *msg);  // not const because we mutate msg->payload
-
 // stellar
 void fsm_msgStellarGetAddress(const StellarGetAddress *msg);
 void fsm_msgStellarSignTx(const StellarSignTx *msg);
@@ -154,6 +142,7 @@ bool fsm_layoutVerifyMessage(const uint8_t *msg, uint32_t len);
 
 bool fsm_layoutPathWarning(void);
 bool fsm_layoutDifferentPathsWarning(void);
+bool fsm_checkXpubExport(uint32_t address_n_count, const uint32_t *address_n);
 bool fsm_checkCoinPath(const CoinInfo *coin, InputScriptType script_type,
                        uint32_t address_n_count, const uint32_t *address_n,
                        bool has_multisig, MessageType message_type,
@@ -163,6 +152,7 @@ bool fsm_getOwnershipId(uint8_t *script_pubkey, size_t script_pubkey_size,
                         uint8_t ownership_id[32]);
 
 void fsm_abortWorkflows(void);
+void fsm_preMsgCleanup(MessageType message_type);
 void fsm_postMsgCleanup(MessageType message_type);
 
 #endif

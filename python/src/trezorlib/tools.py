@@ -23,9 +23,7 @@ import struct
 import typing as t
 import unicodedata
 from contextlib import AbstractContextManager
-from enum import Enum
 
-import construct
 import typing_extensions as tx
 
 from . import messages
@@ -44,6 +42,31 @@ if t.TYPE_CHECKING:
 HARDENED_FLAG = 1 << 31
 
 Address = t.NewType("Address", list[int])
+
+
+def compact_size(n: int) -> bytes:
+    """
+    Encode an integer using Bitcoin's compact size format.
+
+    Args:
+        n (int): The integer to encode.
+
+    Returns:
+        bytes: The encoded integer.
+
+    Raises:
+        ValueError: If n is not in the range 0..2^64-1.
+    """
+    if n < 0 or n > 0xFFFF_FFFF_FFFF_FFFF:
+        raise ValueError("compact_size supports integers in range 0..2^64-1")
+    if n < 253:
+        return n.to_bytes(1, "little")
+    elif n < 0x1_0000:
+        return bytes([253]) + n.to_bytes(2, "little")
+    elif n < 0x1_0000_0000:
+        return bytes([254]) + n.to_bytes(4, "little")
+    else:
+        return bytes([255]) + n.to_bytes(8, "little")
 
 
 def H_(x: int) -> int:
@@ -324,34 +347,6 @@ def descriptor_checksum(desc: str) -> str:
     return "".join(ret)
 
 
-class EnumAdapter(construct.Adapter):
-    def __init__(self, subcon: construct.Adapter, enum: type[Enum]) -> None:
-        self.enum = enum
-        super().__init__(subcon)
-
-    def _encode(self, obj: t.Any, context: t.Any, path: t.Any) -> t.Any:
-        if isinstance(obj, self.enum):
-            return obj.value
-        return obj
-
-    def _decode(self, obj: t.Any, context: t.Any, path: t.Any) -> t.Any:
-        try:
-            return self.enum(obj)
-        except ValueError:
-            return obj
-
-
-class TupleAdapter(construct.Adapter):
-    def __init__(self, *subcons: construct.Adapter) -> None:
-        super().__init__(construct.Sequence(*subcons))
-
-    def _encode(self, obj: t.Any, context: t.Any, path: t.Any) -> t.Any:
-        return obj
-
-    def _decode(self, obj: t.Any, context: t.Any, path: t.Any) -> t.Any:
-        return tuple(obj)
-
-
 def enter_context(context_func: ContextFunc[CM, P, R]) -> ContextFunc[CM, P, R]:
     """Generic wrapper around any function or method that accepts a context manager
     as its first argument.
@@ -381,6 +376,8 @@ class workflow(t.Generic[P, R]):
         from_version: tuple[int, int, int] | None = None,
         capability: messages.Capability | None = None,
         capabilities: set[messages.Capability] | None = None,
+        refresh_features: bool = False,
+        invalidate_client: bool = False,
     ) -> None:
         self.from_version = from_version
         if capability is not None and capabilities is not None:
@@ -390,6 +387,8 @@ class workflow(t.Generic[P, R]):
         elif capabilities is None:
             capabilities = set()
         self.capabilities = capabilities
+        self.refresh_features = refresh_features
+        self.invalidate_client = invalidate_client
         self.func: SessionFunc[P, R] | None = None
 
     def __call__(self, func: SessionFunc[P, R]) -> SessionFunc[P, R]:
@@ -400,5 +399,36 @@ class workflow(t.Generic[P, R]):
         __tracebackhide__ = True  # for pytest # pylint: disable=W0612
         if self.func is None:
             raise RuntimeError("workflow decorator must be used with a function")
+
         with session:
-            return self.func(session, *args, **kwargs)
+            result = self.func(session, *args, **kwargs)
+
+        if self.invalidate_client:
+            session.client._invalidate()
+
+        if self.refresh_features:
+            # MicroPython event loop may get restarted after running the workflow above,
+            # so `GetFeatures` will be sent in a separate interaction (to avoid THP retransmissions).
+            session.refresh_features()
+
+        return result
+
+
+def __getattr__(name: str) -> t.Any:
+    import warnings
+
+    if name not in ("EnumAdapter", "TupleAdapter"):
+        raise AttributeError(f"module 'trezorlib.tools' has no attribute '{name}'")
+    warnings.warn(
+        f"trezorlib.tools.{name} is deprecated and will be removed in 0.21. Use trezorlib.construct_helpers.{name} instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+
+    from . import construct_helpers
+
+    if name == "EnumAdapter":
+        return construct_helpers.EnumAdapter
+    if name == "TupleAdapter":
+        return construct_helpers.TupleAdapter
+    raise AttributeError(f"module 'trezorlib.tools' has no attribute '{name}'")

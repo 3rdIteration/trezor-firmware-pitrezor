@@ -15,16 +15,16 @@ from apps.common.seed import get_seed
 from .helpers.paths import BYRON_ROOT, MINTING_ROOT, MULTISIG_ROOT, SHELLEY_ROOT
 
 if TYPE_CHECKING:
-    from typing import Awaitable, Callable, TypeVar
+    from collections.abc import Awaitable, Callable
+    from typing import TypeVar
 
     from trezor import messages
     from trezor.crypto import bip32
     from trezor.enums import CardanoDerivationType
     from trezor.wire.protocol_common import Context
 
-    from apps.common.keychain import Handler
+    from apps.common.keychain import Handler, MsgOut
     from apps.common.keychain import Keychain as Slip21Keychain
-    from apps.common.keychain import MsgOut
     from apps.common.paths import Bip32Path
 
     CardanoMessages = (
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     MsgIn = TypeVar("MsgIn", bound=CardanoMessages)
 
     HandlerWithKeychain = Callable[
-        [MsgIn, "Keychain", "Slip21Keychain"], Awaitable[MsgOut]
+        [MsgIn, "Keychain", Slip21Keychain], Awaitable[MsgOut]
     ]
 
 
@@ -151,8 +151,9 @@ async def _get_keychain_bip39(derivation_type: CardanoDerivationType) -> Keychai
     from trezor.enums import CardanoDerivationType
     from trezor.wire import context
 
-    if not device.is_initialized():
-        raise wire.NotInitialized("Device is not initialized")
+    from apps.common.seed import raise_if_not_initialized
+
+    raise_if_not_initialized()
 
     if derivation_type == CardanoDerivationType.LEDGER:
         seed = await get_seed()

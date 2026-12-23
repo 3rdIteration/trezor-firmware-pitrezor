@@ -1,8 +1,8 @@
 use super::{Component, Event, EventCtx};
-use crate::ui::{geometry::Rect, shape::Renderer};
-
 #[cfg(all(feature = "micropython", feature = "touch"))]
 use crate::ui::component::swipe_detect::SwipeConfig;
+use crate::ui::geometry::Rect;
+use crate::ui::shape::Renderer;
 
 pub struct MsgMap<T, F> {
     inner: T,
@@ -12,6 +12,10 @@ pub struct MsgMap<T, F> {
 impl<T, F> MsgMap<T, F> {
     pub fn new(inner: T, func: F) -> Self {
         Self { inner, func }
+    }
+
+    pub fn inner(&self) -> &T {
+        &self.inner
     }
 }
 

@@ -29,9 +29,12 @@ def message_digest(coin: CoinInfo, message: AnyBytes) -> bytes:
 
 
 def decode_message(message: AnyBytes) -> str:
-    from ubinascii import hexlify
-
     try:
         return bytes(message).decode()
     except UnicodeError:
-        return f"hex({hexlify(message).decode()})"
+        return f"hex({message.hex()})"
+
+
+def is_printable_ascii(bytestring: AnyBytes) -> bool:
+    """Includes space character."""
+    return all(32 <= b <= 126 for b in bytestring)

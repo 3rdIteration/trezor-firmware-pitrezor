@@ -1,34 +1,24 @@
-use crate::{
-    error,
-    micropython::{obj::Obj, util},
-    strutil::TString,
-    translations::TR,
-    ui::{
-        button_request::ButtonRequest,
-        component::{
-            text::paragraphs::{
-                Paragraph, ParagraphSource, ParagraphVecLong, ParagraphVecShort, VecExt,
-            },
-            ButtonRequestExt, ComponentExt, Qr,
-        },
-        flow::{
-            base::{Decision, DecisionBuilder as _},
-            FlowController, FlowMsg, SwipeFlow,
-        },
-        geometry::{Direction, LinearPlacement},
-        layout::util::{ContentType, MAX_XPUBS},
-    },
-};
 use heapless::Vec;
 
-use super::super::{
-    component::Button,
-    firmware::{
-        ActionBar, Header, Hint, QrScreen, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu,
-        VerticalMenuScreen, VerticalMenuScreenMsg,
-    },
-    theme::{self, gradient::Gradient},
+use super::super::component::Button;
+use super::super::firmware::{
+    ActionBar, Header, Hint, QrScreen, ShortMenuVec, TextScreen, TextScreenMsg, VerticalMenu,
+    VerticalMenuScreen, VerticalMenuScreenMsg,
 };
+use super::super::theme::gradient::Gradient;
+use super::super::theme::{self};
+use crate::micropython::{util, Error, Obj};
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::button_request::ButtonRequest;
+use crate::ui::component::text::paragraphs::{
+    Paragraph, ParagraphSource, ParagraphVecLong, ParagraphVecShort, VecExt,
+};
+use crate::ui::component::{ButtonRequestExt, ComponentExt, Qr};
+use crate::ui::flow::base::{Decision, DecisionBuilder as _};
+use crate::ui::flow::{FlowController, FlowMsg, SwipeFlow};
+use crate::ui::geometry::{Direction, LinearPlacement};
+use crate::ui::layout::util::{ContentType, MAX_XPUBS};
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub enum Receive {
@@ -81,7 +71,7 @@ pub fn new_receive(
     xpubs: Obj, // TODO: get rid of Obj
     br_code: u16,
     br_name: TString<'static>,
-) -> Result<SwipeFlow, error::Error> {
+) -> Result<SwipeFlow, Error> {
     let (content, cancel_info, cancel_hint, title_qr) = match content {
         ContentType::Address(address) => (
             address,
@@ -163,8 +153,12 @@ pub fn new_receive(
     });
 
     // QrCode
-    let content_qr = QrScreen::new(title_qr.into(), qr.map(|s| Qr::new(s, case_sensitive))?)
-        .map(|_| Some(FlowMsg::Cancelled));
+    let content_qr = QrScreen::new(
+        title_qr.into(),
+        qr.map(|s| Qr::new(s, case_sensitive))
+            .map_err(|_| Error::ValueError(c"Invalid QR code"))?,
+    )
+    .map(|_| Some(FlowMsg::Cancelled));
 
     // AccountInfo
     let mut para = ParagraphVecLong::new();
@@ -237,7 +231,7 @@ pub fn new_receive(
         _ => None,
     });
 
-    let mut res = SwipeFlow::new(&Receive::Content)?;
+    let mut res = SwipeFlow::new(&Receive::Content);
     res.add_page(&Receive::Content, content_address)?
         .add_page(&Receive::Menu, content_menu)?
         .add_page(&Receive::QrCode, content_qr)?

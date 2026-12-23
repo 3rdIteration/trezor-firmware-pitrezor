@@ -1,10 +1,10 @@
 from typing import TYPE_CHECKING
 
 from trezor import TR
-from trezor.wire import ProcessError
+from trezor.wire import DataError, ProcessError
 
 from .. import layout, seed
-from ..helpers.paths import SCHEMA_MINT
+from ..helpers.paths import SCHEMA_MINT, SLIP44_ID
 from .signer import Signer, SuiteTxType
 
 if TYPE_CHECKING:
@@ -19,7 +19,9 @@ class OrdinarySigner(Signer):
     controlled by 1852' keys, dealing with staking and minting/burning tokens.
     """
 
-    SIGNING_MODE_TITLE = TR.cardano__confirming_transaction
+    @property
+    def signing_mode_title(self) -> str:
+        return TR.cardano__confirming_transaction
 
     def __init__(
         self,
@@ -29,6 +31,7 @@ class OrdinarySigner(Signer):
     ) -> None:
         super().__init__(msg, keychain, slip21_keychain)
         self.suite_tx_type: SuiteTxType = self._suite_tx_type()
+        self._details_level_asked = False
 
     def _validate_tx_init(self) -> None:
         msg = self.msg  # local_cache_attribute
@@ -40,6 +43,15 @@ class OrdinarySigner(Signer):
         _assert_tx_init_cond(msg.total_collateral is None)
         _assert_tx_init_cond(msg.reference_inputs_count == 0)
 
+    def _init_payment_request(self, payment_req: messages.PaymentRequest) -> None:
+        from apps.common.payment_request import PaymentRequestVerifier
+
+        if payment_req.amount is None:
+            raise DataError("Missing payment request amount.")
+        self.payment_req_verifier = PaymentRequestVerifier(
+            payment_req, SLIP44_ID, self.slip21_keychain
+        )
+
     def _suite_tx_type(self) -> SuiteTxType:
         msg = self.msg  # local_cache_attribute
         # NOTE: witness_request_count equals the number of inputs
@@ -48,6 +60,7 @@ class OrdinarySigner(Signer):
             msg.minting_asset_groups_count > 0
             or msg.required_signers_count > 0
             or msg.has_auxiliary_data
+            or msg.script_data_hash is not None
         ):
             # transaction has more advanced features
             return SuiteTxType.NOT_SUITE_TX
@@ -77,14 +90,26 @@ class OrdinarySigner(Signer):
         # super() omitted intentionally
         # for OrdinarySigner, we do not show the prompt to choose level of details
         if self.suite_tx_type is SuiteTxType.NOT_SUITE_TX:
-            self.should_show_details = await layout.show_tx_init(
-                self.SIGNING_MODE_TITLE
+            self.should_show_details = await layout.should_show_details(
+                self.signing_mode_title
             )
+            self._details_level_asked = True
         else:
+            # the choice is deferred until an output with plutus data is encountered
             self.should_show_details = False
 
         if not self._is_network_id_verifiable():
             await layout.warn_tx_network_unverifiable()
+
+    async def _should_show_output(self, output: messages.CardanoTxOutput) -> bool:
+        if not self._details_level_asked and self._output_has_plutus_data(output):
+            # Plutus data are shown only with details, so the user must be able to choose.
+            self.should_show_details = await layout.should_show_details(
+                TR.cardano__output_contains_datum_or_ref_script
+            )
+            self._details_level_asked = True
+
+        return await super()._should_show_output(output)
 
     async def _confirm_tx(self, tx_hash: bytes) -> None:
         # super() omitted intentionally

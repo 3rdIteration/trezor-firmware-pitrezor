@@ -1,5 +1,4 @@
 from typing import TYPE_CHECKING
-from ubinascii import hexlify
 
 from trezor import loop, protobuf, workflow
 from trezor.wire import context, message_handler, protocol_common
@@ -15,7 +14,7 @@ from trezor.wire.thp import ChannelState, get_enabled_pairing_methods, ui
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
-    from typing import Awaitable, Container
+    from collections.abc import Awaitable, Container
 
     from trezor.enums import ThpPairingMethod
     from trezorui_api import UiResult
@@ -30,7 +29,6 @@ if __debug__:
 
 
 class PairingContext(Context):
-
     def __init__(self, channel_ctx: Channel) -> None:
         super().__init__(channel_ctx.iface, channel_ctx.channel_id, "ThpMessageType")
         self.channel_ctx: Channel = channel_ctx
@@ -59,7 +57,7 @@ class PairingContext(Context):
                     # If the previous run did not keep an unprocessed message for us,
                     # wait for a new one.
                     try:
-                        _, message = await self.channel_ctx.decrypt_message()
+                        _, message = await self.channel_ctx.read()
                     except protocol_common.WireError as e:
                         if __debug__:
                             log.exception(__name__, e, iface=self.iface)
@@ -79,7 +77,6 @@ class PairingContext(Context):
                         log.exception(__name__, exc, iface=self.iface)
                 finally:
                     if next_message is None:
-
                         # Shut down the loop if there is no next message waiting.
                         return  # pylint: disable=lost-exception
 
@@ -106,7 +103,7 @@ class PairingContext(Context):
                 iface=self.iface,
             )
 
-        _, message = await self.channel_ctx.decrypt_message()
+        _, message = await self.channel_ctx.read()
         if not expected_types or message.type not in expected_types:
             from trezor.messages import Cancel
 
@@ -167,7 +164,7 @@ class PairingContext(Context):
 
     def _get_code_qr_code_str(self) -> str:
         if self.code_qr_code is not None:
-            code_str = (hexlify(self.code_qr_code)).decode("utf-8")
+            code_str = self.code_qr_code.hex()
             if __debug__:
                 log.debug(
                     __name__, "code_qr_code_hexlified: %s", code_str, iface=self.iface

@@ -1,38 +1,32 @@
+use heapless::Vec;
+#[cfg(all(feature = "haptic", feature = "power_manager"))]
+use io::haptic::{play, HapticEffect};
+#[cfg(feature = "power_manager")]
+use sys::time::{Duration, Instant};
+
+#[cfg(feature = "ble")]
+use crate::trezorhal::bootloader::bootloader_process_ble;
+use crate::trezorhal::bootloader::{bootloader_process_usb, BootloaderWFResult};
+#[cfg(feature = "debuglink")]
+use crate::trezorhal::bootloader::{
+    debuglink_notify_layout_change, debuglink_process, DebuglinkResult,
+};
+use crate::trezorhal::sysevent::{sysevents_poll, Syshandle};
+use crate::ui::component::base::AttachType;
+use crate::ui::component::{Component, Event, EventCtx};
 #[cfg(all(feature = "button", feature = "power_manager"))]
 use crate::ui::event::ButtonEvent;
 #[cfg(feature = "button")]
 use crate::ui::layout::simplified::button_eval;
-
-use crate::{
-    trezorhal::{
-        bootloader::{bootloader_process_usb, BootloaderWFResult},
-        sysevent::{sysevents_poll, Syshandle},
-    },
-    ui::{
-        component::{base::AttachType, Component, Event, EventCtx},
-        layout::simplified::{render, ReturnToC},
-        CommonUI, ModelUI,
-    },
-};
-
-#[cfg(feature = "ble")]
-use crate::trezorhal::bootloader::bootloader_process_ble;
-
+use crate::ui::layout::simplified::{render, ReturnToC};
+use crate::ui::{CommonUI, ModelUI};
 #[cfg(feature = "power_manager")]
 use crate::{
-    time::Instant,
     trezorhal::power_manager::{hibernate, is_usb_connected, suspend},
     ui::display::fade_backlight_duration,
     ui::event::PhysicalButton,
 };
 
-#[cfg(all(feature = "haptic", feature = "power_manager"))]
-use crate::trezorhal::haptic::{play, HapticEffect};
-
-use heapless::Vec;
-
-#[cfg(feature = "power_manager")]
-use crate::time::Duration;
 #[cfg(feature = "power_manager")]
 const FADE_TIME: Duration = Duration::from_millis(30000);
 #[cfg(feature = "power_manager")]
@@ -65,6 +59,11 @@ pub fn run(
     render(frame);
     ModelUI::fadein();
 
+    #[cfg(feature = "debuglink")]
+    {
+        debuglink_notify_layout_change();
+    }
+
     #[cfg(all(feature = "power_manager", feature = "haptic"))]
     let mut haptic_played = false;
     #[cfg(feature = "power_manager")]
@@ -91,6 +90,9 @@ pub fn run(
     #[cfg(feature = "power_manager")]
     unwrap!(ifaces.push(Syshandle::PowerManager));
 
+    #[cfg(feature = "debuglink")]
+    unwrap!(ifaces.push(Syshandle::UsbDebug));
+
     if communication {
         unwrap!(ifaces.push(Syshandle::UsbWire));
 
@@ -107,7 +109,7 @@ pub fn run(
             if let Some(t) = button_pressed_time {
                 if let Some(elapsed) = Instant::now().checked_duration_since(t) {
                     if elapsed >= HIBERNATE_TIME && !haptic_played {
-                        play(HapticEffect::BootloaderEntry);
+                        let _ = play(HapticEffect::BootloaderEntry);
                         haptic_played = true;
                     }
                 }
@@ -120,6 +122,17 @@ pub fn run(
             if faded {
                 ModelUI::fadein();
                 faded = false;
+            }
+
+            #[cfg(feature = "debuglink")]
+            if e == Event::USBDebug {
+                let res = debuglink_process();
+
+                if res == DebuglinkResult::Repaint {
+                    render(frame);
+                }
+
+                continue;
             }
 
             if e == Event::USBWire {

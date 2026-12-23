@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2025 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 from . import messages
 from .tools import workflow
@@ -26,9 +26,16 @@ if TYPE_CHECKING:
 
 
 @workflow()
-def get_node(session: Session, proof: bytes) -> bytes:
+def get_node(
+    session: Session,
+    proof: bytes,
+    node_rotation_index: int | None = None,
+) -> bytes:
     return session.call(
-        messages.EvoluGetNode(proof_of_delegated_identity=proof),
+        messages.EvoluGetNode(
+            proof_of_delegated_identity=proof,
+            node_rotation_index=node_rotation_index,
+        ),
         expect=messages.EvoluNode,
     ).data
 
@@ -48,12 +55,27 @@ def sign_registration_request(
 
 def get_delegated_identity_key(
     session: Session,
-    thp_credential: Optional[bytes] = None,
-) -> bytes:
-
+    rotation_index: int | None = None,
+    thp_credential: bytes | None = None,
+    rotate: bool | None = False,
+) -> messages.EvoluDelegatedIdentityKey:
     return session.call(
         messages.EvoluGetDelegatedIdentityKey(
             thp_credential=thp_credential,
+            rotation_index=rotation_index,
+            rotate=rotate,
         ),
         expect=messages.EvoluDelegatedIdentityKey,
-    ).private_key
+    )
+
+
+def index_management(
+    session: Session,
+    rotation_index: int | None = None,
+) -> messages.EvoluIndexManagementResponse:
+    return session.call(
+        messages.EvoluIndexManagement(
+            rotation_index=rotation_index,
+        ),
+        expect=messages.EvoluIndexManagementResponse,
+    )

@@ -1,10 +1,87 @@
 {
   "current": {
-    "merkle_root": "70d9d7e923002519046c4194aa6b671a9b438ba2b8bd2682c1468cc240228ffe",
-    "datetime": "2026-02-25T10:40:15.195189+00:00",
-    "commit": "a701a487453c38711b49496a23f6b22da932b36e"
+    "merkle_root": "ab00d6b158f55f7dc2dfe1bd3d0da290873319a17bae00a5c615be71458aeffd",
+    "datetime": "2026-11-26T17:17:48.481916+00:00",
+    "commit": "2203c08f644c5d0f5d906d4614cb01c7613e7533"
   },
   "history": [
+    {
+      "signature": "03a7c4420e7f37bdf86434ed09604026b977805b3b9602c7788e743217615ec621c02e959cb9045a65755a684dc41d59a1b0711e07942583afc81c5369745b8b04",
+      "version": "2.13.1.0",
+      "merkle_root": "669df642fc2c1e9390859e5a21f16deb1ecce559c6cccdec0ffe3ca220de50ee",
+      "datetime": "2026-11-06T13:53:56.477007+00:00",
+      "commit": "4289e23b317e98ab6a5e8237723e0cd57f44934c"
+    },
+    {
+      "signature": "0344fd53873873b61d1c7bb45fd89161a5426e59b2fab2be9995d3d7802075bf25d03c2c915349193d804e786f4efd0c0aa7465c2f142d7e486f93e1e91076640c",
+      "version": "2.13.0.0",
+      "merkle_root": "6bd8fe1bc361f149aecb4f776001615b723f3705e961f940200795569b508bb9",
+      "datetime": "2026-10-08T14:37:37.459748+00:00",
+      "commit": "037e506db454691bda188df2803df2fc26c75f36"
+    },
+    {
+      "signature": "03f0f285848034349a8e91708afb09607a4c0c7c4053082311f578a17d9bf9cd46d16ce461c08d55f01a731c849ead99f2dc3d73177e91f7bc5ac49e41eebd0003",
+      "version": "2.12.5.0",
+      "merkle_root": "073afda8d30bcc83839ed5e961ae77bc01254b1ae594a9f79c546a7156106d15",
+      "datetime": "2026-09-01T14:18:32.424886+00:00",
+      "commit": "66ac7295aaa0aa9fb427a0cc035b34dd61b6d472"
+    },
+    {
+      "signature": "03faf0f703f9237ecf13bfe0e013426ca218c18dbafebe168c621547c34c452ea705d220bd2683052598781965698632b65cb517dcead3f3b9a0b7825f7b039703",
+      "version": "2.12.4.0",
+      "merkle_root": "6466cef5291aa768b7cff92fb188e4cc7c1bc4656b88497fa12ee5a89c29f554",
+      "datetime": "2026-08-03T08:42:04.686864+00:00",
+      "commit": "30be4e8c9488eeab68f994af23b3d9c9b7334266"
+    },
+    {
+      "signature": "036fef5ad1fbbf06c662e8b0b6e0ac1fd76e94f4aefc3fd59f2b48acf2358ecb6a0f3ae601cb535c6135e7c74cb851b0de7a92bf05d066a82d1d37dafd47c0a107",
+      "version": "2.12.3.0",
+      "merkle_root": "dbc92eb37136f4925cda8e89c59f4581e5a3862038451f14377ee00c22a42ab2",
+      "datetime": "2026-07-23T12:46:21.200990+00:00",
+      "commit": "0d3dee246dadb2ee6ee449272f4936a4ff6bbdff"
+    },
+    {
+      "signature": "03f533c3460405541a9cf8f00601b2697f6b7477b5c5763ab05a992446704dc4ba0ff6964ea94f0e1ae1d041ccf74eb90ba787cc726c40d955b358dec4ecf03d02",
+      "version": "2.12.2.0",
+      "merkle_root": "4cdc0abc51cbf4effe401a4a027bafc22e81a910520e03e31e6a78dff9d4325a",
+      "datetime": "2026-07-09T09:58:41.965541+00:00",
+      "commit": "9bbc7113b08ac42d430f8863c8653a32a81b26e3"
+    },
+    {
+      "signature": "03dabaf5e39acbf6e62193652b4b7c087f3f4189dc18c8e97a2a971b5a527ee872f2d76bbee1938ac1d1f321b4bfaffb6f267637cba0e53a835193909abc91e60b",
+      "version": "2.12.1.0",
+      "merkle_root": "ddd789ba7b38d841ea828d0d0860c99ca138c2f3d91a6d7cd373ecc02d6760cd",
+      "datetime": "2026-06-02T13:09:30.947584+00:00",
+      "commit": "64698d0d844e3322eca435beaae3df602aa08b10"
+    },
+    {
+      "signature": "0365aed2f0ca6d1a1b59ae5d59d95971af7f14ce8506de2ef52c93ed995baffe165dac3e5f116bac53118654ba8e0f56f08dc1d8256c2727c8770bd0f9897f950c",
+      "version": "2.12.0.0",
+      "merkle_root": "3fa553cbe72f406fb7617e9a14deae7f7b2519d815b592c1c78642a563aefa2e",
+      "datetime": "2026-05-12T15:00:05.805759+00:00",
+      "commit": "4d89c11df37355bd2cb0f3b8e28cfc661b65f743"
+    },
+    {
+      "signature": "03264b4d6b9488552d50a13bd052a8e252ba4f08a6748bed693232a7b1f88f0a4fa3318beda20e6bee63ce22876fffd6a62a31b160c69671d1c6176a71d02d400f",
+      "version": "2.11.2.0",
+      "merkle_root": "e0cf6b76ae8d344ab40c44180b6d304517d0e3c57426ff19c1571eb5f5d6b5c7",
+      "datetime": "2026-05-06T06:26:32.098615+00:00",
+      "commit": "c2025931d489dc0bccd8daad84f876bdd4677e5f"
+    },
+    {
+      "signature": "03fe9a96f5de508cf01e0c622db1d87b6a79792a5cfd3cd083f3b24d188f72109f8a8d948106f4625fc73c82cb5a66199ea7b18335eed49df8ef47782b9100c104",
+      "version": "2.11.1.0",
+      "merkle_root": "cce9cef94d67e56d732dfc2554baea86283fc50fbcf11272b7e33be1353425be",
+      "datetime": "2026-03-31T15:20:37.315437+00:00",
+      "commit": "ef73d69c06a0496a06ca849ed4f84d9beafe5c2c"
+    },
+    {
+      "signature": "03dd6832fe00b101d62ee5393a0e323040891338c4b1769541c8bb89f0421945382b750ae84588dc237ee0709c0333b53f87e970c6d8e01a9f1af3819827ffdc02",
+      "version": "2.11.0.0",
+      "merkle_root": "70d9d7e923002519046c4194aa6b671a9b438ba2b8bd2682c1468cc240228ffe",
+      "datetime": "2026-03-03T14:06:35.558007+00:00",
+      "commit": "725c0c01879329900f08fc453d8fd0fcb4d86090"
+    },
     {
       "signature": "03b1a8a01a18bada5b21ae798aff7d735c5ad7036da80f660d61039b5aa56bc9a1abe9be4aafec86416d97fba2931822028a3b8a0e5ded09ace19b0991e3788103",
       "version": "2.9.6.0",

@@ -8,12 +8,11 @@ from apps.common import safety_checks
 
 from ..common import CHANGE_OUTPUT_TO_INPUT_SCRIPT_TYPES, input_is_external_unverified
 from ..keychain import validate_path_against_script_type
-from . import helpers, tx_weight
+from . import layout, tx_weight
 from .tx_info import OriginalTxInfo
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
-    from typing import Optional
 
     from trezor.crypto import bip32
     from trezor.messages import PaymentRequest, SignTx, TxInput, TxOutput
@@ -145,7 +144,7 @@ class Approver:
         self,
         tx_info: TxInfo,
         orig_txs: list[OriginalTxInfo],
-        signer: Optional[Bitcoin],
+        signer: Bitcoin | None,
     ) -> None:
         self.finish_payment_request()
 
@@ -162,7 +161,7 @@ class BasicApprover(Approver):
 
     async def add_internal_input(self, txi: TxInput, node: bip32.HDNode) -> None:
         if not validate_path_against_script_type(self.coin, txi):
-            await helpers.confirm_foreign_address(txi.address_n)
+            await layout.confirm_foreign_address(txi.address_n)
             self.foreign_address_confirmed = True
 
         await super().add_internal_input(txi, node)
@@ -185,7 +184,7 @@ class BasicApprover(Approver):
             script_type=CHANGE_OUTPUT_TO_INPUT_SCRIPT_TYPES[txo.script_type],
             multisig=bool(txo.multisig),
         ):
-            await helpers.confirm_foreign_address(txo.address_n)
+            await layout.confirm_foreign_address(txo.address_n)
 
         await super()._add_output(txo, script_pubkey)
 
@@ -202,43 +201,63 @@ class BasicApprover(Approver):
     ) -> None:
         await super().add_external_output(txo, script_pubkey, tx_info, orig_txo)
 
+        # This function handles the confirmation logic relating to replacement transactions, which
+        # allow users to make modifications to transactions that they already signed without having
+        # to re-approve the entire transaction again. This is useful for fee bumps or payjoins.
+        #
+        # As a general rule for replacement transactions, approve_tx() ensures that any increase in
+        # the amount the user is spending goes towards the mining fee.
+        #
+        # A payjoin is a replacement transaction that increases the amount supplied by external
+        # inputs. Payjoins allow increasing existing external outputs and adding new ones without
+        # confirmation, while decreasing external outputs is not allowed. The combination of this
+        # no-decrease rule and approve_tx()'s spending invariant ensures that any increase to
+        # external outputs is paid for by new external inputs rather than by the user. Without the
+        # no-decrease rule, one external output's decrease could silently fund another's increase.
+        #
+        # Non-payjoin replacement transactions are only allowed to decrease the value of external
+        # outputs. This may be needed to bump the mining fee if the original transaction transfers
+        # the entire account balance, aka "Send Max".
+
         if orig_txo:
+            # This is an external output in a replacement transaction, referencing an original output.
             if txo.amount < orig_txo.amount:
-                # Replacement transactions may need to decrease the value of external outputs to
-                # bump the fee. This is needed if the original transaction transfers the entire
-                # account balance ("Send Max").
+                # Payjoin transactions must not decrease external outputs. See top comment.
                 if self.is_payjoin():
-                    # In case of PayJoin the above could be used to increase other external
-                    # outputs, which would create too much UI complexity.
                     raise ProcessError(
                         "Reducing original output amounts is not supported."
                     )
-                await helpers.confirm_modify_output(
+
+                # Non-payjoin replacement transactions are allowed to decrease external outputs
+                # upon user confirmation. See top comment.
+                await layout.confirm_modify_output(
                     txo, orig_txo, self.coin, self.amount_unit
                 )
             elif txo.amount > orig_txo.amount:
-                # PayJoin transactions may increase the value of external outputs without
-                # confirmation, because approve_tx() together with the branch above ensures that
-                # the increase is paid by external inputs.
+                # Payjoin transactions may silently increase the value of external outputs, but
+                # non-payjoins cannot. See top comment.
                 if not self.is_payjoin():
                     raise ProcessError(
                         "Increasing original output amounts is not supported."
                     )
-
-        if self.orig_total_in:
-            # Skip output confirmation for replacement transactions,
-            # but don't allow adding new OP_RETURN outputs.
-            if txo.script_type == OutputScriptType.PAYTOOPRETURN and not orig_txo:
+        elif self.orig_total_in:
+            # This is a new external output in a replacement transaction.
+            if txo.script_type == OutputScriptType.PAYTOOPRETURN:
                 raise ProcessError(
                     "Adding new OP_RETURN outputs in replacement transactions is not supported."
                 )
+            # Payjoin transactions may silently introduce new external outputs, but non-payjoins
+            # cannot. See top comment.
+            if not self.is_payjoin():
+                raise ProcessError(
+                    "Adding new external outputs in replacement transactions is not supported."
+                )
         elif txo.payment_req_index is None:
+            # This is an external output in a standard transaction not referencing a payment request.
             source_path = (
                 tx_info.change_detector.wallet_path.get_path() if tx_info else None
             )
-            # Ask user to confirm output, unless it is part of a payment
-            # request, which gets confirmed separately.
-            await helpers.confirm_output(
+            await layout.confirm_output(
                 txo,
                 self.coin,
                 self.amount_unit,
@@ -247,6 +266,10 @@ class BasicApprover(Approver):
                 source_path,
             )
             self.external_output_index += 1
+        else:
+            # This is an external output in a standard transaction referencing a payment request,
+            # which is confirmed separately.
+            pass
 
     async def add_payment_request(
         self,
@@ -265,7 +288,7 @@ class BasicApprover(Approver):
 
         assert txo.address
 
-        await helpers.show_payment_request_details(
+        await layout.show_payment_request_details(
             txo.address,
             payment_request,
             self.coin,
@@ -281,7 +304,7 @@ class BasicApprover(Approver):
 
         title = self._replacement_title(tx_info, orig_txs)
         for orig in orig_txs:
-            await helpers.confirm_replacement(title, orig.orig_hash)
+            await layout.confirm_replacement(title, orig.orig_hash)
 
     def _replacement_title(
         self, tx_info: TxInfo, orig_txs: list[OriginalTxInfo]
@@ -303,7 +326,7 @@ class BasicApprover(Approver):
         self,
         tx_info: TxInfo,
         orig_txs: list[OriginalTxInfo],
-        signer: Optional[Bitcoin],
+        signer: Bitcoin | None,
     ) -> None:
         from trezor.wire import NotEnoughFunds
 
@@ -313,10 +336,10 @@ class BasicApprover(Approver):
         await super().approve_tx(tx_info, orig_txs, signer)
 
         if self.has_unverified_external_input:
-            await helpers.confirm_unverified_external_input()
+            await layout.confirm_unverified_external_input()
 
         if tx_info.change_detector.wallet_path.get_path() is None:
-            await helpers.confirm_multiple_accounts()
+            await layout.confirm_multiple_accounts()
 
         fee = self.total_in - self.total_out
 
@@ -335,10 +358,10 @@ class BasicApprover(Approver):
         if fee > fee_threshold:
             if fee > 10 * fee_threshold and safety_checks.is_strict():
                 raise DataError("The fee is unexpectedly large")
-            await helpers.confirm_feeoverthreshold(fee, coin, amount_unit)
+            await layout.confirm_feeoverthreshold(fee, coin, amount_unit)
 
         if self.change_count > self.MAX_SILENT_CHANGE_COUNT:
-            await helpers.confirm_change_count_over_threshold(self.change_count)
+            await layout.confirm_change_count_over_threshold(self.change_count)
 
         if orig_txs:
             # Replacement transaction.
@@ -376,7 +399,7 @@ class BasicApprover(Approver):
                 # Not a PayJoin: Show the actual fee difference, since any difference in the fee is
                 # coming entirely from the user's own funds and from decreases of external outputs.
                 # We consider the decreases as belonging to the user.
-                await helpers.confirm_modify_fee(
+                await layout.confirm_modify_fee(
                     title, fee - orig_fee, fee, fee_rate, coin, amount_unit
                 )
             elif spending > orig_spending:
@@ -386,7 +409,7 @@ class BasicApprover(Approver):
                 # PayJoin and user is spending more: Show the increase in the user's contribution
                 # to the fee, ignoring any contribution from external inputs. Decreasing of
                 # external outputs is not allowed in PayJoin, so there is no need to handle those.
-                await helpers.confirm_modify_fee(
+                await layout.confirm_modify_fee(
                     title, spending - orig_spending, fee, fee_rate, coin, amount_unit
                 )
             else:
@@ -397,7 +420,7 @@ class BasicApprover(Approver):
         else:
             # Standard transaction.
             if tx_info.tx.lock_time > 0:
-                await helpers.confirm_nondefault_locktime(
+                await layout.confirm_nondefault_locktime(
                     tx_info.tx.lock_time, tx_info.lock_time_disabled()
                 )
 
@@ -405,7 +428,7 @@ class BasicApprover(Approver):
                 signer.init_signing()
 
             if not self.external_in:
-                await helpers.confirm_total(
+                await layout.confirm_total(
                     total,
                     fee,
                     fee_rate,
@@ -414,7 +437,7 @@ class BasicApprover(Approver):
                     tx_info.change_detector.wallet_path.get_path(),
                 )
             else:
-                await helpers.confirm_joint_total(spending, total, coin, amount_unit)
+                await layout.confirm_joint_total(spending, total, coin, amount_unit)
 
 
 class CoinJoinApprover(Approver):
@@ -489,7 +512,7 @@ class CoinJoinApprover(Approver):
         self,
         tx_info: TxInfo,
         orig_txs: list[OriginalTxInfo],
-        signer: Optional[Bitcoin],
+        signer: Bitcoin | None,
     ) -> None:
         from ..authorization import FEE_RATE_DECIMALS
 

@@ -1,5 +1,4 @@
 from typing import TYPE_CHECKING
-from ubinascii import hexlify
 
 from trezor import TR
 
@@ -18,9 +17,11 @@ async def get_public_key(
     from trezor import log, wire
     from trezor.ui.layouts import show_pubkey
 
-    from apps.common import paths
+    from apps.common import lock_manager, paths
 
     from .helpers.paths import SCHEMA_MINT, SCHEMA_PUBKEY
+
+    lock_manager.touch_idle_timer_if_ble()
 
     address_n = msg.address_n  # local_cache_attribute
 
@@ -30,6 +31,7 @@ async def get_public_key(
         # path must match the PUBKEY schema
         SCHEMA_PUBKEY.match(address_n) or SCHEMA_MINT.match(address_n),
     )
+    await paths.validate_xpub_export(address_n)
 
     try:
         key = _get_public_key(keychain, address_n)
@@ -55,8 +57,8 @@ def _get_public_key(
 
     node = keychain.derive(derivation_path)
 
-    public_key = hexlify(derive_public_key(keychain, derivation_path)).decode()
-    chain_code = hexlify(node.chain_code()).decode()
+    public_key = derive_public_key(keychain, derivation_path).hex()
+    chain_code = node.chain_code().hex()
     xpub_key = public_key + chain_code
 
     node_type = HDNodeType(

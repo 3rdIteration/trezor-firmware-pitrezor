@@ -1,29 +1,22 @@
-use heapless::String;
+use sys::time::Duration;
 
-use crate::{
-    strutil::{ShortString, TString},
-    time::Duration,
-    ui::{
-        component::{
-            text::{layout::LayoutFit, LineBreaking, TextStyle},
-            Component, Event, EventCtx, Label, TextLayout, Timer,
-        },
-        display::Icon,
-        event::TouchEvent,
-        geometry::{Alignment, Alignment2D, Insets, Offset, Rect},
-        shape::{Bar, Renderer, Text, ToifImage},
-        util::DisplayStyle,
-    },
+use super::super::super::component::ButtonContent;
+use super::super::super::constant::SCREEN;
+use super::super::super::theme;
+use super::common::{
+    FADING_ICON_COLORS, FADING_ICON_COUNT, INPUT_TOUCH_HEIGHT, KEYBOARD_INPUT_INSETS,
+    KEYBOARD_INPUT_RADIUS, KEYBOARD_PROMPT_INSETS, KEYPAD_VISIBLE_HEIGHT, SHOWN_INSETS,
 };
-
-use super::{
-    super::super::{component::ButtonContent, constant::SCREEN, theme},
-    common::{
-        FADING_ICON_COLORS, FADING_ICON_COUNT, INPUT_TOUCH_HEIGHT, KEYBOARD_INPUT_INSETS,
-        KEYBOARD_INPUT_RADIUS, KEYBOARD_PROMPT_INSETS, KEYPAD_VISIBLE_HEIGHT, SHOWN_INSETS,
-    },
-    keypad::{ButtonState, Keypad, KeypadMsg, KeypadState},
-};
+use super::keypad::{ButtonState, Keypad, KeypadMsg, KeypadState};
+use crate::strutil::{ShortString, TString};
+use crate::ui::component::text::layout::LayoutFit;
+use crate::ui::component::text::{LineBreaking, TextStyle};
+use crate::ui::component::{Component, Event, EventCtx, Label, TextLayout, Timer};
+use crate::ui::display::Icon;
+use crate::ui::event::TouchEvent;
+use crate::ui::geometry::{Alignment, Alignment2D, Insets, Offset, Rect};
+use crate::ui::shape::{Bar, Renderer, Text, ToifImage};
+use crate::ui::util::DisplayStyle;
 
 pub enum PinKeyboardMsg {
     Confirmed,
@@ -44,9 +37,8 @@ pub struct PinKeyboard<'a> {
 impl<'a> PinKeyboard<'a> {
     const LAST_DIGIT_TIMEOUT: Duration = Duration::from_secs(1);
     const MAJOR_WARNING_TIMEOUT: Duration = Duration::from_secs(2);
-    // Ad hoc number that so that all languages can reasonably show the attempts
-    // prompt
-    const ATTEMPTS_WIDTH: i16 = 85;
+    /// Spacing between the prompt and the attempts areas [px]
+    const PROMPT_ATTEMPTS_GAP: i16 = 8;
 
     pub fn new(
         prompt: TString<'a>,
@@ -128,6 +120,19 @@ impl<'a> PinKeyboard<'a> {
         self.keypad.set_state(keypad_state, ctx);
     }
 
+    /// Width needed by the attempts prompt. The text consists of lines
+    /// separated by a hard newline (e.g. "10\ntries left"), so the widest
+    /// line determines the needed area width.
+    fn attempts_width(&self) -> i16 {
+        let font = self.attempts.font();
+        self.attempts.text().map(|t| {
+            t.split('\n')
+                .map(|line| font.text_width(line))
+                .max()
+                .unwrap_or(0)
+        })
+    }
+
     pub fn pin(&self) -> &str {
         self.input.pin()
     }
@@ -146,7 +151,11 @@ impl Component for PinKeyboard<'_> {
         let (input_touch_area, _) = bounds.split_top(INPUT_TOUCH_HEIGHT);
 
         let prompts_area = input_touch_area.inset(KEYBOARD_PROMPT_INSETS);
-        let (prompt_area, attempts_area) = prompts_area.split_right(Self::ATTEMPTS_WIDTH);
+        let attempts_width = self
+            .attempts_width()
+            .min(prompts_area.width() - Self::PROMPT_ATTEMPTS_GAP);
+        let (prompt_area, attempts_area) = prompts_area.split_right(attempts_width);
+        let prompt_area = prompt_area.inset(Insets::right(Self::PROMPT_ATTEMPTS_GAP));
 
         // Prompts and PIN dots placement.
         self.input.place(input_touch_area);
@@ -281,7 +290,7 @@ struct PinInput {
 }
 
 impl PinInput {
-    const MAX_LENGTH: usize = 50; // max length of the pin
+    const MAX_LENGTH: usize = crate::trezorhal::storage::MAX_PIN_LEN;
     const MAX_SHOWN_LEN: usize = 19; // max number of icons per line
 
     const TWITCH: i16 = 4;
@@ -338,9 +347,8 @@ impl PinInput {
 
     /// Adds spaces between characters. Output length is capped at 99 since
     /// PIN_MAX_LEN is 50. Example: "12345" becomes "1 2 3 4 5"
-    /// TODO: Switch to ShortString if and when we can increase its size PR#4531
-    fn space_out_pin(pin: &str) -> String<99> {
-        let mut spaced_out_pin: String<99> = String::new();
+    fn space_out_pin(pin: &str) -> ShortString {
+        let mut spaced_out_pin = ShortString::new();
         for (i, c) in pin.chars().enumerate() {
             unwrap!(spaced_out_pin.push(c));
             if i < pin.len() - 1 {
@@ -407,10 +415,13 @@ impl PinInput {
         // Number of visible icons + characters
         let visible_len = pin_len.min(Self::MAX_SHOWN_LEN);
         // Number of visible icons
-        let visible_icons = visible_len - last_digit as usize;
+        let visible_icons = visible_len - usize::from(last_digit);
 
         // Jiggle when overflowed.
-        if pin_len > visible_len && pin_len % 2 == 0 && self.display_style != DisplayStyle::Shown {
+        if pin_len > visible_len
+            && pin_len.is_multiple_of(2)
+            && self.display_style != DisplayStyle::Shown
+        {
             cursor.x += Self::TWITCH;
         }
 

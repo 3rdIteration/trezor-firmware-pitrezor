@@ -1,4 +1,35 @@
 
+## 0.3.10 [18th November 2026]
+
+### Changed
+- Make `tropic-update-fw` record the FW versions in R-memory slot 8 and `tropic-lock-check` report `NO` while they are missing or outdated.  [#7929]
+
+## 0.3.9 [16th September 2026]
+
+### Added
+- Add `ble-monitor` command for monitoring BLE connect/disconnect/pairing events, with interactive pairing confirmation and runtime advertising-mode switching.
+
+### Changed
+- Update `tropic-update-fw` to RISC-V FW 2.1.0 and SPECT FW 1.3.0. The bundled firmware targets ACAB silicon, or ABAB when built with `TROPIC_SILICON_REVISION=ABAB`.  [#7625]
+
+## 0.3.8 [22nd July 2026]
+
+### Added
+- Introduce prodtest error codes.  [#6829]
+- Add focused `tropic-stress-*` commands and `tropic-test-*` commands that also check operation results.  [#7161]
+- Add `prodtest-uptime` command returning the device uptime in milliseconds.
+
+### Deprecated
+- Deprecate `tropic-stress-test`. Use `tropic-stress-*` commands instead.  [#7161]
+
+## 0.3.7 [26th March 2026]
+
+### Added
+- [T3W1] Added explicit exit from manufacturing mode.  [#6613]
+
+### Changed
+- [T3W1,T3T1] Add optional amplitude argument to haptic-test command.  [#6621]
+
 ## 0.3.6 [18th March 2026]
 
 ### Added
@@ -78,7 +109,7 @@
 ### Incompatible changes
 - Completely redesigned. See the updated documentation for details.  [#4534]
 
-## 0.2.12 [22th January 2025]
+## 0.2.12 [22nd January 2025]
 
 ### Changed
 - Changed resolution of TOUCH_POWER command parameter to milliseconds.  [#4407]
@@ -159,7 +190,7 @@
 
 - [T2B1] Improve Optiga metadata handling.
 
-## 0.2.3 [06th October 2023]
+## 0.2.3 [6th October 2023]
 
 ### Added
 - Started changelog.
@@ -209,3 +240,9 @@
 [#6334]: https://github.com/trezor/trezor-firmware/pull/6334
 [#6337]: https://github.com/trezor/trezor-firmware/pull/6337
 [#6346]: https://github.com/trezor/trezor-firmware/pull/6346
+[#6613]: https://github.com/trezor/trezor-firmware/pull/6613
+[#6621]: https://github.com/trezor/trezor-firmware/pull/6621
+[#6829]: https://github.com/trezor/trezor-firmware/pull/6829
+[#7161]: https://github.com/trezor/trezor-firmware/pull/7161
+[#7625]: https://github.com/trezor/trezor-firmware/pull/7625
+[#7929]: https://github.com/trezor/trezor-firmware/pull/7929

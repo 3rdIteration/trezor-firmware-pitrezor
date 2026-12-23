@@ -1,16 +1,13 @@
-use crate::ui::{
-    component::{Component, Event, EventCtx, Label},
-    geometry::Rect,
-    shape::Renderer,
-};
-
-use super::{
-    super::{component::Button, constant::SCREEN, cshape::ScreenBorder, theme},
-    BldActionBar, BldActionBarMsg, BldHeader,
-};
-
+use super::super::component::Button;
+use super::super::constant::SCREEN;
+use super::super::cshape::ScreenBorder;
+use super::super::theme;
 #[cfg(feature = "power_manager")]
 use super::BldHeaderMsg;
+use super::{BldActionBar, BldActionBarMsg, BldHeader};
+use crate::ui::component::{Component, Event, EventCtx, Label};
+use crate::ui::geometry::Rect;
+use crate::ui::shape::Renderer;
 
 #[repr(u32)]
 #[derive(Copy, Clone, ToPrimitive)]
@@ -78,11 +75,6 @@ impl Component for ConnectScreen {
         if let Some(BldActionBarMsg::Confirmed) = self.action_bar.event(ctx, event) {
             // Single mode ActionBar used to CancelPairing - so we map it to Msg::Cancel
             return Some(ConnectMsg::Cancel);
-        }
-
-        #[cfg(all(feature = "ble", feature = "button"))]
-        if let Event::Button(_) = event {
-            return Some(ConnectMsg::PairingMode);
         }
 
         #[cfg(feature = "power_manager")]

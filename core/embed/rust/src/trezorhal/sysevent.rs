@@ -1,33 +1,30 @@
 #![allow(unused_imports)]
 
-use super::ffi;
 use core::mem::{self, MaybeUninit};
 
-use crate::ui::component::Event;
-pub use ffi::{sysevents_t, syshandle_t};
+use sys::time::{Duration, Instant};
 
+use super::ffi;
+pub use super::ffi::{sysevents_t, syshandle_t};
 #[cfg(feature = "ble")]
 use crate::trezorhal::ble::ble_parse_event;
-#[cfg(feature = "ble")]
-use crate::ui::event::BLEEvent;
-
-#[cfg(feature = "touch")]
-use crate::trezorhal::touch::touch_get_event;
-#[cfg(feature = "touch")]
-use crate::ui::event::TouchEvent;
-
-#[cfg(feature = "power_manager")]
-use crate::trezorhal::power_manager::pm_parse_event;
-#[cfg(feature = "power_manager")]
-use crate::ui::event::PMEvent;
-
 #[cfg(feature = "button")]
 use crate::trezorhal::button::button_parse_event;
 #[cfg(feature = "button")]
 use crate::trezorhal::ffi::button_get_event;
-use crate::trezorhal::time::ticks_ms;
+#[cfg(feature = "power_manager")]
+use crate::trezorhal::power_manager::pm_parse_event;
+#[cfg(feature = "touch")]
+use crate::trezorhal::touch::touch_get_event;
+use crate::ui::component::Event;
+#[cfg(feature = "ble")]
+use crate::ui::event::BLEEvent;
 #[cfg(feature = "button")]
 use crate::ui::event::ButtonEvent;
+#[cfg(feature = "power_manager")]
+use crate::ui::event::PMEvent;
+#[cfg(feature = "touch")]
+use crate::ui::event::TouchEvent;
 
 #[derive(PartialEq, Debug, Eq, Clone, Copy)]
 pub enum Syshandle {
@@ -117,7 +114,7 @@ pub fn parse_event(signalled: &sysevents_t) -> Option<Event> {
     if Syshandle::Button.is_set_in(&signalled.read_ready) {
         if let Some(button_event) = ffi::button_event_t::get() {
             let (btn, evt) = button_parse_event(button_event);
-            return Some(Event::Button(unwrap!(ButtonEvent::new(evt, btn))));
+            return Some(Event::Button(ButtonEvent::new(evt, btn)));
         }
     }
     #[cfg(feature = "touch")]
@@ -146,12 +143,12 @@ pub fn parse_event(signalled: &sysevents_t) -> Option<Event> {
         }
     }
 
-    if signalled.read_ready & (1 << ffi::syshandle_t_SYSHANDLE_USB_WIRE) != 0 {
-        return Some(Event::USBWire);
-    }
-
     if signalled.read_ready & (1 << ffi::syshandle_t_SYSHANDLE_USB_DEBUG) != 0 {
         return Some(Event::USBDebug);
+    }
+
+    if signalled.read_ready & (1 << ffi::syshandle_t_SYSHANDLE_USB_WIRE) != 0 {
+        return Some(Event::USBWire);
     }
 
     #[cfg(feature = "ble")]
@@ -166,14 +163,12 @@ pub fn sysevents_poll(ifaces: &[Syshandle]) -> Option<Event> {
     let awaited = Sysevents::reading_from(ifaces);
     let mut signalled = Sysevents::zeroed();
 
+    let deadline = Instant::now()
+        .checked_add(Duration::from_millis(100))
+        .unwrap();
+
     // SAFETY: safe.
-    unsafe {
-        ffi::sysevents_poll(
-            &awaited as _,
-            &mut signalled as _,
-            ticks_ms().wrapping_add(100),
-        )
-    };
+    unsafe { ffi::sysevents_poll(&awaited as _, &mut signalled as _, deadline.to_millis()) };
 
     parse_event(&signalled)
 }

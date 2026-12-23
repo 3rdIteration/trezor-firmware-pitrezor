@@ -1,12 +1,11 @@
 #[cfg(feature = "micropython")]
 mod micropython;
 
-#[cfg(feature = "ui")]
-use crate::ui::event::BLEEvent;
+use core::ptr;
 
 use super::ffi;
-use crate::{error::Error, trezorhal::ffi::bt_le_addr_t};
-use core::ptr;
+use crate::trezorhal::ffi::bt_le_addr_t;
+use crate::ui::event::BLEEvent;
 
 pub const ADV_NAME_LEN: usize = ffi::BLE_ADV_NAME_LEN as usize;
 pub const BLE_MAX_BONDS: usize = ffi::BLE_MAX_BONDS as usize;
@@ -14,27 +13,24 @@ pub const PAIRING_CODE_LEN: usize = ffi::BLE_PAIRING_CODE_LEN as usize;
 pub const RX_PACKET_SIZE: usize = ffi::BLE_RX_PACKET_SIZE as usize;
 pub const TX_PACKET_SIZE: usize = ffi::BLE_TX_PACKET_SIZE as usize;
 
-const COMMAND_FAILED: Error = Error::RuntimeError(c"BLE command failed");
-const WRITE_FAILED: Error = Error::RuntimeError(c"BLE write failed");
-
-// NOTE: replace with floor_char_boundary when stable
-fn prefix_utf8_bytes(text: &str, max_len: usize) -> &[u8] {
-    let mut i = text.len().min(max_len);
-    while !text.is_char_boundary(i) {
-        i -= 1;
-    }
-    &text.as_bytes()[..i]
+pub enum BleError {
+    CommandFailed,
+    WriteFailed,
 }
 
-pub fn res_to_result(res: bool) -> Result<(), Error> {
+fn prefix_utf8_bytes(text: &str, max_len: usize) -> &str {
+    let boundary = text.floor_char_boundary(max_len);
+    &text[..boundary]
+}
+
+pub fn res_to_result(res: bool) -> Result<(), BleError> {
     if res {
         Ok(())
     } else {
-        Err(COMMAND_FAILED)
+        Err(BleError::CommandFailed)
     }
 }
 
-#[cfg(feature = "ui")]
 pub fn ble_parse_event(event: ffi::ble_event_t) -> BLEEvent {
     match event.type_ {
         ffi::ble_event_type_t_BLE_CONNECTED => BLEEvent::Connected,
@@ -44,8 +40,8 @@ pub fn ble_parse_event(event: ffi::ble_event_t) -> BLEEvent {
                 .data
                 .iter()
                 .take(6)
-                .map(|&b| (b - b'0'))
-                .fold(0, |acc, d| acc * 10 + d as u32);
+                .map(|&b| b - b'0')
+                .fold(0, |acc, d| acc * 10 + u32::from(d));
             BLEEvent::PairingRequest(code)
         }
         ffi::ble_event_type_t_BLE_PAIRING_CANCELLED => BLEEvent::PairingCanceled,
@@ -83,18 +79,21 @@ fn state() -> ffi::ble_state_t {
     state
 }
 
-pub fn pairing_mode(name: &str) -> Result<(), Error> {
-    let res = unsafe { ffi::ble_enter_pairing_mode(name.as_ptr(), name.len()) };
-    res_to_result(res)
+pub fn pairing_mode(name: &str) -> Result<&str, BleError> {
+    let adv_name = prefix_utf8_bytes(name, ADV_NAME_LEN);
+    let res = unsafe { ffi::ble_enter_pairing_mode(adv_name.as_ptr(), adv_name.len()) };
+    res_to_result(res)?;
+    Ok(adv_name)
 }
 
-pub fn switch_on(name: &str) -> Result<(), Error> {
-    unsafe { ffi::ble_set_name(name.as_ptr(), name.len()) };
+pub fn switch_on(name: &str) -> Result<&str, BleError> {
+    let adv_name = set_name(name);
     let res = unsafe { ffi::ble_switch_on() };
-    res_to_result(res)
+    res_to_result(res)?;
+    Ok(adv_name)
 }
 
-pub fn switch_off() -> Result<(), Error> {
+pub fn switch_off() -> Result<(), BleError> {
     let res = unsafe { ffi::ble_switch_off() };
     res_to_result(res)
 }
@@ -107,7 +106,7 @@ pub fn get_enabled() -> bool {
     unsafe { ffi::ble_get_enabled() }
 }
 
-pub fn allow_pairing(code: u32) -> Result<(), Error> {
+pub fn allow_pairing(code: u32) -> Result<(), BleError> {
     let mut tmp_code = code;
     let mut pairing_code: [u8; PAIRING_CODE_LEN] = [0; PAIRING_CODE_LEN];
     for i in (0..PAIRING_CODE_LEN).rev() {
@@ -120,36 +119,37 @@ pub fn allow_pairing(code: u32) -> Result<(), Error> {
     res_to_result(res)
 }
 
-pub fn reject_pairing() -> Result<(), Error> {
+pub fn reject_pairing() -> Result<(), BleError> {
     let res = unsafe { ffi::ble_reject_pairing() };
     res_to_result(res)
 }
 
-pub fn erase_bonds() -> Result<(), Error> {
+pub fn erase_bonds() -> Result<(), BleError> {
     let res = unsafe { ffi::ble_erase_bonds() };
     res_to_result(res)
 }
 
-pub fn unpair(addr: Option<&bt_le_addr_t>) -> Result<(), Error> {
+pub fn unpair(addr: Option<&bt_le_addr_t>) -> Result<(), BleError> {
     let ptr: *const bt_le_addr_t = match addr {
         Some(a) => a as *const bt_le_addr_t,
         None => ptr::null(),
     };
 
     if !unsafe { ffi::ble_unpair(ptr) } {
-        return Err(COMMAND_FAILED);
+        return Err(BleError::CommandFailed);
     }
     Ok(())
 }
 
-pub fn disconnect() -> Result<(), Error> {
+pub fn disconnect() -> Result<(), BleError> {
     let res = unsafe { ffi::ble_disconnect() };
     res_to_result(res)
 }
 
-pub fn set_name(name: &str) {
-    let bytes = prefix_utf8_bytes(name, ADV_NAME_LEN);
-    unsafe { ffi::ble_set_name(bytes.as_ptr(), bytes.len()) }
+pub fn set_name(name: &str) -> &str {
+    let adv_name = prefix_utf8_bytes(name, ADV_NAME_LEN);
+    unsafe { ffi::ble_set_name(adv_name.as_ptr(), adv_name.len()) }
+    adv_name
 }
 
 pub fn set_high_speed(enable: bool) {
@@ -197,18 +197,24 @@ where
     f(&bonds[..size.into()])
 }
 
-pub fn write(bytes: &[u8]) -> Result<(), Error> {
+pub fn write(bytes: &[u8]) -> Result<(), BleError> {
+    if bytes.len() > TX_PACKET_SIZE {
+        return Err(BleError::WriteFailed);
+    }
     let len = bytes.len() as u16;
     let success = unsafe { ffi::ble_write(bytes.as_ptr(), len) };
     if success {
         Ok(())
     } else {
-        Err(WRITE_FAILED)
+        Err(BleError::WriteFailed)
     }
 }
 
-pub fn read(buf: &mut [u8], max_len: usize) -> Result<usize, Error> {
-    let len: u16 = max_len.try_into()?;
+pub fn read(buf: &mut [u8]) -> Result<usize, BleError> {
+    // Derived from `buf` so the two cannot disagree. `ble_read` writes a
+    // fixed-size packet and uses this only to check the buffer is big enough,
+    // so saturating a larger buffer to u16::MAX changes nothing.
+    let len = buf.len().min(u16::MAX as usize) as u16;
     let read_len = unsafe { super::ffi::ble_read(buf.as_mut_ptr(), len) };
-    Ok(read_len.try_into()?)
+    Ok(read_len as usize)
 }

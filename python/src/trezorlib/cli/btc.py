@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
-from typing import TYPE_CHECKING, Dict, List, Optional, TextIO, Tuple
+from typing import TYPE_CHECKING, TextIO
 
 import click
 import construct as c
@@ -101,7 +101,7 @@ XpubStruct = c.Struct(
 )
 
 
-def xpub_deserialize(xpubstr: str) -> Tuple[str, messages.HDNodeType]:
+def xpub_deserialize(xpubstr: str) -> tuple[str, messages.HDNodeType]:
     xpub_bytes = tools.b58check_decode(xpubstr)
     data = XpubStruct.parse(xpub_bytes)
     if data.key[0] == 0:
@@ -123,7 +123,7 @@ def xpub_deserialize(xpubstr: str) -> Tuple[str, messages.HDNodeType]:
     return data.version, node
 
 
-def guess_script_type_from_path(address_n: List[int]) -> messages.InputScriptType:
+def guess_script_type_from_path(address_n: list[int]) -> messages.InputScriptType:
     if len(address_n) < 1 or not tools.is_hardened(address_n[0]):
         return messages.InputScriptType.SPENDADDRESS
 
@@ -139,7 +139,7 @@ def guess_script_type_from_path(address_n: List[int]) -> messages.InputScriptTyp
     return messages.InputScriptType.SPENDADDRESS
 
 
-def get_unlock_path(address_n: List[int]) -> Optional[List[int]]:
+def get_unlock_path(address_n: list[int]) -> list[int] | None:
     if address_n and address_n[0] == tools.H_(10025):
         return address_n[:1]
     return None
@@ -178,12 +178,12 @@ def cli() -> None:
 @click.option("-C", "--chunkify", is_flag=True)
 @with_session
 def get_address(
-    session: "Session",
+    session: Session,
     coin: str,
     address: str,
     script_type: messages.InputScriptType | None,
     show_display: bool,
-    multisig_xpub: List[str],
+    multisig_xpub: list[str],
     multisig_threshold: int | None,
     multisig_suffix_length: int,
     multisig_sort_pubkeys: bool,
@@ -213,7 +213,7 @@ def get_address(
     if script_type is None:
         script_type = guess_script_type_from_path(address_n)
 
-    multisig: Optional[messages.MultisigRedeemScriptType]
+    multisig: messages.MultisigRedeemScriptType | None
     if multisig_xpub:
         if multisig_threshold is None:
             raise click.ClickException("Please specify signature threshold")
@@ -254,14 +254,16 @@ def get_address(
 @click.option("-e", "--curve")
 @click.option("-t", "--script-type", type=ChoiceType(INPUT_SCRIPTS))
 @click.option("-d", "--show-display", is_flag=True)
+@click.option("-i", "--ignore-xpub-magic", is_flag=True)
 @with_session
 def get_public_node(
-    session: "Session",
+    session: Session,
     coin: str,
     address: str,
-    curve: Optional[str],
-    script_type: Optional[messages.InputScriptType],
+    curve: str | None,
+    script_type: messages.InputScriptType | None,
     show_display: bool,
+    ignore_xpub_magic: bool,
 ) -> dict:
     """Get public node of given path."""
     address_n = tools.parse_path(address)
@@ -275,6 +277,7 @@ def get_public_node(
         coin_name=coin,
         script_type=script_type,
         unlock_path=get_unlock_path(address_n),
+        ignore_xpub_magic=ignore_xpub_magic,
     )
     return {
         "node": {
@@ -294,11 +297,11 @@ def _append_descriptor_checksum(desc: str) -> str:
 
 
 def _get_descriptor(
-    session: "Session",
-    coin: Optional[str],
+    session: Session,
+    coin: str | None,
     account: int,
-    purpose: Optional[int],
-    script_type: Optional[messages.InputScriptType],
+    purpose: int | None,
+    script_type: messages.InputScriptType | None,
     show_display: bool,
 ) -> str:
     if purpose is None:
@@ -367,11 +370,11 @@ def _get_descriptor(
 @click.option("-d", "--show-display", is_flag=True)
 @with_session
 def get_descriptor(
-    session: "Session",
-    coin: Optional[str],
+    session: Session,
+    coin: str | None,
     account: int,
-    account_type: Optional[int],
-    script_type: Optional[messages.InputScriptType],
+    account_type: int | None,
+    script_type: messages.InputScriptType | None,
     show_display: bool,
 ) -> str:
     """Get descriptor of given account."""
@@ -393,7 +396,7 @@ def get_descriptor(
 @click.option("-C", "--chunkify", is_flag=True)
 @click.argument("json_file", type=click.File())
 @with_session
-def sign_tx(session: "Session", json_file: TextIO, chunkify: bool) -> None:
+def sign_tx(session: Session, json_file: TextIO, chunkify: bool) -> None:
     """Sign transaction.
 
     Transaction data must be provided in a JSON file. See `transaction-format.md` for
@@ -451,18 +454,21 @@ def sign_tx(session: "Session", json_file: TextIO, chunkify: bool) -> None:
 @click.argument("message")
 @with_session
 def sign_message(
-    session: "Session",
+    session: Session,
     coin: str,
     address: str,
     message: str,
-    script_type: Optional[messages.InputScriptType],
+    script_type: messages.InputScriptType | None,
     electrum_compat: bool,
     chunkify: bool,
-) -> Dict[str, str]:
+) -> dict[str, str]:
     """Sign message using address of given path."""
     address_n = tools.parse_path(address)
     if script_type is None:
         script_type = guess_script_type_from_path(address_n)
+        if script_type is messages.InputScriptType.SPENDMULTISIG:
+            # Message signing is single-key; use the single-key analogue.
+            script_type = messages.InputScriptType.SPENDADDRESS
     res = btc.sign_message(
         session,
         coin,
@@ -487,7 +493,7 @@ def sign_message(
 @click.argument("message")
 @with_session
 def verify_message(
-    session: "Session",
+    session: Session,
     coin: str,
     address: str,
     signature: str,

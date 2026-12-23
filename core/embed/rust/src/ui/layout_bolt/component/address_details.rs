@@ -1,23 +1,17 @@
 use heapless::Vec;
 
-use crate::{
-    error::Error,
-    micropython::buffer::StrBuffer,
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{
-            text::paragraphs::{Paragraph, ParagraphSource, ParagraphVecShort, Paragraphs, VecExt},
-            Component, Event, EventCtx, Paginate, Qr,
-        },
-        geometry::Rect,
-        layout::util::MAX_XPUBS,
-        shape::Renderer,
-        util::Pager,
-    },
-};
-
 use super::{theme, Frame, FrameMsg};
+use crate::micropython::buffer::StrBuffer;
+use crate::micropython::Error;
+use crate::strutil::TString;
+use crate::ui::component::text::paragraphs::{
+    Paragraph, ParagraphSource, ParagraphVecShort, Paragraphs, VecExt,
+};
+use crate::ui::component::{Component, Event, EventCtx, Paginate, Qr};
+use crate::ui::geometry::Rect;
+use crate::ui::layout::util::MAX_XPUBS;
+use crate::ui::shape::Renderer;
+use crate::ui::util::Pager;
 
 pub struct AddressDetails {
     qr_code: Frame<Qr>,
@@ -34,23 +28,17 @@ impl AddressDetails {
         qr_address: TString<'static>,
         case_sensitive: bool,
         details_title: TString<'static>,
-        account: Option<TString<'static>>,
-        path: Option<TString<'static>>,
+        labeled_account: Option<(TString<'static>, TString<'static>)>,
+        labeled_path: Option<(TString<'static>, TString<'static>)>,
     ) -> Result<Self, Error> {
         let mut para = ParagraphVecShort::new();
-        if let Some(a) = account {
-            para.add(Paragraph::new(
-                &theme::TEXT_NORMAL,
-                TR::words__account_colon,
-            ));
-            para.add(Paragraph::new(&theme::TEXT_MONO_DATA, a));
+        if let Some((label, account)) = labeled_account {
+            para.add(Paragraph::new(&theme::TEXT_NORMAL, label));
+            para.add(Paragraph::new(&theme::TEXT_MONO_DATA, account));
         }
-        if let Some(p) = path {
-            para.add(Paragraph::new(
-                &theme::TEXT_NORMAL,
-                TR::address_details__derivation_path_colon,
-            ));
-            para.add(Paragraph::new(&theme::TEXT_MONO_DATA, p));
+        if let Some((label, path)) = labeled_path {
+            para.add(Paragraph::new(&theme::TEXT_NORMAL, label));
+            para.add(Paragraph::new(&theme::TEXT_MONO_DATA, path));
         }
         let result = Self {
             qr_code: Frame::left_aligned(
@@ -122,7 +110,11 @@ impl AddressDetails {
 
     fn total_pages(&self) -> u16 {
         // Base pages (QR and details) plus sum of all xpub pages
-        2 + self.xpub_page_count.iter().map(|&x| x as u16).sum::<u16>()
+        2 + self
+            .xpub_page_count
+            .iter()
+            .map(|&x| u16::from(x))
+            .sum::<u16>()
     }
 }
 

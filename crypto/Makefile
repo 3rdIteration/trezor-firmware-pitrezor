@@ -1,3 +1,5 @@
+.PHONY: all tests tools fuzzer clean clean-fuzzer
+
 # CLANG_VERSION is empty if the compiler is not clang-based
 CLANG_VERSION = $(shell $(CC) --version | sed -nr 's/^.*clang version ([0-9.]+).*$$/\1/p')
 CLANG_VERSION_MAJOR = $(shell echo $(CLANG_VERSION) | cut -f1 -d.)
@@ -38,7 +40,7 @@ OPTFLAGS ?= -O3 -g
 
 CFLAGS   += $(OPTFLAGS) \
             $(SANFLAGS) \
-            -std=gnu99 \
+            -std=gnu11 \
             -W \
             -Wall \
             -Wextra \
@@ -64,9 +66,7 @@ ifneq ($(FUZZER),1) # This can be removed once the fuzzer machine uses at least 
 endif
 
 ZKP_CFLAGS = \
-	-DECMULT_GEN_PREC_BITS=4 \
 	-DECMULT_WINDOW_SIZE=2 \
-	-DENABLE_MODULE_GENERATOR \
 	-DENABLE_MODULE_RECOVERY \
 	-DENABLE_MODULE_SCHNORRSIG \
 	-DENABLE_MODULE_EXTRAKEYS \
@@ -85,7 +85,6 @@ CFLAGS += -I..
 CFLAGS += -DUSE_ETHEREUM=1
 CFLAGS += -DUSE_KECCAK=1
 CFLAGS += -DUSE_MONERO=1
-CFLAGS += -DUSE_NEM=1
 CFLAGS += -DUSE_CARDANO=1
 CFLAGS += -DUSE_INSECURE_PRNG=1
 CFLAGS += -DAES_128
@@ -112,14 +111,13 @@ SRCS  += ed25519-donna/ed25519.c ed25519-donna/curve25519-donna-scalarmult-base.
 SRCS  += monero/base58.c
 SRCS  += monero/serialize.c
 SRCS  += monero/xmr.c
-SRCS  += noise.c
+SRCS  += noise_kk1.c
+SRCS  += noise_xxpsk3.c
 SRCS  += blake256.c
 SRCS  += blake2b.c blake2s.c
 SRCS  += chacha_drbg.c
-SRCS  += groestl.c
 SRCS  += chacha20poly1305/chacha20poly1305.c chacha20poly1305/chacha_merged.c chacha20poly1305/poly1305-donna.c chacha20poly1305/rfc7539.c
 SRCS  += rc4.c
-SRCS  += nem.c
 SRCS  += segwit_addr.c cash_addr.c
 SRCS  += memzero.c
 SRCS  += shamir.c
@@ -135,6 +133,8 @@ SRCS  += tls_prf.c
 SRCS  += hash_to_curve.c
 SRCS  += buffer.c der.c
 SRCS  += elligator2.c
+SRCS  += consteq.c
+SRCS  += fault_handler_noop.c
 
 OBJS   = $(SRCS:.c=.o)
 OBJS  += secp256k1-zkp.o

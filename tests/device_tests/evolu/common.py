@@ -1,24 +1,43 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 import os
 from hashlib import sha256
-from typing import List
 
 from ecdsa import NIST256p, SigningKey
 
 from trezorlib import evolu
 from trezorlib.debuglink import DebugSession as Session
 from trezorlib.debuglink import TrezorTestContext as Client
-from trezorlib.messages import ThpCredentialResponse
+from trezorlib.messages import EvoluDelegatedIdentityKey, ThpCredentialResponse
 from trezorlib.thp import curve25519
-
-from ...common import compact_size
+from trezorlib.tools import compact_size
 
 TEST_randomness = os.urandom(32)
 TEST_host_static_private_key = curve25519.get_private_key(TEST_randomness)
 TEST_host_static_public_key = curve25519.get_public_key(TEST_host_static_private_key)
 
 
-def get_proof(client: Client, header: bytes, arguments: List[bytes]) -> bytes:
-    private_key = get_delegated_identity_key(client)
+def get_proof(
+    client: Client,
+    header: bytes,
+    arguments: list[bytes],
+    rotation_index: int | None = None,
+) -> bytes:
+    private_key = get_delegated_identity_key(client, rotation_index).private_key
     signing_key = SigningKey.from_string(private_key, curve=NIST256p)
 
     ctx = sha256()
@@ -30,7 +49,7 @@ def get_proof(client: Client, header: bytes, arguments: List[bytes]) -> bytes:
     return signing_key.sign_digest(ctx.digest())
 
 
-def get_invalid_proof(client: Client, header: bytes, arguments: List[bytes]) -> bytes:
+def get_invalid_proof(client: Client, header: bytes, arguments: list[bytes]) -> bytes:
     valid_proof = get_proof(client, header, arguments)
     # tamper with the proof to make it invalid
     invalid_proof = (
@@ -47,17 +66,16 @@ class ThpPairingResult:
         self.credential: ThpCredentialResponse = credential
 
 
-def pair_and_get_credential(client: Client) -> ThpPairingResult:
-    from ..thp.connect import nfc_pairing, prepare_channel_for_pairing
+def pair_and_get_credential(test_ctx: Client) -> ThpPairingResult:
+    from ..thp.connect import prepare_channel_for_pairing
 
-    prepare_channel_for_pairing(
-        client, host_static_privkey=TEST_host_static_private_key
+    pairing = prepare_channel_for_pairing(
+        test_ctx, host_static_privkey=TEST_host_static_private_key, nfc_pairing=True
     )
-    nfc_pairing(client)
-    credential = client.pairing.request_credential(autoconnect=False)
-    client.pairing.finish()
+    credential = pairing.request_credential(autoconnect=False)
+    pairing.finish()
 
-    return ThpPairingResult(client.get_session(), credential)
+    return ThpPairingResult(test_ctx.get_session(), credential)
 
 
 def pair_and_get_invalid_credential(client: Client) -> ThpPairingResult:
@@ -74,14 +92,19 @@ def pair_and_get_invalid_credential(client: Client) -> ThpPairingResult:
     return pairing_result
 
 
-def get_delegated_identity_key(client: Client) -> bytes:
+def get_delegated_identity_key(
+    client: Client, rotation_index: int | None = None
+) -> EvoluDelegatedIdentityKey:
     if client.is_thp():
         pairing_data = pair_and_get_credential(client)
         return evolu.get_delegated_identity_key(
-            client.get_session(),
+            session=pairing_data.session,
             thp_credential=pairing_data.credential.credential,
+            rotation_index=rotation_index,
         )
     elif client.is_protocol_v1():
-        return evolu.get_delegated_identity_key(client.get_session())
+        return evolu.get_delegated_identity_key(
+            client.get_session(), rotation_index=rotation_index
+        )
     else:
         raise ValueError("Unsupported protocol version")

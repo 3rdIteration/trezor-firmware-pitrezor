@@ -7,14 +7,15 @@ stepped through until completion, and can get asynchronously blocked by
 See `schedule`, `run`, and syscalls `sleep`, `wait`, `signal` and `race`.
 """
 
+import timeq
 import utime
-import utimeq
 from typing import TYPE_CHECKING
 
 from trezor import io, log
 
 if TYPE_CHECKING:
-    from typing import Any, Awaitable, Callable, Coroutine, Generator, Generic, TypeVar
+    from collections.abc import Awaitable, Callable, Coroutine, Generator
+    from typing import Any, Generic, TypeVar
 
     from .loop import wait
 
@@ -28,7 +29,7 @@ else:
     T = 0
 
 # tasks scheduled for execution in the future
-_queue = utimeq.utimeq(64)
+_queue = timeq.timeq(64)
 
 # tasks paused on I/O
 _paused: dict[int, set[Task]] = {}
@@ -238,8 +239,9 @@ class sleep(Syscall[int]):
 class wait(Syscall[T]):
     """
     Pause current task, and resume only after a message on `msg_iface` is
-    received.  Messages are received either from an USB interface, or the
-    touch display.  Result value is a tuple of message values.
+    received.  Messages are received either from an USB/BLE interface,
+    or the touch display, or a physical button.  Result value is a tuple of
+    message values.
 
     Example:
 
@@ -447,9 +449,12 @@ class mailbox(Syscall[T]):
         if not self.is_empty():
             value = self.value
             self.clear()
-            # XXX self.value is of type T | object, but we are returning it as T
-            # what we want to say is `assert isinstance(value, T)` but that doesn't work
-            return value  # type: ignore [Type "T@mailbox | object" is not assignable to type "T@mailbox"]
+            if isinstance(value, BaseException):
+                raise value
+            else:
+                # XXX self.value is of type T | object, but we are returning it as T
+                # what we want to say is `assert isinstance(value, T)` but that doesn't work
+                return value  # type: ignore [Type "T@mailbox | object" is not assignable to type "T@mailbox"]
 
         # otherwise, wait for a value
         try:
@@ -500,7 +505,7 @@ class spawn(Syscall[T]):
     def __init__(self, task: Task[T]) -> None:
         self.task = task
         self.callback: Task | None = None
-        self.finalizer_callback: Callable[["spawn"], None] | None = None
+        self.finalizer_callback: Callable[[spawn], None] | None = None
         self.finished = False
         self.return_value: Any = None
 

@@ -1,13 +1,5 @@
 from typing import *
 from buffer_types import *
-
-
-# upymod/modtrezorutils/modtrezorutils-meminfo.h
-def meminfo(filename: str | None) -> None:
-    """
-    Dumps map of micropython GC arena to a file.
-    The JSON file can be decoded by analyze-memory-dump.py
-    """
 from trezor import utils
 
 
@@ -24,9 +16,8 @@ def telemetry_get() -> tuple[int, int, int, int] | None:
 def consteq(sec: AnyBytes, pub: AnyBytes) -> bool:
     """
     Compares the private information in `sec` with public, user-provided
-    information in `pub`.  Runs in constant time, corresponding to a length
-    of `pub`.  Can access memory behind valid length of `sec`, caller is
-    expected to avoid any invalid memory access.
+    information in `pub`.  Runs in constant time, corresponding to the
+    length of `pub`.
     """
 
 
@@ -81,10 +72,10 @@ def firmware_vendor() -> str:
 
 
 # upymod/modtrezorutils/modtrezorutils.c
-def delegated_identity() -> bytes:
+def delegated_identity(rotation_index: int) -> bytes:
     """
     Returns the delegated identity key used for registration and space
-    management at Evolu.
+    management at Quota Manager.
     """
 
 
@@ -145,13 +136,11 @@ def zero_unused_stack() -> None:
     """
     Zero unused stack memory.
     """
-
-
-# upymod/modtrezorutils/modtrezorutils.c
-def estimate_unused_stack() -> int:
-    """
-    Estimate unused stack size.
-    """
+if __debug__:
+    def estimate_unused_stack() -> int:
+        """
+        Estimate unused stack size.
+        """
 if __debug__:
     def enable_oom_dump() -> None:
         """
@@ -166,6 +155,8 @@ if __debug__:
     def get_gc_info() -> dict[str, int]:
         """
         Get GC heap stats, updated by `update_gc_info`.
+        `used_{min,max}` are measured after each collection (since
+        the last call), so they exclude garbage freed by that collection.
         """
 if __debug__:
     def update_gc_info() -> None:
@@ -246,12 +237,27 @@ def set_log_filter(filter: str) -> None:
     """
     Sets filter string for syslog
     """
-SCM_REVISION: bytes
-"""Git commit hash of the firmware."""
+
+
+# upymod/modtrezorutils/modtrezorutils.c
+def get_scm_revision(xor2: int) -> bytes:
+    """
+    Returns SCM revision of the firmware.
+    """
+
+
+# upymod/modtrezorutils/modtrezorutils.c
+def meminfo(filename: str | None) -> None:
+    """
+    Dumps map of micropython GC arena to a file.
+    The JSON file can be decoded by analyze-memory-dump.py
+    """
 VERSION: VersionTuple
 """Firmware version as a tuple (major, minor, patch, build)."""
 USE_BLE: bool
 """Whether the hardware supports BLE."""
+USE_NFC: bool
+"""Whether the hardware supports NFC."""
 USE_SD_CARD: bool
 """Whether the hardware supports SD card."""
 USE_SERIAL_NUMBER: bool
@@ -266,8 +272,12 @@ USE_OPTIGA: bool
 """Whether the hardware supports Optiga secure element."""
 USE_TROPIC: bool
 """Whether the hardware supports Tropic Square secure element."""
+USE_MCU_ATTESTATION: bool
+"""Whether the hardware supports MCU attestation signing and certificate."""
 USE_TOUCH: bool
 """Whether the hardware supports touch screen."""
+USE_TOUCH_WAKEUP: bool
+"""Whether the hardware supports touch-based wakeup."""
 USE_BUTTON: bool
 """Whether the hardware supports two-button input."""
 USE_POWER_MANAGER: bool
@@ -280,6 +290,14 @@ USE_APP_LOADING: bool
 """Whether the firmware supports loading 3rd-party applications."""
 USE_TELEMETRY: bool
 """Whether a telemetry is supported."""
+USE_MINISCRIPT: bool
+"""Whether Miniscript is supported."""
+USE_K1N1: bool
+"""Whether K1N1 is supported."""
+USE_AES_GCM: bool
+"""Whether the AES-GCM is supported."""
+USE_WARD: bool
+"""Whether WARD is supported."""
 MODEL: str
 """Model name."""
 MODEL_FULL_NAME: str
@@ -297,7 +315,7 @@ EMULATOR: bool
 BITCOIN_ONLY: bool
 """Whether the firmware is Bitcoin-only."""
 UI_LAYOUT: str
-"""UI layout identifier ("BOLT"-T, "CAESAR"-TS3, "DELIZIA"-TS5)."""
+"""UI layout identifier (BOLT/CAESAR/DELIZIA/ECKHART)."""
 USE_THP: bool
 """Whether the firmware supports Trezor-Host Protocol (version 2)."""
 NOTIFY_BOOT: int
@@ -320,6 +338,8 @@ NOTIFY_WIPE: int
 """Notification event: factory reset (wipe) invoked"""
 NOTIFY_UNPAIR: int
 """Notification event: BLE bonding for current connection deleted"""
+SCM_REVISION_XOR2: int
+"""XOR2 byte for SCM revision obfuscation."""
 
 if __debug__:
     DISABLE_ANIMATION: bool

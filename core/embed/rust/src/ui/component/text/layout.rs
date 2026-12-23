@@ -1,8 +1,9 @@
-use crate::ui::{
-    display::{toif::Icon, Color, Font, GlyphMetrics},
-    geometry::{Alignment, Alignment2D, Dimensions, Offset, Point, Rect},
-    shape::{self, Renderer},
-};
+#[cfg(not(feature = "bootloader"))]
+use crate::ui::display::font::GlyphData;
+use crate::ui::display::toif::Icon;
+use crate::ui::display::{Color, Font, GlyphMetrics};
+use crate::ui::geometry::{Alignment, Alignment2D, Dimensions, Offset, Point, Rect};
+use crate::ui::shape::{self, Renderer};
 
 const ELLIPSIS: &str = "...";
 
@@ -104,7 +105,8 @@ pub struct TextStyle {
     pub page_breaking: PageBreaking,
 
     /// Optionally chunkify all the text with a specified chunk
-    /// size and pixel offset for the next chunk.
+    /// size and pixel offset for the next chunk. Only printable ASCII
+    /// text is chunkified, see `TextLayout::layout_text`.
     pub chunks: Option<Chunks>,
 
     /// Optionally increase the vertical space between text lines
@@ -262,6 +264,34 @@ impl TextLayout {
         fit
     }
 
+    /// Render the text, ensuring that the end of the text stays visible.
+    ///
+    /// If the text laid out in `self.bounds` is taller than the `clip` area,
+    /// the text is shifted upwards so that its bottom edge is aligned with
+    /// the bottom of `clip` and the beginning of the text is cut off. The
+    /// rendering is then clipped to `clip`. Otherwise, the text is rendered
+    /// normally within `self.bounds`.
+    pub fn render_text_ensure_end_visible<'s>(
+        &self,
+        text: &str,
+        clip: Rect,
+        target: &mut impl Renderer<'s>,
+    ) {
+        let height = match self.fit_text(text) {
+            LayoutFit::Fitting { height, .. } => height,
+            LayoutFit::OutOfBounds { .. } => self.bounds.height(),
+        };
+        let dy = self.bounds.y0 + height - clip.y1;
+        if dy <= 0 {
+            self.render_text(text, target, true);
+        } else {
+            let shifted = self.with_bounds(self.bounds.translate(Offset::y(-dy)));
+            target.in_clip(clip, &|target| {
+                shifted.render_text(text, target, true);
+            });
+        }
+    }
+
     /// Loop through the `text` and try to fit it on the current screen,
     /// reporting events to `sink`, which may do something with them (e.g. draw
     /// on screen).
@@ -274,6 +304,21 @@ impl TextLayout {
         let init_cursor = *cursor;
         let mut remaining_text = text;
         let mut num_lines = 1;
+
+        // Only text made of the font's own ASCII glyphs is chunkified. Chunks
+        // are meant for text such as addresses, where all chars are about
+        // equally wide. Other chars may be drawn as their code points, which
+        // are much wider, so a chunk of them might not fit on any line and the
+        // layout would never get past it. The bootloader draws no code points.
+        #[cfg(not(feature = "bootloader"))]
+        let chunks = self.style.chunks.filter(|_| {
+            text.chars().all(|ch| {
+                u16::try_from(ch)
+                    .is_ok_and(|codepoint| GlyphData::ASCII_GLYPHS.contains(&codepoint))
+            })
+        });
+        #[cfg(feature = "bootloader")]
+        let chunks = self.style.chunks;
 
         // Check if bounding box is high enough for at least one line.
         if cursor.y > self.bottom_y() {
@@ -293,7 +338,7 @@ impl TextLayout {
             // Move the cursor to the right, always the same distance
             // Special case in chunkifying text - move the cursor so that we
             // start with the second chunk.
-            if let Some(chunk_config) = self.style.chunks {
+            if let Some(chunk_config) = chunks {
                 // Showing the arrow at the last chunk position
                 // Assuming mono-font, so all the letters have the same width
                 let letter_size = self.style.text_font.text_width("a");
@@ -305,15 +350,13 @@ impl TextLayout {
                 sink.prev_page_ellipsis(*cursor, self);
                 cursor.x += self.style.prev_page_ellipsis_width();
             }
-            // Ignore leading '\r' character if the above ellipsis has been drawn
-            remaining_text = remaining_text.strip_prefix('\r').unwrap_or(remaining_text);
         }
 
         while !remaining_text.is_empty() {
             let mut force_next_page = false;
 
             // Check if we have not reached the maximum number of lines we want to draw.
-            if let Some(max_rows) = self.style.chunks.and_then(|c| c.max_rows) {
+            if let Some(max_rows) = chunks.and_then(|c| c.max_rows) {
                 if num_lines >= max_rows {
                     force_next_page = true;
                 }
@@ -337,10 +380,10 @@ impl TextLayout {
                 self.style.text_font,
                 self.style.line_breaking,
                 line_ending_space,
-                self.style.chunks,
+                chunks,
             );
 
-            if let Some(chunk_config) = self.style.chunks {
+            if let Some(chunk_config) = chunks {
                 // Last chunk on the page should not be rendered, put just ellipsis there
                 // Chunks is last when the next chunk would not fit on the page horizontally or
                 // the span doesn't cover the whole chunk size
@@ -581,9 +624,9 @@ where
 
 #[cfg(feature = "ui_debug")]
 pub mod trace {
-    use crate::{trace::ListTracer, ui::geometry::Point};
-
     use super::*;
+    use crate::trace::ListTracer;
+    use crate::ui::geometry::Point;
 
     /// `LayoutSink` for debugging purposes.
     pub struct TraceSink<'a>(pub &'a mut dyn ListTracer);
@@ -682,12 +725,11 @@ impl Span {
         chunks: Option<Chunks>,
     ) -> Self {
         const ASCII_LF: char = '\n';
-        const ASCII_CR: char = '\r';
         const ASCII_SPACE: char = ' ';
         const ASCII_HYPHEN: char = '-';
 
         fn is_whitespace(ch: char) -> bool {
-            ch == ASCII_SPACE || ch == ASCII_LF || ch == ASCII_CR
+            ch == ASCII_SPACE || ch == ASCII_LF
         }
 
         // Checking if the trimmed text fits the line - the whitespace is not being
@@ -728,17 +770,25 @@ impl Span {
         };
 
         let mut span_width = 0;
+        let mut prev_char: Option<char> = None;
         let mut found_any_whitespace = false;
 
         let mut char_indices_iter = text.char_indices().peekable();
         // Iterating manually because we need a reference to the iterator inside the
         // loop.
         while let Some((i, ch)) = char_indices_iter.next() {
-            let char_width = text_font.char_width(ch);
+            let kern = prev_char.map_or(0, |p| text_font.get_kerning(p, ch));
+            let char_width = text_font.char_width(ch) + kern;
 
             // All chunkification logic goes here.
             if let Some(chunkify_config) = chunks {
-                let final_index = text.len().min(usize::from(chunkify_config.chunk_size));
+                let final_index = match text
+                    .char_indices()
+                    .nth(usize::from(chunkify_config.chunk_size))
+                {
+                    Some((index, _char)) => index,
+                    None => text.len(),
+                };
                 let chunk_width = text_font.text_width(&text[..final_index]);
                 if chunk_width <= max_width {
                     return Self {
@@ -765,12 +815,7 @@ impl Span {
                 line.advance.x = span_width;
                 line.insert_hyphen_before_line_break = false;
                 line.skip_next_chars = 1;
-                if ch == ASCII_CR {
-                    // We'll be breaking the line, but advancing the cursor only by a half of the
-                    // regular line height.
-                    line.advance.y = text_font.line_height() / 2;
-                }
-                if ch == ASCII_LF || ch == ASCII_CR {
+                if ch == ASCII_LF {
                     // End of line, break immediately.
                     return line;
                 }
@@ -796,6 +841,7 @@ impl Span {
             }
 
             span_width += char_width;
+            prev_char = Some(ch);
         }
 
         // The whole text is fitting on the current line.
@@ -811,6 +857,7 @@ impl Span {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::display::font::tests::FONT;
 
     #[derive(Copy, Clone)]
     pub struct Fixed {
@@ -830,6 +877,10 @@ mod tests {
         fn text_width(&self, text: &str) -> i16 {
             self.width * text.len() as i16
         }
+
+        fn get_kerning(&self, _left: char, _right: char) -> i16 {
+            0
+        }
     }
 
     const FIXED_FONT: Fixed = Fixed {
@@ -839,14 +890,14 @@ mod tests {
 
     #[test]
     fn test_span() {
-        assert_eq!(spans_from("hello", 5), vec![("hello", false)]);
-        assert_eq!(spans_from("", 5), vec![("", false)]);
+        assert_eq!(spans_from("hello", 5, None), vec![("hello", false)]);
+        assert_eq!(spans_from("", 5, None), vec![("", false)]);
         assert_eq!(
-            spans_from("hello world", 5),
+            spans_from("hello world", 5, None),
             vec![("hello", false), ("world", false)]
         );
         assert_eq!(
-            spans_from("hello\nworld", 5),
+            spans_from("hello\nworld", 5, None),
             vec![("hello", false), ("world", false)]
         );
     }
@@ -855,7 +906,7 @@ mod tests {
     #[ignore]
     fn test_leading_trailing() {
         assert_eq!(
-            spans_from("\nhello\nworld\n", 5),
+            spans_from("\nhello\nworld\n", 5, None),
             vec![("", false), ("hello", false), ("world", false), ("", false)]
         );
     }
@@ -863,7 +914,7 @@ mod tests {
     #[test]
     fn test_long_word() {
         assert_eq!(
-            spans_from("Down with the establishment!", 5),
+            spans_from("Down with the establishment!", 5, None),
             vec![
                 ("Down", false),
                 ("with", false),
@@ -879,12 +930,16 @@ mod tests {
     #[test]
     fn test_char_boundary() {
         assert_eq!(
-            spans_from("+ěščřžýáíé", 5),
+            spans_from("+ěščřžýáíé", 5, None),
             vec![("+ěšč", true), ("řžýá", true), ("íé", false)]
+        );
+        assert_eq!(
+            spans_from("+ěščřžýáíé", 100, Some(Chunks::new(4, 0))),
+            vec![("+ěšč", false), ("řžýá", false), ("íé", false)]
         );
     }
 
-    fn spans_from(text: &str, max_width: i16) -> Vec<(&str, bool)> {
+    fn spans_from(text: &str, max_width: i16, chunks: Option<Chunks>) -> Vec<(&str, bool)> {
         let mut spans = vec![];
         let mut remaining_text = text;
         loop {
@@ -894,7 +949,7 @@ mod tests {
                 FIXED_FONT,
                 LineBreaking::BreakAtWhitespace,
                 0,
-                None,
+                chunks,
             );
             spans.push((
                 &remaining_text[..span.length],
@@ -934,5 +989,38 @@ mod tests {
         assert_eq!(i.next(), Some("Hello"));
         assert_eq!(i.next(), Some("World!"));
         assert_eq!(i.next(), None);
+    }
+
+    /// Collects the text spans reported by the layout.
+    #[derive(Default)]
+    struct Spans(Vec<String>);
+
+    impl LayoutSink for Spans {
+        fn text(&mut self, _cursor: Point, _layout: &TextLayout, text: &str) {
+            self.0.push(text.into());
+        }
+    }
+
+    #[test]
+    fn test_chunks_printable_ascii_only() {
+        let style = TextStyle::new(
+            FONT,
+            Color::white(),
+            Color::black(),
+            Color::white(),
+            Color::white(),
+        )
+        .with_chunks(Chunks::new(4, 0));
+        let layout = TextLayout::new(style).with_bounds(Rect::from_size(Offset::new(1000, 1000)));
+        let spans = |text| {
+            let mut sink = Spans::default();
+            layout.layout_text(text, &mut layout.initial_cursor(), &mut sink);
+            sink.0
+        };
+
+        assert_eq!(spans("abcdefgh"), ["abcd", "efgh"]);
+        // Text with a non-ASCII or a control char is laid out without chunks.
+        assert_eq!(spans("abcdéfgh"), ["abcdéfgh"]);
+        assert_eq!(spans("abcd\u{1}fgh"), ["abcd\u{1}fgh"]);
     }
 }

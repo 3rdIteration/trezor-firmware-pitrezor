@@ -1,21 +1,14 @@
 use core::mem;
 
-use crate::{
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{Component, Event, EventCtx, Label, Never},
-        geometry::{Alignment2D, Offset, Rect},
-        shape::Renderer,
-        util::animation_disabled,
-    },
-};
-
-use super::super::{
-    constant::SCREEN,
-    cshape::{render_loader, render_loader_indeterminate, ScreenBorder},
-    theme,
-};
+use super::super::constant::SCREEN;
+use super::super::cshape::{render_loader, render_loader_indeterminate, ScreenBorder};
+use super::super::theme;
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::{Component, Event, EventCtx, Label, Never};
+use crate::ui::geometry::{Alignment2D, Offset, Rect};
+use crate::ui::shape::Renderer;
+use crate::ui::util::animation_disabled;
 
 const LOADER_SPEED: u16 = 5;
 
@@ -121,15 +114,15 @@ impl Component for ProgressScreen {
                 ctx.request_anim_frame();
                 ctx.request_paint();
             }
-            Event::Progress(new_value, new_description) => {
-                if mem::replace(&mut self.value, new_value) != new_value {
-                    if !animation_disabled() {
-                        ctx.request_paint();
-                    }
-                    if self.description.text() != &new_description {
-                        self.description.set_text(new_description);
-                        ctx.request_paint();
-                    }
+            Event::Progress(new_value, new_description)
+                if mem::replace(&mut self.value, new_value) != new_value =>
+            {
+                if !animation_disabled() {
+                    ctx.request_paint();
+                }
+                if self.description.text() != &new_description {
+                    self.description.set_text(new_description);
+                    ctx.request_paint();
                 }
             }
             _ => {}

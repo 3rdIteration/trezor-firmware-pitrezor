@@ -1,49 +1,41 @@
 use core::cmp::Ordering;
 
-use crate::{
-    error::Error,
-    io::BinaryData,
-    maybe_trace::MaybeTrace,
-    micropython::{buffer::StrBuffer, gc::Gc, iter::IterBuf, list::List, obj::Obj, util},
-    strutil::TString,
-    translations::TR,
-    ui::{
-        component::{
-            text::{
-                op::OpTextLayout,
-                paragraphs::{
-                    Checklist, Paragraph, ParagraphSource, ParagraphVecLong, ParagraphVecShort,
-                    Paragraphs, VecExt,
-                },
-                TextStyle,
-            },
-            Component, ComponentExt, Empty, FormattedText, Label, LineBreaking, Paginate, Timeout,
-        },
-        geometry,
-        layout::{
-            obj::{LayoutMaybeTrace, LayoutObj, RootComponent},
-            util::{ConfirmValueParams, RecoveryType},
-        },
-        notification::Notification,
-        ui_firmware::{
-            FirmwareUI, MAX_CHECKLIST_ITEMS, MAX_GROUP_SHARE_LINES, MAX_MENU_ITEMS,
-            MAX_PAIRED_DEVICES, MAX_WORD_QUIZ_ITEMS,
-        },
-        ModelUI,
-    },
-};
-
-use super::{
-    component::{
-        AddressDetails, ButtonActions, ButtonDetails, ButtonLayout, ButtonPage, ChoiceControls,
-        CoinJoinProgress, ConfirmHomescreen, Flow, FlowPages, Frame, Homescreen, Lockscreen,
-        NumberInput, Page, PassphraseEntry, PinEntry, Progress, ScrollableFrame, ShareWords,
-        ShowMore, SimpleChoice, WordlistEntry, WordlistType,
-    },
-    constant, fonts, theme, UICaesar,
-};
-
 use heapless::Vec;
+
+use super::component::{
+    AddressDetails, ButtonActions, ButtonDetails, ButtonLayout, ButtonPage, ChoiceControls,
+    CoinJoinProgress, ConfirmHomescreen, Flow, FlowPages, Frame, Homescreen, Lockscreen, MenuNav,
+    NumberInput, Page, PassphraseEntry, PinEntry, Progress, ScrollableFrame, ShareWords,
+    SimpleChoice, Tutorial, WordlistEntry, WordlistType, SIMPLE_CHOICE_MAX_LENGTH,
+};
+use super::{fonts, theme, UICaesar};
+use crate::io::BinaryData;
+use crate::maybe_trace::MaybeTrace;
+use crate::micropython::buffer::StrBuffer;
+use crate::micropython::gc::Gc;
+use crate::micropython::iter::IterBuf;
+use crate::micropython::list::List;
+use crate::micropython::{util, Error, Obj};
+use crate::strutil::TString;
+use crate::translations::TR;
+use crate::ui::component::text::op::OpTextLayout;
+use crate::ui::component::text::paragraphs::{
+    Checklist, Paragraph, ParagraphSource, ParagraphVecLong, ParagraphVecShort, Paragraphs, VecExt,
+};
+use crate::ui::component::text::TextStyle;
+use crate::ui::component::{
+    Component, ComponentExt, Empty, FlowMsg, FormattedText, LineBreaking, Never, PageMsg, Paginate,
+    Timeout,
+};
+use crate::ui::layout::menu_item_intent::MenuItemIntent;
+use crate::ui::layout::obj::{LayoutMaybeTrace, LayoutObj, RootComponent};
+use crate::ui::layout::util::{ConfirmValueParams, PropsList, RecoveryType};
+use crate::ui::notification::Notification;
+use crate::ui::ui_firmware::{
+    DeviceMenuParams, FirmwareUI, SelectMenuItem, MAX_CHECKLIST_ITEMS, MAX_GROUP_SHARE_LINES,
+    MAX_MENU_ITEMS, MAX_WORD_QUIZ_ITEMS,
+};
+use crate::ui::{geometry, ModelUI};
 
 impl FirmwareUI for UICaesar {
     fn confirm_action(
@@ -55,11 +47,11 @@ impl FirmwareUI for UICaesar {
         _cancel: bool,
         verb_cancel: Option<TString<'static>>,
         hold: bool,
-        _hold_danger: bool,
+        _danger: bool,
         reverse: bool,
         _prompt_screen: bool,
         _prompt_title: Option<TString<'static>>,
-        _external_menu: bool, // TODO: will eventually replace the internal menu
+        external_menu: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let paragraphs = {
             let action = action.unwrap_or("".into());
@@ -83,6 +75,7 @@ impl FirmwareUI for UICaesar {
             verb.unwrap_or(TString::empty()),
             verb_cancel,
             hold,
+            external_menu.then_some(MenuNav::Menu),
             false,
         )
     }
@@ -98,19 +91,7 @@ impl FirmwareUI for UICaesar {
         let verb = verb.unwrap_or(TR::buttons__confirm.into());
         let address: TString = address.try_into()?;
 
-        let get_page = move |page_index| {
-            assert!(page_index == 0);
-            let (btn_layout, btn_actions) = if info_button {
-                (
-                    ButtonLayout::cancel_armed_info(verb),
-                    ButtonActions::cancel_confirm_info(),
-                )
-            } else {
-                (
-                    ButtonLayout::cancel_none_text(verb),
-                    ButtonActions::cancel_none_confirm(),
-                )
-            };
+        let address_ops = move || {
             let mut ops = OpTextLayout::new(theme::TEXT_MONO_DATA);
             if let Some(label) = address_label {
                 // NOTE: need to explicitly turn off the chunkification before rendering the
@@ -119,21 +100,32 @@ impl FirmwareUI for UICaesar {
                 if chunkify {
                     ops.add_chunkify_text(None);
                 }
-                ops.add_text_with_font(label, fonts::FONT_NORMAL)
-                    .add_newline();
+                // the label is a text, breaking only at whitespace
+                ops.add_line_breaking(LineBreaking::BreakAtWhitespace)
+                    .add_text_with_font(label, fonts::FONT_NORMAL)
+                    .add_newline()
+                    .add_line_breaking(theme::TEXT_MONO_DATA.line_breaking);
             }
             if chunkify {
                 // Chunkifying the address into smaller pieces when requested
                 ops.add_chunkify_text(Some((theme::MONO_CHUNKS, 2)));
             }
             ops.add_text_with_font(address, fonts::FONT_MONO);
-            let formatted = FormattedText::new(ops).vertically_centered();
-            Page::new(btn_layout, btn_actions, formatted).with_title(title)
+            FormattedText::new(ops).vertically_centered()
         };
-        let pages = FlowPages::new(get_page, 1);
 
-        let obj = LayoutObj::new(Flow::new(pages))?;
-        Ok(obj)
+        // The info is in the context menu, opened by the left button. Without
+        // it, the left button cancels.
+        let menu_nav = if info_button {
+            MenuNav::Menu
+        } else {
+            MenuNav::Close
+        };
+        let content = ButtonPage::new(address_ops(), theme::BG)
+            .with_menu_nav(menu_nav)
+            .with_confirm_btn(Some(ButtonDetails::text(verb)));
+        let frame = ScrollableFrame::new(content).with_title(title);
+        LayoutObj::new(frame)
     }
 
     fn confirm_trade(
@@ -155,15 +147,15 @@ impl FirmwareUI for UICaesar {
         _subtitle: Option<TString<'static>>,
         verb: Option<TString<'static>>,
         verb_cancel: Option<TString<'static>>,
-        _info: bool,
+        info: bool,
         hold: bool,
         chunkify: bool,
         _page_counter: bool,
         _prompt_screen: bool,
         _cancel: bool,
-        _back_button: bool,
-        _warning_footer: Option<TString<'static>>,
-        _external_menu: bool,
+        back_button: bool,
+        _footer: Option<(TString<'static>, bool)>,
+        external_menu: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let paragraphs = ConfirmValueParams {
             description: description.unwrap_or("".into()),
@@ -188,7 +180,15 @@ impl FirmwareUI for UICaesar {
             verb.unwrap_or(TR::buttons__confirm.into()),
             verb_cancel,
             hold,
-            false,
+            // `info` is a menu with choices how to continue the flow
+            if external_menu {
+                Some(MenuNav::Menu)
+            } else if info {
+                Some(MenuNav::ChoiceMenu)
+            } else {
+                None
+            },
+            back_button,
         )
     }
 
@@ -198,8 +198,10 @@ impl FirmwareUI for UICaesar {
         _subtitle: Option<TString<'static>>,
         _verb: Option<TString<'static>>,
         _verb_cancel: Option<TString<'static>>,
+        _verb_view_all: Option<TString<'static>>,
         _hold: bool,
         _chunkify: bool,
+        _external_menu: bool,
     ) -> Result<Gc<LayoutObj>, Error> {
         Err::<Gc<LayoutObj>, Error>(Error::NotImplementedError)
     }
@@ -213,27 +215,12 @@ impl FirmwareUI for UICaesar {
     }
 
     fn confirm_coinjoin(
-        max_rounds: TString<'static>,
-        max_feerate: TString<'static>,
+        _max_rounds: TString<'static>,
+        _max_feerate: TString<'static>,
+        _max_coordinator_fee_pct: TString<'static>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        // Decreasing bottom padding between paragraphs to fit one screen
-        let paragraphs = Paragraphs::new([
-            Paragraph::new(&theme::TEXT_BOLD, TR::coinjoin__max_rounds).with_bottom_padding(2),
-            Paragraph::new(&theme::TEXT_MONO, max_rounds),
-            Paragraph::new(&theme::TEXT_BOLD, TR::coinjoin__max_mining_fee)
-                .with_bottom_padding(2)
-                .no_break(),
-            Paragraph::new(&theme::TEXT_MONO, max_feerate).with_bottom_padding(2),
-        ]);
-
-        content_in_button_page(
-            TR::coinjoin__title.into(),
-            paragraphs,
-            TR::buttons__hold_to_confirm.into(),
-            None,
-            true,
-            false,
-        )
+        // Composed in Python from `confirm_properties`.
+        Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
     }
 
     fn confirm_emphasized(
@@ -244,6 +231,7 @@ impl FirmwareUI for UICaesar {
         Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
     }
 
+    #[cfg(feature = "universal_fw")]
     fn confirm_fido(
         title: TString<'static>,
         app_name: TString<'static>,
@@ -306,70 +294,15 @@ impl FirmwareUI for UICaesar {
         Ok(obj)
     }
 
-    fn confirm_firmware_update(
-        description: TString<'static>,
-        fingerprint: TString<'static>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
-        use super::component::bl_confirm::Confirm;
-        let title = TR::firmware_update__title;
-        let message = Label::left_aligned(description, theme::TEXT_NORMAL).vertically_centered();
-        let fingerprint = Label::left_aligned(
-            fingerprint,
-            theme::TEXT_NORMAL.with_line_breaking(LineBreaking::BreakWordsNoHyphen),
-        )
-        .vertically_centered();
-
-        let layout = RootComponent::new(
-            Confirm::new(
-                theme::BG,
-                title.into(),
-                message,
-                None,
-                TR::buttons__install.as_tstring(),
-                false,
-            )
-            .with_info_screen(
-                TR::firmware_update__title_fingerprint.as_tstring(),
-                fingerprint,
-            ),
-        );
-        Ok(layout)
-    }
-
     fn confirm_modify_fee(
         _title: TString<'static>,
-        sign: i32,
-        user_fee_change: TString<'static>,
-        total_fee_new: TString<'static>,
-        fee_rate_amount: Option<TString<'static>>,
+        _sign: i32,
+        _user_fee_change: TString<'static>,
+        _total_fee_new: TString<'static>,
+        _fee_rate_amount: Option<TString<'static>>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        let (description, change) = match sign {
-            s if s < 0 => (TR::modify_fee__decrease_fee, user_fee_change),
-            s if s > 0 => (TR::modify_fee__increase_fee, user_fee_change),
-            _ => (TR::modify_fee__no_change, "".into()),
-        };
-
-        let mut paragraphs_vec = ParagraphVecShort::new();
-        paragraphs_vec
-            .add(Paragraph::new(&theme::TEXT_BOLD, description))
-            .add(Paragraph::new(&theme::TEXT_MONO, change))
-            .add(Paragraph::new(&theme::TEXT_BOLD, TR::modify_fee__transaction_fee).no_break())
-            .add(Paragraph::new(&theme::TEXT_MONO, total_fee_new));
-
-        if let Some(fee_rate_amount) = fee_rate_amount {
-            paragraphs_vec
-                .add(Paragraph::new(&theme::TEXT_BOLD, TR::modify_fee__fee_rate).no_break())
-                .add(Paragraph::new(&theme::TEXT_MONO, fee_rate_amount));
-        }
-
-        content_in_button_page(
-            TR::modify_fee__title.into(),
-            paragraphs_vec.into_paragraphs(),
-            TR::buttons__confirm.into(),
-            Some("".into()),
-            false,
-            false,
-        )
+        // Composed in Python from `confirm_properties`.
+        Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
     }
 
     fn confirm_modify_output(
@@ -394,41 +327,23 @@ impl FirmwareUI for UICaesar {
             TR::modify_amount__title.into(),
             paragraphs,
             TR::buttons__confirm.into(),
-            Some("".into()),
+            None,
             false,
-            false,
+            Some(MenuNav::Menu),
+            // "Shift" + right button goes back to the address
+            true,
         )
     }
 
     fn confirm_more(
-        title: TString<'static>,
-        button: TString<'static>,
+        _title: TString<'static>,
+        _button: TString<'static>,
         _button_style_confirm: bool,
         _hold: bool,
-        items: Obj,
+        _items: Obj,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        let mut paragraphs = ParagraphVecLong::new();
-
-        for para in IterBuf::new().try_iterate(items)? {
-            let [text, is_data]: [Obj; 2] = util::iter_into_array(para)?;
-            let is_data = is_data.try_into()?;
-            let style: &TextStyle = if is_data {
-                &theme::TEXT_MONO_DATA
-            } else {
-                &theme::TEXT_NORMAL
-            };
-            let text: TString = text.try_into()?;
-            paragraphs.add(Paragraph::new(style, text));
-        }
-
-        content_in_button_page(
-            title,
-            paragraphs.into_paragraphs(),
-            button,
-            Some("<".into()),
-            false,
-            false,
-        )
+        // Long content is paginated in a single screen on this model.
+        Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
     }
 
     fn confirm_properties(
@@ -439,7 +354,7 @@ impl FirmwareUI for UICaesar {
         verb: Option<TString<'static>>,
         external_menu: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        let paragraphs = parse_properties(items)?;
+        let paragraphs = PropsList::new(items)?;
 
         let button_text = verb.unwrap_or(if hold {
             TR::buttons__hold_to_confirm.into()
@@ -453,7 +368,8 @@ impl FirmwareUI for UICaesar {
             button_text,
             Some("".into()),
             hold,
-            external_menu,
+            external_menu.then_some(MenuNav::Menu),
+            false,
         )
     }
 
@@ -477,7 +393,15 @@ impl FirmwareUI for UICaesar {
             .add_text_with_font(TR::reset__tos_link, fonts::FONT_BOLD);
         let formatted = FormattedText::new(ops).vertically_centered();
 
-        content_in_button_page(title, formatted, button, Some("".into()), false, false)
+        content_in_button_page(
+            title,
+            formatted,
+            button,
+            Some("".into()),
+            false,
+            None,
+            false,
+        )
     }
 
     fn confirm_summary(
@@ -487,154 +411,80 @@ impl FirmwareUI for UICaesar {
         fee_label: TString<'static>,
         title: Option<TString<'static>>,
         account_items: Option<Obj>,
-        account_title: Option<TString<'static>>,
+        _account_title: Option<TString<'static>>,
         extra_items: Option<Obj>,
-        extra_title: Option<TString<'static>>,
-        verb_cancel: Option<TString<'static>>,
-        _back_button: bool,
-        external_menu: bool, // TODO: will eventually replace the internal menu
+        _extra_title: Option<TString<'static>>,
+        _verb_cancel: Option<TString<'static>>,
+        back_button: bool,
+        external_menu: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        // collect available info pages
-        let mut info_pages: Vec<(TString, Obj), 2> = Vec::new();
-        if let Some(info) = extra_items {
-            // put extra items first as it's typically used for fee info
-            let extra_title = extra_title.unwrap_or(TR::words__title_information.into());
-            unwrap!(info_pages.push((extra_title, info)));
-        }
-        if let Some(info) = account_items {
-            let account_title =
-                account_title.unwrap_or(TR::confirm_total__title_sending_from.into());
-            unwrap!(info_pages.push((account_title, info)));
-        }
-        if external_menu && !info_pages.is_empty() {
+        if account_items.is_some() || extra_items.is_some() {
+            // The information is shown in the context menu on this model.
             return Err(Error::NotImplementedError);
         }
 
-        // button layouts and actions
-        let verb_cancel: TString = verb_cancel.unwrap_or(TString::empty());
-        let btns_summary_page = move |has_pages_after: bool| -> (ButtonLayout, ButtonActions) {
-            // if there are no info pages, the right button is not needed
-            // if verb_cancel is "^", the left button is an arrow pointing up
-            let left_btn = Some(ButtonDetails::from_text_possible_icon(verb_cancel));
-            let right_btn = (has_pages_after || external_menu).then(ButtonDetails::info_icon);
-            let middle_btn = Some(ButtonDetails::armed_text(TR::buttons__confirm.into()));
-
-            (
-                ButtonLayout::new(left_btn, middle_btn, right_btn),
-                if has_pages_after {
-                    ButtonActions::cancel_confirm_next()
-                } else if external_menu {
-                    ButtonActions::cancel_confirm_info()
-                } else {
-                    ButtonActions::cancel_confirm_none()
-                },
-            )
-        };
-        let btns_info_page = |is_last: bool| -> (ButtonLayout, ButtonActions) {
-            // on the last info page, the right button is not needed
-            if is_last {
-                (
-                    ButtonLayout::arrow_none_none(),
-                    ButtonActions::prev_none_none(),
-                )
-            } else {
-                (
-                    ButtonLayout::arrow_none_arrow(),
-                    ButtonActions::prev_none_next(),
-                )
-            }
-        };
-
-        let total_pages = 1 + info_pages.len();
-        let get_page = move |page_index| {
-            match page_index {
-                0 => {
-                    // Total amount + fee
-                    let (btn_layout, btn_actions) = btns_summary_page(!info_pages.is_empty());
-
-                    let mut ops = OpTextLayout::new(theme::TEXT_MONO);
-                    if let Some(title) = title {
-                        ops.add_text_with_font(title, fonts::FONT_BOLD_UPPER)
-                            .add_newline();
-                    }
-
-                    let mut has_amount = false;
-                    if let Some(amount) = amount {
-                        if let Some(amount_label) = amount_label {
-                            has_amount = true;
-                            ops.add_text_with_font(amount_label, fonts::FONT_BOLD)
-                                .add_newline()
-                                .add_text_with_font(amount, fonts::FONT_MONO);
-                        }
-                    }
-
-                    if !fee_label.is_empty() || !fee.is_empty() {
-                        if has_amount {
-                            ops.add_newline();
-                        }
-                        ops.add_newline()
-                            .add_text_with_font(fee_label, fonts::FONT_BOLD)
-                            .add_newline()
-                            .add_text_with_font(fee, fonts::FONT_MONO);
-                    }
-
-                    let formatted = FormattedText::new(ops);
-                    Page::new(btn_layout, btn_actions, formatted)
+        let mut ops = OpTextLayout::new(theme::TEXT_MONO);
+        let mut has_amount = false;
+        if let Some(amount) = amount {
+            if let Some(amount_label) = amount_label {
+                has_amount = true;
+                ops.add_text_with_font(amount_label, fonts::FONT_BOLD);
+                if !amount_label.is_empty() && !amount.is_empty() {
+                    ops.add_newline();
                 }
-                i => {
-                    // Other info pages as provided
-                    let (title, info_obj) = &info_pages[i - 1];
-                    let is_last = i == total_pages - 1;
-                    let (btn_layout, btn_actions) = btns_info_page(is_last);
-
-                    let mut ops = OpTextLayout::new(theme::TEXT_MONO);
-                    for item in unwrap!(IterBuf::new().try_iterate(*info_obj)) {
-                        let [key, value, _is_data]: [Obj; 3] = unwrap!(util::iter_into_array(item));
-                        if !ops.is_empty() {
-                            // Each key-value pair is on its own page
-                            ops.add_next_page();
-                        }
-                        ops.add_text_with_font(unwrap!(TString::try_from(key)), fonts::FONT_BOLD)
-                            .add_newline()
-                            .add_text_with_font(
-                                unwrap!(TString::try_from(value)),
-                                fonts::FONT_MONO,
-                            );
-                    }
-
-                    let formatted = FormattedText::new(ops).vertically_centered();
-                    Page::new(btn_layout, btn_actions, formatted)
-                        .with_slim_arrows()
-                        .with_title(*title)
-                }
+                ops.add_text_with_font(amount, fonts::FONT_MONO);
             }
-        };
-        let pages = FlowPages::new(get_page, total_pages);
+        }
+        if !fee_label.is_empty() || !fee.is_empty() {
+            if has_amount {
+                ops.add_newline();
+            }
+            ops.add_newline()
+                .add_text_with_font(fee_label, fonts::FONT_BOLD)
+                .add_newline()
+                .add_text_with_font(fee, fonts::FONT_MONO);
+        }
 
-        let layout = RootComponent::new(
-            Flow::new(pages)
-                .with_scrollbar(false)
-                .with_menu(external_menu),
+        // The info is in the context menu, opened by the left button. Without
+        // it, the left button cancels.
+        let mut content = ButtonPage::new(FormattedText::new(ops), theme::BG).with_confirm_btn(
+            Some(ButtonDetails::text(TR::buttons__hold_to_confirm.into()).with_default_duration()),
         );
-        Ok(layout)
+        if external_menu {
+            content = content.with_menu_nav(MenuNav::Menu);
+            if back_button {
+                content = content.with_back_on_first_page();
+            }
+        } else {
+            content = content.with_menu_nav(MenuNav::Close);
+        }
+        let mut frame = ScrollableFrame::new(content);
+        if let Some(title) = title {
+            frame = frame.with_title(title);
+        }
+        Ok(RootComponent::new(frame))
     }
 
     fn confirm_with_info(
         title: TString<'static>,
-        _subtitle: Option<TString<'static>>,
+        subtitle: Option<TString<'static>>,
         items: Obj,
         verb: TString<'static>,
-        verb_info: TString<'static>,
-        verb_cancel: Option<TString<'static>>,
+        verb_info: Option<TString<'static>>,
+        _verb_cancel: Option<TString<'static>>,
         external_menu: bool,
     ) -> Result<Gc<LayoutObj>, Error> {
         let mut paragraphs = ParagraphVecShort::new();
+
+        if let Some(subtitle) = subtitle {
+            paragraphs.add(Paragraph::new(&theme::TEXT_BOLD, subtitle));
+        }
 
         for para in IterBuf::new().try_iterate(items)? {
             let [text, is_data]: [Obj; 2] = util::iter_into_array(para)?;
             let is_data = is_data.try_into()?;
             let style: &TextStyle = if is_data {
-                &theme::TEXT_MONO_DATA_WITH_CLASSIC_ELLIPSIS
+                &theme::TEXT_MONO_DATA
             } else {
                 &theme::TEXT_NORMAL
             };
@@ -645,16 +495,24 @@ impl FirmwareUI for UICaesar {
             }
         }
 
-        LayoutObj::new(Frame::new(
-            title,
-            ShowMore::<Paragraphs<ParagraphVecShort>>::new(
-                paragraphs.into_paragraphs(),
-                verb_cancel,
-                verb,
-                verb_info,
-            )
-            .with_menu(external_menu),
-        ))
+        // The info, or the choice to show more (`verb_info`), is in the context
+        // menu, opened by the left button. Without it, the left button cancels.
+        let menu_nav = if external_menu {
+            MenuNav::Menu
+        } else if verb_info.is_some_and(|verb_info| !verb_info.is_empty()) {
+            MenuNav::ChoiceMenu
+        } else {
+            MenuNav::Close
+        };
+        let confirm_btn = if verb == TString::Str(DOWN_ARROW) {
+            ButtonDetails::scroll_down_wide()
+        } else {
+            ButtonDetails::text(verb)
+        };
+        let content = ButtonPage::new(paragraphs.into_paragraphs(), theme::BG)
+            .with_menu_nav(menu_nav)
+            .with_confirm_btn(Some(confirm_btn));
+        LayoutObj::new(ScrollableFrame::new(content).with_title(title))
     }
 
     fn check_homescreen_format(image: BinaryData, _accept_toif: bool) -> bool {
@@ -696,28 +554,10 @@ impl FirmwareUI for UICaesar {
             button,
             Some("".into()),
             false,
+            None,
             false,
         )?;
         LayoutObj::new_root(layout)
-    }
-
-    fn flow_confirm_output(
-        _title: Option<TString<'static>>,
-        _subtitle: Option<TString<'static>>,
-        _description: Option<TString<'static>>,
-        _extra: Option<TString<'static>>,
-        _message: TString<'static>,
-        _chunkify: bool,
-        _text_mono: bool,
-        _account_title: TString<'static>,
-        _account: Option<TString<'static>>,
-        _account_path: Option<TString<'static>>,
-        _br_code: u16,
-        _br_name: TString<'static>,
-        _address_item: Option<Obj>,
-        _cancel_text: Option<TString<'static>>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
-        Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
     }
 
     fn flow_confirm_set_new_code(_is_wipe_code: bool) -> Result<impl LayoutMaybeTrace, Error> {
@@ -761,82 +601,37 @@ impl FirmwareUI for UICaesar {
         verb: TString<'static>,
         items: Gc<List>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        // Cache the page count so that we can move `items` into the closure.
-        let page_count = items.len();
-
-        // Closure to lazy-load the information on given page index.
-        // Done like this to allow arbitrarily many pages without
-        // the need of any allocation here in Rust.
-        let get_page = move |page_index| {
-            let item_obj = unwrap!(items.get(page_index));
-            let text = unwrap!(TString::try_from(item_obj));
-
-            let (btn_layout, btn_actions) = if page_count == 1 {
-                // There is only one page
-                (
-                    ButtonLayout::cancel_none_text(verb),
-                    ButtonActions::cancel_none_confirm(),
-                )
-            } else if page_index == 0 {
-                // First page
-                (
-                    ButtonLayout::cancel_none_arrow_wide(),
-                    ButtonActions::cancel_none_next(),
-                )
-            } else if page_index == page_count - 1 {
-                // Last page
-                (
-                    ButtonLayout::up_arrow_none_text(verb),
-                    ButtonActions::prev_none_confirm(),
-                )
-            } else {
-                // Page in the middle
-                (
-                    ButtonLayout::up_arrow_none_arrow_wide(),
-                    ButtonActions::prev_none_next(),
-                )
-            };
-
-            let mut ops = OpTextLayout::new(theme::TEXT_NORMAL);
-            ops.add_text_with_font(text, fonts::FONT_NORMAL);
-            let formatted = FormattedText::new(ops).vertically_centered();
-
-            Page::new(btn_layout, btn_actions, formatted)
-        };
-
-        let pages = FlowPages::new(get_page, page_count);
-        let layout = RootComponent::new(Flow::new(pages).with_common_title(title));
-        Ok(layout)
+        // Each item on its own page.
+        let mut ops = OpTextLayout::new(theme::TEXT_NORMAL);
+        for (i, item) in IterBuf::new().try_iterate(items.into())?.enumerate() {
+            if i > 0 {
+                ops.add_next_page();
+            }
+            ops.add_text_with_font(TString::try_from(item)?, fonts::FONT_NORMAL);
+        }
+        let formatted = FormattedText::new(ops).vertically_centered();
+        content_in_button_page(title, formatted, verb, Some("".into()), false, None, false)
     }
 
     fn prompt_backup() -> Result<impl LayoutMaybeTrace, Error> {
-        let get_page = move |page_index| match page_index {
-            0 => {
-                let btn_layout = ButtonLayout::text_none_arrow_wide(TR::buttons__skip.into());
-                let btn_actions = ButtonActions::cancel_none_next();
-                let mut ops = OpTextLayout::new(theme::TEXT_NORMAL);
-                ops.add_text_with_font(TR::backup__new_wallet_created, fonts::FONT_NORMAL)
-                    .add_newline()
-                    .add_text_with_font(TR::backup__it_should_be_backed_up_now, fonts::FONT_NORMAL);
-                let formatted = FormattedText::new(ops).vertically_centered();
-                Page::new(btn_layout, btn_actions, formatted)
-                    .with_title(TR::words__title_success.into())
-            }
-            1 => {
-                let btn_layout = ButtonLayout::up_arrow_none_text(TR::buttons__back_up.into());
-                let btn_actions = ButtonActions::prev_none_confirm();
-                let mut ops = OpTextLayout::new(theme::TEXT_NORMAL);
-                ops.add_text_with_font(TR::backup__recover_anytime, fonts::FONT_NORMAL);
-                let formatted = FormattedText::new(ops).vertically_centered();
-                Page::new(btn_layout, btn_actions, formatted)
-                    .with_title(TR::backup__title_backup_wallet.into())
-            }
-            _ => unreachable!(),
-        };
-        let pages = FlowPages::new(get_page, 2);
+        let mut ops = OpTextLayout::new(theme::TEXT_NORMAL);
+        ops.add_text_with_font(TR::backup__new_wallet_created, fonts::FONT_NORMAL)
+            .add_newline()
+            .add_newline()
+            .add_text_with_font(TR::backup__it_should_be_backed_up_now, fonts::FONT_NORMAL)
+            .add_next_page()
+            .add_text_with_font(TR::backup__recover_anytime, fonts::FONT_NORMAL);
+        let formatted = FormattedText::new(ops).vertically_centered();
 
-        let layout = RootComponent::new(Flow::new(pages));
-        Ok(layout)
+        // Skipping the backup is in the context menu.
+        let content = ButtonPage::new(formatted, theme::BG)
+            .with_menu_nav(MenuNav::ChoiceMenu)
+            .with_confirm_btn(Some(ButtonDetails::text(TR::buttons__back_up.into())));
+        let frame = ScrollableFrame::new(content).with_page_titles([
+            TR::words__title_success.into(),
+            TR::reset__recovery_wallet_backup_title.into(),
+        ]);
+        Ok(RootComponent::new(frame))
     }
 
     fn request_bip39(
@@ -927,18 +722,18 @@ impl FirmwareUI for UICaesar {
     }
 
     fn select_menu(
-        items: heapless::Vec<TString<'static>, MAX_MENU_ITEMS>,
+        items: heapless::Vec<SelectMenuItem, MAX_MENU_ITEMS>,
         current: usize,
-        _cancel: Option<TString<'static>>,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        // Returning the index of the selected menu item
-        let layout = RootComponent::new(
-            SimpleChoice::new(items, ChoiceControls::Cancellable, TR::buttons__view.into())
-                .with_initial_page_counter(current)
-                .with_show_incomplete()
-                .with_return_index()
-                .with_ignore_cancelled(),
-        );
+        let labels: heapless::Vec<TString<'static>, SIMPLE_CHOICE_MAX_LENGTH> =
+            items.iter().map(|item| item.text).collect();
+        // the entry's intent is not rendered, it is only traced for the tests
+        let danger_items = items
+            .iter()
+            .map(|item| item.intent == MenuItemIntent::Danger)
+            .collect();
+        // Returning the index of the selected menu item.
+        let layout = RootComponent::new(SimpleChoice::menu(labels, danger_items, current));
         Ok(layout)
     }
 
@@ -947,7 +742,7 @@ impl FirmwareUI for UICaesar {
         description: TString<'static>,
         words: [TString<'static>; MAX_WORD_QUIZ_ITEMS],
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        let words: Vec<TString<'static>, 5> = Vec::from_iter(words);
+        let words: Vec<TString<'static>, SIMPLE_CHOICE_MAX_LENGTH> = Vec::from_iter(words);
         // Returning the index of the selected word, not the word itself
         let layout = RootComponent::new(
             Frame::new(
@@ -963,7 +758,7 @@ impl FirmwareUI for UICaesar {
 
     fn select_word_count(recovery_type: RecoveryType) -> Result<impl LayoutMaybeTrace, Error> {
         let title: TString = TR::word_count__title.into();
-        let choices: Vec<TString<'static>, 5> = {
+        let choices: Vec<TString<'static>, SIMPLE_CHOICE_MAX_LENGTH> = {
             let nums: &[&str] = if matches!(recovery_type, RecoveryType::UnlockRepeatedBackup) {
                 &["20", "33"]
             } else {
@@ -994,18 +789,12 @@ impl FirmwareUI for UICaesar {
         address: TString<'static>,
         case_sensitive: bool,
         _details_title: TString<'static>,
-        account: Option<TString<'static>>,
-        path: Option<TString<'static>>,
-        xpubs: Obj,
+        _account: Option<(TString<'static>, TString<'static>)>,
+        _path: Option<(TString<'static>, TString<'static>)>,
+        _xpubs: Obj,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        let mut ad = AddressDetails::new(address, case_sensitive, account, path)?;
-
-        for i in IterBuf::new().try_iterate(xpubs)? {
-            let [xtitle, text]: [StrBuffer; 2] = util::iter_into_array(i)?;
-            ad.add_xpub(xtitle, text)?;
-        }
-
-        let layout = RootComponent::new(ad);
+        // Only the QR code, the account information has its own menu item.
+        let layout = RootComponent::new(AddressDetails::new(address, case_sensitive)?);
         Ok(layout)
     }
 
@@ -1014,6 +803,7 @@ impl FirmwareUI for UICaesar {
         button: TString<'static>,
         active: usize,
         items: [TString<'static>; MAX_CHECKLIST_ITEMS],
+        back_button: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
         let mut paragraphs = ParagraphVecLong::new();
         for (i, item) in items.into_iter().enumerate() {
@@ -1025,6 +815,16 @@ impl FirmwareUI for UICaesar {
             paragraphs.add(Paragraph::new(style, item));
         }
         let confirm_btn = Some(ButtonDetails::text(button));
+        // The left button (only present when `back_button` is set) emits
+        // `PageMsg::Cancelled`; interpret it as going back. Going back is the
+        // only way out of the checklist -- interrupting the flow is not
+        // possible.
+        let cancel_btn = back_button.then(ButtonDetails::up_arrow_icon);
+        let map_fn: fn(PageMsg<Never>) -> Option<FlowMsg> = |msg| match msg {
+            PageMsg::Cancelled => Some(FlowMsg::Back),
+            PageMsg::Confirmed => Some(FlowMsg::Confirmed),
+            _ => None,
+        };
 
         let layout = RootComponent::new(
             ButtonPage::new(
@@ -1040,7 +840,9 @@ impl FirmwareUI for UICaesar {
                 .with_current_offset(theme::CHECKLIST_CURRENT_OFFSET),
                 theme::BG,
             )
-            .with_confirm_btn(confirm_btn),
+            .with_confirm_btn(confirm_btn)
+            .with_cancel_btn(cancel_btn)
+            .map(map_fn),
         );
         Ok(layout)
     }
@@ -1101,6 +903,7 @@ impl FirmwareUI for UICaesar {
             TR::buttons__continue.into(),
             None,
             false,
+            None,
             false,
         )
     }
@@ -1110,32 +913,12 @@ impl FirmwareUI for UICaesar {
         notification: Option<Notification>,
         lockable: bool,
     ) -> Result<impl LayoutMaybeTrace, Error> {
-        let loader_description = lockable.then_some("Locking the device...".into());
+        let loader_description = lockable.then_some(TR::progress__locking_device.into());
         let layout = RootComponent::new(Homescreen::new(label, notification, loader_description));
         Ok(layout)
     }
 
-    fn show_device_menu(
-        _init_submenu_idx: Option<u8>,
-        _backup_failed: bool,
-        _backup_needed: bool,
-        _ble_enabled: bool,
-        _paired_devices: heapless::Vec<
-            (TString<'static>, Option<[TString<'static>; 2]>),
-            MAX_PAIRED_DEVICES,
-        >,
-        _connected_idx: Option<u8>,
-        _pin_enabled: Option<bool>,
-        _auto_lock: Option<[TString<'static>; 2]>,
-        _wipe_code_enabled: Option<bool>,
-        _backup_check_allowed: bool,
-        _device_name: Option<TString<'static>>,
-        _brightness: Option<TString<'static>>,
-        _haptics_enabled: Option<bool>,
-        _led_enabled: Option<bool>,
-        _about_items: Obj,
-        _production_year: Option<TString<'static>>,
-    ) -> Result<impl LayoutMaybeTrace, Error> {
+    fn show_device_menu(_params: DeviceMenuParams) -> Result<impl LayoutMaybeTrace, Error> {
         Err::<RootComponent<Empty, ModelUI>, Error>(Error::NotImplementedError)
     }
 
@@ -1192,9 +975,13 @@ impl FirmwareUI for UICaesar {
     fn show_info(
         title: TString<'static>,
         description: TString<'static>,
-        _button: TString<'static>,
+        _button: Option<(TString<'static>, bool)>,
         time_ms: u32,
+        external_menu: bool, // TODO: will eventually replace the internal menu
     ) -> Result<Gc<LayoutObj>, Error> {
+        if external_menu {
+            return Err(Error::NotImplementedError);
+        }
         let content = Frame::new(
             title,
             Paragraphs::new([Paragraph::new(&theme::TEXT_NORMAL, description)]),
@@ -1230,25 +1017,20 @@ impl FirmwareUI for UICaesar {
     }
 
     fn show_mismatch(title: TString<'static>) -> Result<impl LayoutMaybeTrace, Error> {
-        let get_page = move |page_index| {
-            assert!(page_index == 0);
+        let paragraphs = Paragraphs::new([
+            Paragraph::new(&theme::TEXT_NORMAL, TR::addr_mismatch__contact_support_at),
+            Paragraph::new(&theme::TEXT_BOLD, TR::addr_mismatch__support_url),
+        ]);
 
-            let btn_layout = ButtonLayout::arrow_none_text(TR::buttons__quit.into());
-            let btn_actions = ButtonActions::cancel_none_confirm();
-            let mut ops = OpTextLayout::new(theme::TEXT_NORMAL);
-            ops.add_text_with_font(title, fonts::FONT_BOLD_UPPER)
-                .add_newline()
-                .add_newline_half()
-                .add_text_with_font(TR::addr_mismatch__contact_support_at, fonts::FONT_NORMAL)
-                .add_newline()
-                .add_text_with_font(TR::addr_mismatch__support_url, fonts::FONT_BOLD);
-            let formatted = FormattedText::new(ops);
-            Page::new(btn_layout, btn_actions, formatted)
-        };
-        let pages = FlowPages::new(get_page, 1);
-
-        let obj = RootComponent::new(Flow::new(pages));
-        Ok(obj)
+        content_in_button_page(
+            title,
+            paragraphs,
+            TR::buttons__quit.into(),
+            Some("<".into()),
+            false,
+            None,
+            false,
+        )
     }
 
     fn show_progress(
@@ -1296,20 +1078,21 @@ impl FirmwareUI for UICaesar {
             add_paragraphs(&mut paragraphs, None, Some(value.try_into()?), true);
         } else {
             for para in IterBuf::new().try_iterate(value)? {
-                let [key, value, _is_data]: [Obj; 3] = util::iter_into_array(para)?;
+                let [key, value, is_data]: [Obj; 3] = util::iter_into_array(para)?;
+                // Data (e.g. xpubs) is never hyphenated
+                let is_data = is_data.try_into_option::<bool>()?.unwrap_or(false);
                 add_paragraphs(
                     &mut paragraphs,
                     key.try_into_option()?,
                     value.try_into_option()?,
-                    false,
+                    is_data,
                 );
             }
         }
 
+        // Opened from the context menu, closed by the left button.
         let page = ButtonPage::new(paragraphs.into_paragraphs(), theme::BG)
-            .with_back_btn(Some(ButtonDetails::left_arrow_icon()))
-            .with_next_btn(Some(ButtonDetails::right_arrow_icon()))
-            .with_cancel_btn(Some(ButtonDetails::cancel_icon()))
+            .with_menu_nav(MenuNav::Close)
             .with_confirm_btn(None);
 
         let mut frame = ScrollableFrame::new(page);
@@ -1373,20 +1156,18 @@ impl FirmwareUI for UICaesar {
         Err::<Gc<LayoutObj>, Error>(Error::NotImplementedError)
     }
 
-    fn show_wait_text(text: TString<'static>) -> Result<impl LayoutMaybeTrace, Error> {
-        Ok(RootComponent::new(
-            Paragraph::new(&theme::TEXT_NORMAL, text).into_paragraphs(),
-        ))
-    }
-
     fn show_warning(
-        _title: TString<'static>,
+        title: Option<TString<'static>>,
         button: TString<'static>,
         value: TString<'static>,
         description: TString<'static>,
         _allow_cancel: bool,
-        _danger: bool,
+        danger: bool,
     ) -> Result<Gc<LayoutObj>, Error> {
+        if danger && title.is_none() {
+            // Disallow showing "dangerous" warning with no header.
+            return Err(Error::ValueError(c"Non-empty title is required"));
+        }
         let get_page = move |page_index| {
             assert!(page_index == 0);
 
@@ -1416,113 +1197,56 @@ impl FirmwareUI for UICaesar {
     }
 
     fn tutorial() -> Result<impl LayoutMaybeTrace, Error> {
-        const PAGE_COUNT: usize = 7;
-
-        let get_page = move |page_index| {
-            // Lazy-loaded list of screens to show, with custom content,
-            // buttons and actions triggered by these buttons.
-            // Cancelling the first screen will point to the last one,
-            // which asks for confirmation whether user wants to
-            // really cancel the tutorial.
-            match page_index {
-                // title, text, btn_layout, btn_actions
-                0 => tutorial_screen(
-                    TR::tutorial__title_hello.into(),
-                    TR::tutorial__welcome_press_right,
-                    ButtonLayout::cancel_none_arrow(),
-                    ButtonActions::last_none_next(),
-                ),
-                1 => tutorial_screen(
-                    "".into(),
-                    TR::tutorial__use_trezor,
-                    ButtonLayout::arrow_none_arrow(),
-                    ButtonActions::prev_none_next(),
-                ),
-                2 => tutorial_screen(
-                    TR::buttons__hold_to_confirm.into(),
-                    TR::tutorial__press_and_hold,
-                    ButtonLayout::arrow_none_htc(TR::buttons__hold_to_confirm.into()),
-                    ButtonActions::prev_none_next(),
-                ),
-                3 => tutorial_screen(
-                    TR::tutorial__title_screen_scroll.into(),
-                    TR::tutorial__scroll_down,
-                    ButtonLayout::arrow_none_text(TR::buttons__continue.into()),
-                    ButtonActions::prev_none_next(),
-                ),
-                4 => tutorial_screen(
-                    TR::buttons__confirm.into(),
-                    TR::tutorial__middle_click,
-                    ButtonLayout::none_armed_none(TR::buttons__confirm.into()),
-                    ButtonActions::none_next_none(),
-                ),
-                5 => tutorial_screen(
-                    TR::tutorial__title_tutorial_complete.into(),
-                    TR::tutorial__ready_to_use,
-                    ButtonLayout::text_none_text(
-                        TR::buttons__again.into(),
-                        TR::buttons__continue.into(),
-                    ),
-                    ButtonActions::beginning_none_confirm(),
-                ),
-                6 => tutorial_screen(
-                    TR::tutorial__title_skip.into(),
-                    TR::tutorial__sure_you_want_skip,
-                    ButtonLayout::arrow_none_text(TR::buttons__skip.into()),
-                    ButtonActions::beginning_none_cancel(),
-                ),
-                _ => unreachable!(),
-            }
-        };
-
-        let pages = FlowPages::new(get_page, PAGE_COUNT);
-
-        // Setting the ignore-second-button to mimic all the Choice pages, to teach user
-        // that they should really press both buttons at the same time to achieve
-        // middle-click.
-        let layout = RootComponent::new(
-            Flow::new(pages)
-                .with_scrollbar(false)
-                .with_ignore_second_button_ms(constant::IGNORE_OTHER_BTN_MS),
-        );
-        Ok(layout)
+        Ok(RootComponent::new(Tutorial::new()))
     }
 }
+
+/// Text of the confirm button showing a wide down arrow instead.
+const DOWN_ARROW: &str = "V";
 
 /// Function to create and call a `ButtonPage` dialog based on paginable content
 /// (e.g. `Paragraphs` or `FormattedText`).
 /// Has optional title (supply empty `TString` for that) and hold-to-confirm
 /// functionality.
+///
+/// With `menu`, the left button opens the context menu, and with `back_button`
+/// also "Shift" + right button on the first page goes back to the previous
+/// screen. Otherwise, an empty `verb_cancel` puts a cross cancelling the flow
+/// on the left.
 fn content_in_button_page<T: Component + Paginate + MaybeTrace + 'static>(
     title: TString<'static>,
     content: T,
     verb: TString<'static>,
     verb_cancel: Option<TString<'static>>,
     hold: bool,
-    external_menu: bool,
+    menu: Option<MenuNav>,
+    back_button: bool,
 ) -> Result<impl LayoutMaybeTrace, Error> {
-    // Left button - icon, text or nothing.
-    let cancel_btn = verb_cancel.map(ButtonDetails::from_text_possible_icon);
-
     // Right button - down arrow, text or nothing.
     // Optional HoldToConfirm
-    let mut confirm_btn = if !verb.is_empty() {
-        if verb == TString::Str("V") {
-            Some(ButtonDetails::down_arrow_icon_wide())
-        } else {
-            Some(ButtonDetails::text(verb))
-        }
-    } else {
+    let mut confirm_btn = if verb.is_empty() {
         None
+    } else if verb == TString::Str(DOWN_ARROW) {
+        Some(ButtonDetails::scroll_down_wide())
+    } else {
+        Some(ButtonDetails::text(verb))
     };
-    if hold && !external_menu {
+    if hold {
         confirm_btn = confirm_btn.map(|btn| btn.with_default_duration());
     }
 
-    let content = ButtonPage::new(content, theme::BG)
-        .with_cancel_btn(cancel_btn)
-        .with_confirm_btn(confirm_btn)
-        .with_menu(external_menu);
+    let mut content = ButtonPage::new(content, theme::BG).with_confirm_btn(confirm_btn);
+    if let Some(menu) = menu {
+        content = content.with_menu_nav(menu);
+        if back_button {
+            content = content.with_back_on_first_page();
+        }
+    } else if verb_cancel.is_some_and(|verb_cancel| verb_cancel.is_empty()) {
+        content = content.with_menu_nav(MenuNav::Close);
+    } else {
+        // Left button - back arrow, text or nothing.
+        content = content.with_cancel_btn(verb_cancel.map(ButtonDetails::from_text_possible_icon));
+    }
 
     let mut frame = ScrollableFrame::new(content);
     if !title.is_empty() {
@@ -1530,20 +1254,6 @@ fn content_in_button_page<T: Component + Paginate + MaybeTrace + 'static>(
     }
 
     Ok(RootComponent::new(frame))
-}
-
-/// General pattern of most tutorial screens.
-/// (title, text, btn_layout, btn_actions, text_y_offset)
-fn tutorial_screen(
-    title: TString<'static>,
-    text: TR,
-    btn_layout: ButtonLayout,
-    btn_actions: ButtonActions,
-) -> Page {
-    let mut ops = OpTextLayout::new(theme::TEXT_NORMAL);
-    ops.add_text_with_font(text, fonts::FONT_NORMAL);
-    let formatted = FormattedText::new(ops).vertically_centered();
-    Page::new(btn_layout, btn_actions, formatted).with_title(title)
 }
 
 fn add_paragraphs<'a>(
@@ -1573,20 +1283,4 @@ fn add_paragraphs<'a>(
         };
         paragraphs.add(Paragraph::new(style, value));
     }
-}
-
-fn parse_properties(items: Obj) -> Result<ParagraphVecLong<'static>, Error> {
-    let mut paragraphs = ParagraphVecLong::new();
-
-    for para in IterBuf::new().try_iterate(items)? {
-        let [key, value, is_data]: [Obj; 3] = util::iter_into_array(para)?;
-        add_paragraphs(
-            &mut paragraphs,
-            key.try_into_option()?,
-            value.try_into_option()?,
-            is_data.try_into()?,
-        );
-    }
-
-    Ok(paragraphs)
 }

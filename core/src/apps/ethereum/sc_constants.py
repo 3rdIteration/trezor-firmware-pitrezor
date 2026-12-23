@@ -1,57 +1,92 @@
-from micropython import const
-from ubinascii import unhexlify
+# generated from sc_constants.py.mako
+# (by running `make templates` in `core`)
+# do not edit manually!
+# fmt: off
 
-# smart contract 'data' field lengths in bytes
-SC_FUNC_SIG_BYTES = const(4)
-SC_ARGUMENT_BYTES = const(32)
-SC_ARGUMENT_ADDRESS_BYTES = const(20)
-SC_FUNC_APPROVE_REVOKE_AMOUNT = const(0)
+from typing import TYPE_CHECKING
 
-assert SC_ARGUMENT_ADDRESS_BYTES <= SC_ARGUMENT_BYTES
-
-# Known ERC-20 functions
-
-SC_FUNC_SIG_TRANSFER = unhexlify("a9059cbb")
-SC_FUNC_SIG_APPROVE = unhexlify("095ea7b3")
-SC_FUNC_SIG_STAKE = unhexlify("3a29dbae")
-SC_FUNC_SIG_UNSTAKE = unhexlify("76ec871c")
-SC_FUNC_SIG_CLAIM = unhexlify("33986ffa")
-
-# EIP-7702
-
-EIP_7702_TX_TYPE = const(4)
-EIP_7702_KNOWN_ADDRESSES = {
-    unhexlify("000000009B1D0aF20D8C6d0A44e162d11F9b8f00"): "Uniswap",
-    unhexlify("69007702764179f14F51cdce752f4f775d74E139"): "alchemyplatform",
-    unhexlify("5A7FC11397E9a8AD41BF10bf13F22B0a63f96f6d"): "AmbireTech",
-    unhexlify("63c0c19a282a1b52b07dd5a65b58948a07dae32b"): "MetaMask",
-    unhexlify(
-        "4Cd241E8d1510e30b2076397afc7508Ae59C66c9"
-    ): "Ethereum Foundation AA team",
-    unhexlify("17c11FDdADac2b341F2455aFe988fec4c3ba26e3"): "Luganodes",
-}
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
-# Everstake staking
+def known_address_iterator() -> Iterator[tuple[int, bytes, str]]:
+    # NOTE: implementing the `known_address_iterator` as a generator instead of an if-tree of `return` statements saves flash size (Same trick as in `apps.ethereum.tokens`.)
 
-# addresses for pool (stake/unstake) and accounting (claim) operations
-ADDRESSES_POOL = (
-    unhexlify("AFA848357154a6a624686b348303EF9a13F63264"),  # Hoodi testnet
-    unhexlify("D523794C879D9eC028960a231F866758e405bE34"),  # mainnet
-)
-ADDRESSES_ACCOUNTING = (
-    unhexlify("624087DD1904ab122A32878Ce9e933C7071F53B9"),  # Hoodi testnet
-    unhexlify("7a7f0b3c23C23a31cFcb0c44709be70d4D545c6e"),  # mainnet
+    yield (1, b"\x68\xb3\x46\x58\x33\xfb\x72\xa7\x0e\xcd\xf4\x85\xe0\xe4\xc7\xbd\x86\x65\xfc\x45", "Uniswap V3 Router")
+    yield (1, b"\xe5\x92\x42\x7a\x0a\xec\xe9\x2d\xe3\xed\xee\x1f\x18\xe0\x15\x7c\x05\x86\x15\x64", "Uniswap V3 Router")
+
+    for chain_id, addr in weth_deployments():
+        yield (chain_id, addr, "WETH")
+
+    if __debug__:
+        yield (1, b"\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd", "Trezor Test. DO NOT USE")
+
+
+# TODO: We can update these addresses in the registry. With `Unwrap` also being added in this PR: https://github.com/ethereum/clear-signing-erc7730-registry/pull/3060
+# We can get rid of the hardcoded addresses and formatters.
+def weth_deployments() -> Iterator[tuple[int, bytes]]:
+    """Canonical WETH (Wrapped Ether) contract deployments: (chain_id, address)."""
+    yield (1, b"\xc0\x2a\xaa\x39\xb2\x23\xfe\x8d\x0a\x0e\x5c\x4f\x27\xea\xd9\x08\x3c\x75\x6c\xc2")
+    yield (10, b"\x42\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x06")
+    yield (42161, b"\x82\xaf\x49\x44\x7d\x8a\x07\xe3\xbd\x95\xbd\x0d\x56\xf3\x52\x41\x52\x3f\xba\xb1")
+    yield (8453, b"\x42\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x06")
+    yield (11155111, b"\x7b\x79\x99\x5e\x5f\x79\x3a\x07\xbc\x00\xc2\x14\x12\xe5\x0e\xca\xe0\x98\xe7\xf9")
+    yield (17000, b"\x94\x37\x3a\x49\x19\xb3\x24\x0d\x86\xea\x41\x59\x3d\x5e\xba\x78\x9f\xef\x38\x48")
+
+
+# (chain_id, address) pairs for ETH staking pool (stake/unstake) contracts.
+STAKING_ADDRESSES_POOL = (
+    (1, b"\xd5\x23\x79\x4c\x87\x9d\x9e\xc0\x28\x96\x0a\x23\x1f\x86\x67\x58\xe4\x05\xbe\x34"),
+    (560048, b"\xaf\xa8\x48\x35\x71\x54\xa6\xa6\x24\x68\x6b\x34\x83\x03\xef\x9a\x13\xf6\x32\x64"),
 )
 
-# Approve known addresses
-# This should eventually grow into a more comprehensive database and stored in some other way,
-# but for now let's just keep a few known addresses here!
+# (chain_id, address) pairs for ETH staking accounting (claim) contracts.
+STAKING_ADDRESSES_ACCOUNTING = (
+    (1, b"\x7a\x7f\x0b\x3c\x23\xc2\x3a\x31\xcf\xcb\x0c\x44\x70\x9b\xe7\x0d\x4d\x54\x5c\x6e"),
+    (560048, b"\x62\x40\x87\xdd\x19\x04\xab\x12\x2a\x32\x87\x8c\xe9\xe9\x33\xc7\x07\x1f\x53\xb9"),
+)
 
-APPROVE_KNOWN_ADDRESSES = {
-    unhexlify("e592427a0aece92de3edee1f18e0157c05861564"): "Uniswap V3 Router",
-    unhexlify(
-        "111111125421cA6dc452d289314280a0f8842A65"
-    ): "1inch Aggregation Router V6",
-    unhexlify("1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE"): "LiFI Diamond",
-}
+
+def lookup_eip7702_address(chain_id: int, address: bytes) -> str | None:
+    if chain_id == 1:
+        if address == b"\x5a\x7f\xc1\x13\x97\xe9\xa8\xad\x41\xbf\x10\xbf\x13\xf2\x2b\x0a\x63\xf9\x6f\x6d":
+            return "Ambire"
+        if address == b"\x4c\xd2\x41\xe8\xd1\x51\x0e\x30\xb2\x07\x63\x97\xaf\xc7\x50\x8a\xe5\x9c\x66\xc9":
+            return "Simple7702Account"
+        return None
+
+    if chain_id == 10:
+        if address == b"\x4c\xd2\x41\xe8\xd1\x51\x0e\x30\xb2\x07\x63\x97\xaf\xc7\x50\x8a\xe5\x9c\x66\xc9":
+            return "Simple7702Account"
+        return None
+
+    if chain_id == 56:
+        if address == b"\x4c\xd2\x41\xe8\xd1\x51\x0e\x30\xb2\x07\x63\x97\xaf\xc7\x50\x8a\xe5\x9c\x66\xc9":
+            return "Simple7702Account"
+        return None
+
+    if chain_id == 137:
+        if address == b"\x4c\xd2\x41\xe8\xd1\x51\x0e\x30\xb2\x07\x63\x97\xaf\xc7\x50\x8a\xe5\x9c\x66\xc9":
+            return "Simple7702Account"
+        return None
+
+    if chain_id == 100:
+        if address == b"\x5a\x7f\xc1\x13\x97\xe9\xa8\xad\x41\xbf\x10\xbf\x13\xf2\x2b\x0a\x63\xf9\x6f\x6d":
+            return "Ambire"
+        return None
+
+    if chain_id == 8453:
+        if address == b"\x5a\x7f\xc1\x13\x97\xe9\xa8\xad\x41\xbf\x10\xbf\x13\xf2\x2b\x0a\x63\xf9\x6f\x6d":
+            return "Ambire"
+        if address == b"\x4c\xd2\x41\xe8\xd1\x51\x0e\x30\xb2\x07\x63\x97\xaf\xc7\x50\x8a\xe5\x9c\x66\xc9":
+            return "Simple7702Account"
+        return None
+
+    if chain_id == 42161:
+        if address == b"\x5a\x7f\xc1\x13\x97\xe9\xa8\xad\x41\xbf\x10\xbf\x13\xf2\x2b\x0a\x63\xf9\x6f\x6d":
+            return "Ambire"
+        if address == b"\x4c\xd2\x41\xe8\xd1\x51\x0e\x30\xb2\x07\x63\x97\xaf\xc7\x50\x8a\xe5\x9c\x66\xc9":
+            return "Simple7702Account"
+        return None
+
+    return None

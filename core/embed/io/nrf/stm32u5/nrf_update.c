@@ -27,7 +27,7 @@
 #include <sys/systick.h>
 
 #include "../nrf_internal.h"
-#include "rust_smp.h"
+#include "../rust_smp.h"
 #include "sha2.h"
 
 #define IMAGE_HASH_LEN 32
@@ -62,8 +62,17 @@ static bool read_image_sha256(const uint8_t *binary_ptr, size_t binary_size,
   uint32_t hdr_size = hdr->ih_hdr_size;
   uint32_t tvl1_size = hdr->ih_protect_tlv_size;
 
+  /* The header fields are untrusted, and a wrapped offset would pass the
+     bounds checks below as a small one. An image claiming more bytes than the
+     buffer holds is invalid anyway, and rejecting it also bounds the sum: the
+     other two fields come from 16-bit header entries, so `off` can exceed
+     `binary_size` by at most 0x20002. */
+  if (img_size > binary_size) {
+    return false;
+  }
+
   /* Compute start of TLV trailer */
-  off_t off = 0 + hdr_size + img_size + tvl1_size + 4;
+  uint32_t off = hdr_size + img_size + tvl1_size + 4;
 
   /* Scan TLVs until we find the SHA-256 entry */
   while (true) {
@@ -169,6 +178,10 @@ static int version_cmp(const nrf_app_version_t *v1,
 }
 
 bool nrf_update_required(const uint8_t *image_ptr, size_t image_len) {
+  if (image_len < sizeof(struct image_header)) {
+    return false;
+  }
+
   for (int i = 0; i < 3; i++) {
     nrf_info_t info;
     uint8_t expected_hash[SHA256_DIGEST_LENGTH];
@@ -194,7 +207,8 @@ bool nrf_update_required(const uint8_t *image_ptr, size_t image_len) {
   return true;
 }
 
-bool nrf_update(const uint8_t *image_ptr, size_t image_len) {
+bool nrf_update_with_progress(const uint8_t *image_ptr, size_t image_len,
+                              nrf_progress_callback_t progress) {
   nrf_reboot_to_bootloader();
   nrf_set_dfu_mode(true);
 
@@ -210,7 +224,7 @@ bool nrf_update(const uint8_t *image_ptr, size_t image_len) {
   bool result = false;
   do {
     result = smp_upload_app_image(image_ptr, image_len, sha256,
-                                  SHA256_DIGEST_LENGTH);
+                                  SHA256_DIGEST_LENGTH, progress);
     try_cntr++;
   } while (!result && try_cntr < 3);
 
@@ -222,6 +236,14 @@ bool nrf_update(const uint8_t *image_ptr, size_t image_len) {
   nrf_set_dfu_mode(false);
 
   return result;
+}
+
+bool nrf_update(const uint8_t *image_ptr, size_t image_len) {
+  // No progress reporting on this (syscall) path -- the SMP upload's per-chunk
+  // callback would cross the kernel/user boundary. The bootloader OTA path
+  // calls nrf_update_with_progress directly (no syscall) to drive its progress
+  // bar.
+  return nrf_update_with_progress(image_ptr, image_len, NULL);
 }
 
 #endif

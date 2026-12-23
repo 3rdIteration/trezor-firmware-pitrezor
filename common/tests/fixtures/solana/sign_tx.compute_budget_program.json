@@ -70,6 +70,7 @@
       "description": "Transfer With Compute Budget Without Heap Confirmation",
       "parameters": {
         "address": "m/44'/501'/0'/0'",
+        "chunkify": true,
         "construct": {
           "version": null,
           "header": {
@@ -172,7 +173,7 @@
                 "token_mint": 3,
                 "destination_account": 2,
                 "owner": 0,
-                "multisig_signers": []
+                "trailing_accounts": []
               },
               "data": {
                 "instruction_id": 12,
@@ -242,7 +243,7 @@
                 "token_mint": 3,
                 "destination_account": 2,
                 "owner": 0,
-                "multisig_signers": []
+                "trailing_accounts": []
               },
               "data": {
                 "instruction_id": 12,
@@ -272,6 +273,7 @@
       "description": "Create Stake Account With Compute Budget",
       "parameters": {
         "address": "m/44'/501'/0'/0'",
+        "chunkify": true,
         "construct": {
           "version": null,
           "header": {

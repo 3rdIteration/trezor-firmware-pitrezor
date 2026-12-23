@@ -1,12 +1,12 @@
 ENTRY(reset_handler)
 
 MEMORY {
-  FLASH  (rx)  : ORIGIN = BOOTLOADER_START, LENGTH = BOOTLOADER_MAXSIZE
-  MAIN_RAM (wal) : ORIGIN = MAIN_RAM_START, LENGTH = MAIN_RAM_SIZE
-  AUX1_RAM (wal) : ORIGIN = AUX1_RAM_START, LENGTH = AUX1_RAM_SIZE
-  BOOT_ARGS (wal) : ORIGIN = BOOTARGS_START, LENGTH = BOOTARGS_SIZE
-  FB1_RAM (wal) : ORIGIN = FB1_RAM_START, LENGTH = FB1_RAM_SIZE
-  FB2_RAM (wal) : ORIGIN = FB2_RAM_START, LENGTH = FB2_RAM_SIZE
+  FLASH  (rx)    : ORIGIN = BOOTLOADER_START, LENGTH = BOOTLOADER_MAXSIZE
+  MAIN_RAM (rw)  : ORIGIN = MAIN_RAM_START, LENGTH = MAIN_RAM_SIZE
+  AUX1_RAM (rw)  : ORIGIN = AUX1_RAM_START, LENGTH = AUX1_RAM_SIZE
+  BOOT_ARGS (rw) : ORIGIN = BOOTARGS_START, LENGTH = BOOTARGS_SIZE
+  FB1_RAM (rw)   : ORIGIN = FB1_RAM_START, LENGTH = FB1_RAM_SIZE
+  FB2_RAM (rw)   : ORIGIN = FB2_RAM_START, LENGTH = FB2_RAM_SIZE
 }
 
 _stack_section_start = ADDR(.stack);
@@ -23,6 +23,10 @@ _bootargs_ram_start = BOOTARGS_START;
 _bootargs_ram_end = BOOTARGS_START + BOOTARGS_SIZE;
 
 _bootloader_code_size = _bootloader_code_end - ADDR(.padding);
+
+/* Size of the zero fill that pads the image to the full BOOTLOADER_MAXSIZE.
+   Reported by the memory-usage tool so it can show real content vs padding. */
+__flash_padding_size = _bootloader_code_end - __flash_padding_start;
 
 SECTIONS {
   .header : ALIGN(4) {
@@ -57,7 +61,7 @@ SECTIONS {
     . = ALIGN(4);
   } >MAIN_RAM
 
-  .buf : ALIGN(4) {
+  .buf (NOLOAD): ALIGN(4) {
     *(.buf*);
     . = ALIGN(4);
     *(.no_dma_buffers*);
@@ -65,7 +69,7 @@ SECTIONS {
   } >AUX1_RAM
 
   .stack : ALIGN(8) {
-    . = 16K; /* Overflow causes UsageFault */
+    . += 16K; /* Overflow causes UsageFault */
   } >MAIN_RAM
 
   .fb1 : ALIGN(4) {
@@ -87,6 +91,7 @@ SECTIONS {
 
   .flash : {
     /* Pad the rest of bootloader area with zeros */
+    __flash_padding_start = .;
     BYTE(0x00)
     FILL(0x00)
     . = ADDR(.header) + BOOTLOADER_MAXSIZE;

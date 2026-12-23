@@ -1,3 +1,19 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 """
 Central place for defining all input flows for the device tests.
 
@@ -12,28 +28,47 @@ input flow details.
 from __future__ import annotations
 
 import time
-from typing import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
+
+import pytest
 
 from trezorlib import messages
 from trezorlib.client import Session
-from trezorlib.debuglink import DebugLink, DebugSession, LayoutContent, LayoutType
+from trezorlib.debuglink import (
+    DebugLink,
+    DebugSession,
+    LayoutContent,
+    LayoutType,
+    multipage_content,
+)
 from trezorlib.debuglink import TrezorTestContext as Client
-from trezorlib.debuglink import multipage_content
-
-from . import translations as TR
-from .common import (
+from trezorlib.exceptions import TrezorFailure
+from trezorlib.testing import translations as TR
+from trezorlib.testing.common import (
     BRGeneratorType,
+    get_text_possible_pagination,
+    swipe_if_necessary,
+)
+
+from .common import (
     check_pin_backoff_time,
     click_info_button_bolt,
     click_info_button_delizia_eckhart,
     click_through,
-    get_text_possible_pagination,
     read_and_confirm_mnemonic,
-    swipe_if_necessary,
 )
-from .input_flows_helpers import BackupFlow, EthereumFlow, PinFlow, RecoveryFlow
+from .input_flows_helpers import (
+    BackupFlow,
+    EthereumFlow,
+    PinFlow,
+    RecoveryFlow,
+    k1n1_handle_write,
+    read_caesar_menu_item,
+)
 
 B = messages.ButtonRequestType
+
+FlowAdapter = Callable[[Session, Callable[[], BRGeneratorType]], BRGeneratorType]
 
 
 class InputFlowBase:
@@ -49,7 +84,6 @@ class InputFlowBase:
         self.layout_type = client.layout_type
 
     def get(self) -> Callable[[], BRGeneratorType]:
-        self.client.watch_layout(True)
 
         # There could be one common input flow for all models
         if hasattr(self, "input_flow_common"):
@@ -113,7 +147,7 @@ class InputFlowNewWipeCodeCancel(InputFlowBase):
         self.debug.synchronize_at("VerticalMenu")
         self.debug.button_actions.navigate_to_menu_item(0)
 
-        self.debug.read_layout().title == TR.wipe_code__cancel_setup
+        assert self.debug.read_layout().title() == TR.wipe_code__cancel_setup
         self.debug.swipe_up()
         self.debug.read_layout()
         self.debug.synchronize_at("PromptScreen")
@@ -127,7 +161,7 @@ class InputFlowNewWipeCodeCancel(InputFlowBase):
         self.debug.synchronize_at("VerticalMenu")
         self.debug.button_actions.navigate_to_menu_item(0)
 
-        self.debug.read_layout().title == TR.wipe_code__cancel_setup
+        assert TR.wipe_code__cancel_setup in self.debug.read_layout().text_content()
         self.debug.press_no()
 
 
@@ -182,7 +216,6 @@ class InputFlowNewCodeMismatch(InputFlowBase):
 
 
 class InputFlowCodeChangeFail(InputFlowBase):
-
     def __init__(
         self, session: DebugSession, current_pin: str, new_pin_1: str, new_pin_2: str
     ):
@@ -371,78 +404,81 @@ class InputFlowSignVerifyMessageLong(InputFlowBase):
         yield
         self.debug.press_yes()
 
+        # paginate through the whole message and confirm it
         br = yield
-        self.debug.press_info()
-
-        # paginate through the whole message
-        br = yield
-        # TODO: try load the message_read the same way as in UI bolt (T)
-        if br.pages is not None:
-            for i in range(br.pages):
-                if i < br.pages - 1:
-                    self.debug.swipe_up()
+        layouts: list[LayoutContent] = []
+        assert br.pages is not None
+        for i in range(br.pages):
+            layouts.append(self.debug.read_layout())
+            if i < br.pages - 1:
+                self.debug.swipe_up()
+        self.message_read = multipage_content(layouts)
         self.debug.press_yes()
 
-        # confirm message
-        yield
-        self.debug.press_yes()
+        if self.verify:
+            # "The signature is valid!" screen
+            br = yield
+            self.debug.press_yes()
 
     def input_flow_delizia(self) -> BRGeneratorType:
         # collect screen contents into `message_read`.
         # Using a helper debuglink function to assemble the final text.
         layouts: list[LayoutContent] = []
 
-        br = yield  # confirm address
+        yield  # confirm address
         self.debug.read_layout()
         self.debug.press_yes()
+
+        yield  # confirm message intro
 
         self.debug.click(self.debug.screen_buttons.menu())
         self.debug.synchronize_at("VerticalMenu")
         self.debug.button_actions.navigate_to_menu_item(0)
 
-        br = yield
-        self.debug.read_layout()
-        assert br.pages is not None
+        # all the data, opened from the menu (sends no ButtonRequest)
         layout = self.debug.read_layout()
+        assert "ScrolledVerticalMenu" not in layout.all_components()
         while "PromptScreen" not in layout.all_components():
             layouts.append(layout)
             self.debug.swipe_up()
             layout = self.debug.read_layout()
         self.debug.synchronize_at("PromptScreen")
 
+        assert layouts
         self.message_read = multipage_content(layouts)
 
         self.debug.press_yes()
-        br = yield
+        yield
 
         if self.verify:
             # "The signature is valid!" screen
             self.debug.press_yes()
-            br = yield
+            yield
 
     def input_flow_eckhart(self) -> BRGeneratorType:
         # collect screen contents into `message_read`.
         # Using a helper debuglink function to assemble the final text.
         layouts: list[LayoutContent] = []
 
-        br = yield  # confirm address
+        yield  # confirm address
         self.debug.read_layout()
         self.debug.press_yes()
 
-        br = yield  # confirm address intro
+        yield  # confirm address intro
 
         self.debug.click(self.debug.screen_buttons.menu())
         self.debug.synchronize_at("VerticalMenu")
         self.debug.button_actions.navigate_to_menu_item(0)
 
-        br = yield  # confirm address long
-        self.debug.read_layout()
-        assert br.pages is not None
-        for i in range(br.pages):
+        # all the data, opened from the menu (sends no ButtonRequest)
+        layout = self.debug.read_layout()
+        assert "VerticalMenu" not in layout.all_components()
+        pages = layout.page_count()
+        for i in range(pages):
             layout = self.debug.read_layout()
             layouts.append(layout)
 
-            if i < br.pages - 1:
+            if i < pages - 1:
                 self.debug.click(self.debug.screen_buttons.ok())
 
         self.message_read = multipage_content(layouts)
@@ -452,13 +488,10 @@ class InputFlowSignVerifyMessageLong(InputFlowBase):
         if self.verify:
             # "The signature is valid!" screen
             self.debug.press_yes()
-            br = yield
+            yield
 
 
 class InputFlowSignMessageInfo(InputFlowBase):
-    def __init__(self, client: Client):
-        super().__init__(client)
-
     def input_flow_bolt(self) -> BRGeneratorType:
         yield
         # signing address/message info
@@ -471,34 +504,44 @@ class InputFlowSignMessageInfo(InputFlowBase):
         self.debug.press_yes()
         yield
 
+    def input_flow_caesar(self) -> BRGeneratorType:
+        yield
+        # show address/message info (visits "More info", skips "Cancel")
+        self.client.ui.visit_menu_items()
+        # cancel signature
+        self.debug.press_left()
+        self.debug.button_actions.navigate_to_menu_item(1)
+        # address mismatch? - "Quit" button aborts the flow
+        self.debug.synchronize_at("Paragraphs")
+        self.debug.press_right()
+        yield
+
     def input_flow_delizia(self) -> BRGeneratorType:
         yield
         # show address/message info
         self.client.ui.visit_menu_items()
         # cancel signature
         self.debug.click(self.debug.screen_buttons.menu())
-        self.debug.button_actions.navigate_to_menu_item(0)
+        self.debug.button_actions.navigate_to_menu_item(1)
         # address mismatch? yes!
         self.debug.swipe_up()
         yield
 
     def input_flow_eckhart(self) -> BRGeneratorType:
         yield
-        # go to info menu
+        # show address/message info (visits "More info", skips "Cancel")
+        self.client.ui.visit_menu_items()
+        # cancel signature
         self.debug.click(self.debug.screen_buttons.menu())
-        # close menu
-        self.debug.click(self.debug.screen_buttons.menu())
-        # cancel flow
-        self.debug.press_no()
-        # confirm cancel
-        self.debug.press_yes()
+        self.debug.synchronize_at("VerticalMenu")
+        self.debug.button_actions.navigate_to_menu_item(1)
+        # address mismatch? - "Quit" button aborts the flow
+        self.debug.synchronize_at("TextScreen")
+        self.debug.click(self.debug.screen_buttons.ok())
         yield
 
 
 class InputFlowShowAddressQRCode(InputFlowBase):
-    def __init__(self, client: Client):
-        super().__init__(client)
-
     def input_flow_bolt(self) -> BRGeneratorType:
         yield
         self.debug.click(self.debug.screen_buttons.menu())
@@ -514,25 +557,29 @@ class InputFlowShowAddressQRCode(InputFlowBase):
         self.debug.press_yes()
 
     def input_flow_caesar(self) -> BRGeneratorType:
-        # Find out the page-length of the address
-        br = yield
-        if br.pages is not None:
-            address_swipes = br.pages - 1
-        else:
-            address_swipes = 0
-        for _ in range(address_swipes):
-            self.debug.press_right()
-
-        # Go into details
-        self.debug.press_right()
-        # Go through details and back
-        self.debug.press_right()
+        yield
+        # menu
         self.debug.press_left()
-        self.debug.press_left()
-        # Confirm
-        for _ in range(address_swipes):
-            self.debug.press_right()
+        layout = self.debug.synchronize_at("SimpleChoice")
+        assert layout.page_count() == 3
+        # qr code
         self.debug.press_middle()
+        self.debug.synchronize_at("Qr")
+        self.debug.press_left()
+        # account info
+        self.debug.synchronize_at("SimpleChoice")
+        self.debug.press_right()
+        self.debug.press_middle()
+        self.debug.synchronize_at("Paragraphs")
+        self.debug.press_left()
+        # close the menu
+        self.debug.synchronize_at("SimpleChoice")
+        self.debug.press_left()
+        self.debug.press_left()
+        # scroll through the address and confirm
+        layout = self.debug.synchronize_at("ButtonPage")
+        for _ in range(layout.page_count()):
+            self.debug.press_right()
 
     def input_flow_delizia(self) -> BRGeneratorType:
         yield
@@ -590,9 +637,6 @@ class InputFlowShowAddressQRCode(InputFlowBase):
 
 
 class InputFlowShowAddressQRCodeCancel(InputFlowBase):
-    def __init__(self, client: Client):
-        super().__init__(client)
-
     def input_flow_bolt(self) -> BRGeneratorType:
         yield
         self.debug.click(self.debug.screen_buttons.menu())
@@ -606,15 +650,24 @@ class InputFlowShowAddressQRCodeCancel(InputFlowBase):
 
     def input_flow_caesar(self) -> BRGeneratorType:
         yield
-        # Go into details
+        # menu
+        self.debug.press_left()
+        self.debug.synchronize_at("SimpleChoice")
+        # qr code
+        self.debug.press_middle()
+        self.debug.synchronize_at("Qr")
+        self.debug.press_left()
+        # account info
+        self.debug.synchronize_at("SimpleChoice")
         self.debug.press_right()
-        # Go through details and back
+        self.debug.press_middle()
+        self.debug.synchronize_at("Paragraphs")
+        self.debug.press_left()
+        # cancel
+        self.debug.synchronize_at("SimpleChoice")
         self.debug.press_right()
-        self.debug.press_left()
-        self.debug.press_left()
-        # Cancel
-        self.debug.press_left()
-        # Confirm address mismatch
+        self.debug.press_middle()
+        # address mismatch - quit
         # Clicking right twice, as some languages can have two pages
         self.debug.press_right()
         self.debug.press_right()
@@ -661,6 +714,107 @@ class InputFlowShowAddressQRCodeCancel(InputFlowBase):
         self.debug.click(self.debug.screen_buttons.ok())
 
 
+class InputFlowShowAddressAccount(InputFlowBase):
+    """Confirm a path warning, then read the account name off address details."""
+
+    def __init__(self, client: Client | DebugSession, account: str) -> None:
+        super().__init__(client)
+        self.account = account
+
+    def _assert_account(self) -> None:
+        # Narrow screens wrap this label, sometimes mid-word, and may cut the
+        # rest of the screen off. Strip whitespace from both sides before
+        # comparing, the way the address assertions do, and check only the
+        # account name: a wrong screen would not carry it either.
+        content = "".join(self.debug.read_layout().screen_content().split())
+        assert "".join(self.account.split()) in content
+
+    def input_flow_bolt(self) -> BRGeneratorType:
+        yield  # path warning
+        self.debug.press_yes()
+
+        yield  # show address
+        self.debug.click(self.debug.screen_buttons.menu())
+        # synchronize; TODO get rid of this once we have single-global-layout
+        self.debug.synchronize_at("SimplePage")
+
+        self.debug.swipe_left()
+        # address details
+        self._assert_account()
+
+        self.debug.click(self.debug.screen_buttons.menu())
+        self.debug.press_yes()
+
+    def input_flow_caesar(self) -> BRGeneratorType:
+        yield  # path warning
+        self.debug.press_yes()
+
+        yield  # show address
+        # menu
+        self.debug.press_left()
+        self.debug.synchronize_at("SimpleChoice")
+        # account info
+        self.debug.press_right()
+        self.debug.press_middle()
+        self.debug.synchronize_at("Paragraphs")
+        self._assert_account()
+        self.debug.press_left()
+
+        # close the menu
+        self.debug.synchronize_at("SimpleChoice")
+        self.debug.press_left()
+        self.debug.press_left()
+        # scroll through the address and confirm
+        layout = self.debug.synchronize_at("ButtonPage")
+        for _ in range(layout.page_count()):
+            self.debug.press_right()
+
+    def input_flow_delizia(self) -> BRGeneratorType:
+        yield  # path warning
+        self.debug.press_yes()
+
+        yield  # show address
+        self.debug.click(self.debug.screen_buttons.menu())
+        # synchronize; TODO get rid of this once we have single-global-layout
+        self.debug.synchronize_at("VerticalMenu")
+        # menu
+        self.debug.button_actions.navigate_to_menu_item(1)
+        # address details
+        self._assert_account()
+
+        self.debug.click(self.debug.screen_buttons.menu())
+        # menu
+        self.debug.click(self.debug.screen_buttons.menu())
+
+        layout = self.debug.read_layout()
+        while "PromptScreen" not in layout.all_components():
+            self.debug.swipe_up()
+            layout = self.debug.read_layout()
+        self.debug.synchronize_at("PromptScreen")
+        # tap to confirm
+        self.debug.click(self.debug.screen_buttons.tap_to_confirm())
+
+    def input_flow_eckhart(self) -> BRGeneratorType:
+        yield  # path warning
+        self.debug.press_yes()
+
+        yield  # show address
+        self.debug.click(self.debug.screen_buttons.menu())
+        self.debug.synchronize_at("VerticalMenu")
+        # menu
+        self.debug.button_actions.navigate_to_menu_item(1)
+        # address details
+        self._assert_account()
+
+        self.debug.click(self.debug.screen_buttons.menu())
+        # menu
+        self.debug.click(self.debug.screen_buttons.menu())
+        # address
+        self.debug.click(self.debug.screen_buttons.ok())
+        # continue to the app
+        self.debug.press_yes()
+
+
 class InputFlowShowMultisigXPUBs(InputFlowBase):
     def __init__(
         self, client: Client | DebugSession, address: str, xpubs: list[str], index: int
@@ -671,7 +825,9 @@ class InputFlowShowMultisigXPUBs(InputFlowBase):
         self.index = index
 
     def _assert_xpub_title(self, title: str, xpub_num: int) -> None:
-        expected_title = f"MULTISIG XPUB #{xpub_num + 1}"
+        expected_title = TR.format(
+            "address__title_multisig_xpub_template", xpub_num + 1
+        )
         assert expected_title in title
         if self.index == xpub_num:
             assert TR.address__title_yours in title
@@ -723,43 +879,59 @@ class InputFlowShowMultisigXPUBs(InputFlowBase):
         assert "(MULTISIG)" in layout.title()
         assert layout.text_content().replace(" ", "") == self.address
 
-        self.debug.press_right()
-        assert "Qr" in self.all_components()
-
-        self.debug.press_right()
-        layout = self.debug.read_layout()
-        # address details
-        # TODO: locate it more precisely
-        assert "Multisig 2 of 3" in layout.json_str
-
-        # Three xpub pages with the same testing logic
-        for xpub_num in range(3):
-            self.debug.press_right()
-            layout = self.debug.read_layout()
-            self._assert_xpub_title(layout.title(), xpub_num)
-            xpub_part_1 = layout.text_content().replace(" ", "")
-            # Press "SHOW MORE"
-            self.debug.press_middle()
-            layout = self.debug.read_layout()
-            xpub_part_2 = layout.text_content().replace(" ", "")
-            # Go back
-            self.debug.press_left()
-            assert self.xpubs[xpub_num] == xpub_part_1 + xpub_part_2
-
-        for _ in range(5):
-            self.debug.press_left()
-        # show address
+        # menu
         self.debug.press_left()
-        # address mismatch
-        self.debug.press_left()
-        # show address
+        self.debug.synchronize_at("SimpleChoice")
+        # qr code
         self.debug.press_middle()
+        self.debug.synchronize_at("Qr")
+        self.debug.press_left()
+
+        # account info
+        self.debug.synchronize_at("SimpleChoice")
+        self.debug.press_right()
+        self.debug.press_middle()
+        layout = self.debug.synchronize_at("Paragraphs")
+        assert "Multisig 2 of 3" in layout.text_content()
+        content = ""
+        for page in range(layout.page_count()):
+            if page > 0:
+                self.debug.press_right()
+            content += self.debug.read_layout().text_content()
+        content = "".join(content.split())
+        for xpub_num in range(3):
+            xpub_title = TR.format(
+                "address__title_multisig_xpub_template", xpub_num + 1
+            ) + (
+                TR.address__title_yours
+                if self.index == xpub_num
+                else TR.address__title_cosigner
+            )
+            assert "".join(xpub_title.split()) in content
+            # Xpubs are split into lines and pages
+            assert self.xpubs[xpub_num][:20] in content
+        # hold left as "Shift" to scroll back up to the first page
+        self.debug.press_right_with_shift(layout.page_count() - 1)
+        assert self.debug.read_layout().active_page() == 0
+        self.debug.press_left()
+
+        # cancel
+        self.debug.synchronize_at("SimpleChoice")
+        self.debug.press_right()
+        self.debug.press_middle()
+        # address mismatch - go back to the menu
+        self.debug.press_left()
+        # close the menu
+        self.debug.synchronize_at("SimpleChoice")
+        for _ in range(3):
+            self.debug.press_left()
+        # show address
+        self.debug.synchronize_at("ButtonPage")
+        self.debug.press_right()
 
     def input_flow_delizia(self) -> BRGeneratorType:
         yield  # multisig address warning
-        self.debug.click(self.debug.screen_buttons.menu())
-        self.debug.synchronize_at("VerticalMenu")
-        self.debug.button_actions.navigate_to_menu_item(1)
+        self.debug.press_yes()
 
         yield  # show address
         layout = self.debug.read_layout()
@@ -809,9 +981,7 @@ class InputFlowShowMultisigXPUBs(InputFlowBase):
 
     def input_flow_eckhart(self) -> BRGeneratorType:
         yield  # multisig address warning
-        self.debug.click(self.debug.screen_buttons.menu())
-        self.debug.synchronize_at("VerticalMenu")
-        self.debug.button_actions.navigate_to_menu_item(1)
+        self.debug.press_yes()
 
         yield  # show address
         layout = self.debug.read_layout()
@@ -850,7 +1020,6 @@ class InputFlowShowMultisigXPUBs(InputFlowBase):
 
 
 class InputFlowShowXpubQRCode(InputFlowBase):
-
     def __init__(
         self, client: Client | DebugSession, passphrase_request_expected: bool = False
     ):
@@ -880,7 +1049,7 @@ class InputFlowShowXpubQRCode(InputFlowBase):
         self.debug.click(self.debug.screen_buttons.menu())
         self.debug.press_no()
         self.debug.press_no()
-        for _ in range(br.pages - 1):
+        for _ in range((br.pages or 1) - 1):
             self.debug.swipe_up()
         self.debug.press_yes()
 
@@ -897,19 +1066,29 @@ class InputFlowShowXpubQRCode(InputFlowBase):
             self.debug.press_yes()
             br = yield
 
-        # Go into details
-        self.debug.press_right()
-        # Go through details and back
-        self.debug.press_right()
-        self.debug.press_right()
-        self.debug.press_right()
+        # qr code
         self.debug.press_left()
+        self.debug.button_actions.navigate_to_menu_item(0)
+        self.debug.synchronize_at("Qr")
         self.debug.press_left()
-        assert br.pages is not None
-        for _ in range(br.pages - 1):
+        # account info
+        self.debug.button_actions.navigate_to_menu_item(1)
+        self.debug.synchronize_at("Paragraphs")
+        self.debug.press_left()
+        self.debug.button_actions.close_menu()
+
+        # scroll down through the xpub, back up with "Shift" and down again
+        layout = self.debug.synchronize_at("ButtonPage")
+        pages = layout.page_count()
+        for _ in range(pages - 1):
             self.debug.press_right()
+        if pages > 1:
+            self.debug.press_right_with_shift(pages - 1)
+            assert self.debug.read_layout().active_page() == 0
+            for _ in range(pages - 1):
+                self.debug.press_right()
         # Confirm
-        self.debug.press_middle()
+        self.debug.press_right()
 
     def input_flow_delizia(self) -> BRGeneratorType:
         if self.passphrase_request_expected:
@@ -978,7 +1157,7 @@ class InputFlowShowXpubQRCode(InputFlowBase):
 
         # In case of page overflow, paginate to the last page
         # The last page is the confirm page
-        if br.pages > 1:
+        if br.pages and br.pages > 1:
             for _ in range(br.pages - 1):
                 self.debug.click(self.debug.screen_buttons.ok())
 
@@ -1014,7 +1193,7 @@ class InputFlowShowXpubQRCode(InputFlowBase):
 
 
 class InputFlowSignTxHighFee(InputFlowBase):
-    def __init__(self, client: Client):
+    def __init__(self, client: Client | DebugSession):
         super().__init__(client)
         self.finished = False
 
@@ -1111,9 +1290,7 @@ def sign_tx_go_to_info_delizia(
     if multi_account:
         yield
         client.debug.read_layout()
-        client.debug.click(client.debug.screen_buttons.menu())
-        client.debug.synchronize_at("VerticalMenu")
-        client.debug.button_actions.navigate_to_menu_item(1)
+        client.debug.press_yes()
 
     yield  # confirm transaction
     client.debug.read_layout()
@@ -1153,9 +1330,7 @@ def sign_tx_go_to_info_eckhart(
     if multi_account:
         yield
         client.debug.read_layout()
-        client.debug.click(client.debug.screen_buttons.menu())
-        client.debug.synchronize_at("VerticalMenu")
-        client.debug.button_actions.navigate_to_menu_item(1)
+        client.debug.press_yes()
 
     yield  # confirm transaction
     client.debug.read_layout()
@@ -1197,23 +1372,38 @@ def sign_tx_go_to_info_caesar(
         client.debug.press_middle()
         yield
 
-    client.debug.press_right()
-    layout = client.debug.read_layout()
-    screen_texts.append(layout.visible_screen())
-
-    client.debug.press_right()
-    layout = client.debug.read_layout()
-    screen_texts.append(layout.visible_screen())
-
-    client.debug.press_left()
-    client.debug.press_left()
+    # fee info and account info in the menu
+    for item in range(2):
+        screen_texts.append(read_caesar_menu_item(client.debug, item))
 
     return "\n".join(screen_texts)
 
 
 class InputFlowSignTxBackFromAmount(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
+    def input_flow_caesar(self) -> BRGeneratorType:
+        yield
+        layout = self.debug.read_layout()
+        assert TR.words__recipient + " #1" in layout.title()
+        self.debug.press_right()
+
+        yield
+        layout = self.debug.read_layout()
+        assert TR.words__amount + " #1" in layout.title()
+        # "Shift" + right button goes back
+        self.debug.press_right_with_shift()
+
+        yield
+        layout = self.debug.read_layout()
+        assert TR.words__recipient + " #1" in layout.title()
+        self.debug.press_right()
+
+        yield
+        self.debug.read_layout()
+        self.debug.press_right()
+
+        yield
+        self.debug.read_layout()
+        self.debug.press_yes()
 
     def input_flow_delizia(self) -> BRGeneratorType:
         yield
@@ -1271,8 +1461,18 @@ class InputFlowSignTxBackFromAmount(InputFlowBase):
 
 
 class InputFlowSignTxCancelFromAmount(InputFlowBase):
-    def __init__(self, client: Client):
-        super().__init__(client)
+    def input_flow_caesar(self) -> BRGeneratorType:
+        yield  # confirm address
+        self.debug.read_layout()
+        self.debug.press_right()
+
+        yield  # amount screen
+        layout = self.debug.read_layout()
+        assert TR.words__amount + " #1" in layout.title()
+        # cancel is the last menu item
+        self.debug.press_left()
+        menu = self.debug.synchronize_at("SimpleChoice")
+        self.debug.button_actions.navigate_to_menu_item(menu.page_count() - 1)
 
     def input_flow_delizia(self) -> BRGeneratorType:
         yield  # confirm address
@@ -1306,9 +1506,6 @@ class InputFlowSignTxCancelFromAmount(InputFlowBase):
 
 
 class InputFlowSignTxInformation(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
-
     def assert_account_details(self, content: str) -> None:
         assert TR.words__account in content
         assert "Legacy #6" in content
@@ -1339,9 +1536,6 @@ class InputFlowSignTxInformation(InputFlowBase):
 
 
 class InputFlowSignTxInformationMixed(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
-
     def assert_content(self, content: str) -> None:
         assert TR.words__account in content
         assert TR.bitcoin__multiple_accounts in content
@@ -1379,16 +1573,15 @@ class InputFlowSignTxInformationMixed(InputFlowBase):
 
 
 class InputFlowSignTxInformationCancel(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
-
     def input_flow_bolt(self) -> BRGeneratorType:
         yield from sign_tx_go_to_info_bolt(self.client)
         self.debug.press_no()
 
     def input_flow_caesar(self) -> BRGeneratorType:
         yield from sign_tx_go_to_info_caesar(self.client)
+        # cancel from the menu
         self.debug.press_left()
+        self.debug.button_actions.navigate_to_menu_item(2)
 
     def input_flow_delizia(self) -> BRGeneratorType:
         yield from sign_tx_go_to_info_delizia(self.client)
@@ -1406,8 +1599,11 @@ class InputFlowSignTxInformationCancel(InputFlowBase):
 
 
 class InputFlowSignTxInformationReplacement(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
+    """Show the fee information on the modify fee screen, then sign or cancel."""
+
+    def __init__(self, client: Client | DebugSession, cancel: bool = False):
         super().__init__(client)
+        self.cancel = cancel
 
     def input_flow_bolt(self) -> BRGeneratorType:
         yield  # confirm txid
@@ -1422,10 +1618,13 @@ class InputFlowSignTxInformationReplacement(InputFlowBase):
         # confirm amount
         self.debug.press_yes()
 
-        yield  # transaction summary, press info
+        yield  # modify fee, show fee info
         self.debug.click(self.debug.screen_buttons.menu())
         self.debug.click(self.debug.screen_buttons.menu())
-        self.debug.press_yes()
+        if self.cancel:
+            self.debug.press_no()
+        else:
+            self.debug.press_yes()
 
     def input_flow_caesar(self) -> BRGeneratorType:
         yield  # confirm txid
@@ -1437,9 +1636,12 @@ class InputFlowSignTxInformationReplacement(InputFlowBase):
         yield  # modify amount - amount
         self.debug.press_right()
         yield  # modify fee
-        self.debug.press_right()
-        self.debug.press_right()
-        self.debug.press_right()
+        if self.cancel:
+            self.debug.press_left()
+            self.debug.button_actions.navigate_to_menu_item(1)
+        else:
+            for _ in range(self.debug.read_layout().page_count()):
+                self.debug.press_right()
 
     def input_flow_delizia(self) -> BRGeneratorType:
         yield  # confirm txid
@@ -1454,12 +1656,14 @@ class InputFlowSignTxInformationReplacement(InputFlowBase):
         # confirm amount
         self.debug.press_yes()
 
-        yield  # transaction summary, press info
-        self.debug.click(self.client.debug.screen_buttons.menu())
-        self.debug.button_actions.navigate_to_menu_item(0)
-        # close menu
-        self.debug.click(self.client.debug.screen_buttons.menu())
-        self.debug.press_yes()
+        yield  # modify fee, show fee info (visits "Information", skips "Cancel")
+        self.client.ui.visit_menu_items()
+        if self.cancel:
+            self.debug.click(self.debug.screen_buttons.menu())
+            self.debug.synchronize_at("VerticalMenu")
+            self.debug.button_actions.navigate_to_menu_item(1)
+        else:
+            self.debug.press_yes()
 
     def input_flow_eckhart(self) -> BRGeneratorType:
         yield  # confirm txid
@@ -1474,10 +1678,14 @@ class InputFlowSignTxInformationReplacement(InputFlowBase):
         # confirm amount
         self.debug.click(self.debug.screen_buttons.ok())
 
-        yield  # transaction summary, press info
-        self.debug.click(self.debug.screen_buttons.menu())
-        self.debug.click(self.debug.screen_buttons.menu())
-        self.debug.press_yes()
+        yield  # modify fee, show fee info (visits "Fee", skips "Cancel")
+        self.client.ui.visit_menu_items()
+        if self.cancel:
+            self.debug.click(self.debug.screen_buttons.menu())
+            self.debug.synchronize_at("VerticalMenu")
+            self.debug.button_actions.navigate_to_menu_item(1)
+        else:
+            self.debug.press_yes()
 
 
 def lock_time_input_flow_bolt(
@@ -1627,7 +1835,8 @@ class InputFlowEIP712ShowMore(InputFlowBase):
         if self.layout_type is LayoutType.Bolt:
             self.debug.click(self.SHOW_MORE)
         elif self.layout_type is LayoutType.Caesar:
-            self.debug.press_right()
+            self.debug.press_left()
+            self.debug.button_actions.navigate_to_menu_item(0)
         elif self.layout_type in (LayoutType.Delizia, LayoutType.Eckhart):
             self.debug.click(self.debug.screen_buttons.menu())
             self.debug.button_actions.navigate_to_menu_item(0)
@@ -1636,51 +1845,47 @@ class InputFlowEIP712ShowMore(InputFlowBase):
 
     def input_flow_common(self) -> BRGeneratorType:
         """Triggers show more wherever possible"""
-        yield  # confirm address
+        assert (yield).name == "confirm_address"  # confirm address
         self.debug.press_yes()
 
-        yield  # confirm domain
-        self.debug.read_layout()
+        # confirm EIP712 domain properties
+        yield from swipe_if_necessary(
+            self.debug, br_name="confirm_typed_value", br_code=B.Other
+        )
+        self.debug.press_yes()
+
+        assert (yield).name == "should_show_struct"  # confirm message
         self._confirm_show_more()
 
-        # confirm domain properties
-        for _ in range(4):
-            yield from swipe_if_necessary(self.debug)  # EIP712 DOMAIN
-            self.debug.press_yes()
-
-        yield  # confirm message
-        self.debug.read_layout()
-        self._confirm_show_more()
-
-        yield  # confirm message.from
-        self.debug.read_layout()
+        assert (yield).name == "should_show_struct"  # confirm message.from
         self._confirm_show_more()
 
         # confirm message.from properties
         for _ in range(2):
-            yield from swipe_if_necessary(self.debug)
+            yield from swipe_if_necessary(
+                self.debug, br_name="confirm_typed_value", br_code=B.Other
+            )
             self.debug.press_yes()
 
-        yield  # confirm message.to
+        assert (yield).name == "should_show_struct"  # confirm message.to
         self.debug.read_layout()
         self._confirm_show_more()
 
         # confirm message.to properties
         for _ in range(2):
-            yield from swipe_if_necessary(self.debug)
+            yield from swipe_if_necessary(
+                self.debug, br_name="confirm_typed_value", br_code=B.Other
+            )
             self.debug.press_yes()
 
-        yield  # confirm message.contents
+        assert (yield).name == "confirm_typed_value"  # confirm message.contents
         self.debug.press_yes()
 
-        yield  # confirm final hash
+        assert (yield).name == "confirm_typed_data_final"  # confirm final hash
         self.debug.press_yes()
 
 
 class InputFlowEIP712Cancel(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
-
     def input_flow_common(self) -> BRGeneratorType:
         """Clicks cancelling button"""
         yield  # confirm address
@@ -1691,17 +1896,11 @@ class InputFlowEIP712Cancel(InputFlowBase):
 
 
 class InputFlowEthereumSignTxShowFeeInfo(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
-
     def input_flow_common(self) -> BRGeneratorType:
         yield from self.ETH.confirm_tx(info=True)
 
 
 class InputFlowEthereumSignTxGoBackFromSummary(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
-
     def input_flow_common(self) -> BRGeneratorType:
         yield from self.ETH.confirm_tx(go_back_from_summary=True)
 
@@ -1716,32 +1915,54 @@ class InputFlowEthereumSignTxData(InputFlowBase):
     def input_flow_common(self) -> BRGeneratorType:
         confirm_tx = None  # will be used to confirm tx details
 
+        # First blob confirmation layout has different semantic on those models:
+        is_intro = self.client.layout_type in (LayoutType.Delizia, LayoutType.Eckhart)
+        if is_intro:
+            # make sure the translated string is not empty (i.e. blanked)
+            assert TR.instructions__view_all_data
+
         while True:
-            # first BRs are related to data confirmation
             br = yield
+
+            # first BRs are related to data confirmation
             if br.name == "confirm_data":
                 assert br.pages == 1
                 assert confirm_tx is None
 
-                if self.client.layout_type is LayoutType.Eckhart:
-                    TR.regexp("ethereum__title_all_input_data_template").fullmatch(
-                        self.debug.read_layout().title().strip()
+                layout = self.debug.read_layout()
+                assert layout.title().startswith(TR.ethereum__title_input_data)
+
+                # Only intro layout contains "view all" functionality:
+                if self.client.layout_type is LayoutType.Delizia:
+                    # shown as the first paragraph
+                    assert is_intro == (
+                        TR.instructions__view_all_data in layout.text_content()
                     )
-                else:
-                    assert (
-                        TR.ethereum__title_input_data
-                        in self.debug.read_layout().title()
+                elif self.client.layout_type is LayoutType.Eckhart:
+                    # shown as a separate label
+                    assert is_intro == bool(
+                        layout.find_unique_object_with_key_and_value(
+                            key="text", value=TR.instructions__view_all_data
+                        )
                     )
 
                 if self.scroll:
-                    self._go_to_next_page()
+                    self._go_to_next_page(is_intro)
                     if self.cancel:
                         self.scroll = False  # stop pagination & cancel on next page
                 else:
                     if self.cancel:
                         self._cancel_flow()
                     else:
-                        self._confirm_all()
+                        self._confirm_all(is_intro)
+                is_intro = False
+                continue
+
+            if br.name == "confirm_digest":
+                content = self.debug.read_layout().text_content()
+                # TODO: read and verify hash (needs keccak256)
+                assert TR.ethereum__calldata_digest in content
+                self.debug.press_yes()
                 continue
 
             # data confirmation is over - confirm tx details
@@ -1751,8 +1972,10 @@ class InputFlowEthereumSignTxData(InputFlowBase):
 
             confirm_tx.send(br)
 
-    def _go_to_next_page(self):
-        if self.client.layout_type in (LayoutType.Bolt, LayoutType.Caesar):
+    def _go_to_next_page(self, is_intro: bool):
+        if self.client.layout_type is LayoutType.Caesar:
+            self.debug.press_yes()  # pagination is the right button
+        elif self.client.layout_type is LayoutType.Bolt or is_intro:
             self.debug.press_info()  # pagination is a special button
         elif self.client.layout_type in (LayoutType.Delizia, LayoutType.Eckhart):
             self.debug.press_yes()  # pagination is a regular button
@@ -1762,8 +1985,16 @@ class InputFlowEthereumSignTxData(InputFlowBase):
     def _cancel_flow(self):
         self.debug.press_no()
 
-    def _confirm_all(self):
-        if self.client.layout_type in (LayoutType.Bolt, LayoutType.Caesar):
+    def _confirm_all(self, is_intro: bool):
+        if self.client.layout_type is LayoutType.Caesar:
+            layout = self.debug.read_layout()
+            if TR.buttons__confirm_all.lower() in layout.json_str.lower():
+                self.debug.press_yes()  # confirmation is the right button
+            else:
+                # the right button scrolls, confirmation is in the menu
+                self.debug.press_left()
+                self.debug.button_actions.navigate_to_menu_item(0)
+        elif self.client.layout_type is LayoutType.Bolt or is_intro:
             self.debug.press_yes()  # confirmation is a regular button
         elif self.client.layout_type in (LayoutType.Delizia, LayoutType.Eckhart):
             self.debug.press_info()  # confirmation is available via menu
@@ -1772,58 +2003,58 @@ class InputFlowEthereumSignTxData(InputFlowBase):
 
 
 class InputFlowEthereumSignTxStaking(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
-
     def input_flow_common(self) -> BRGeneratorType:
         yield from self.ETH.confirm_tx_staking(info=True)
 
 
-def get_mnemonic(
-    debug: DebugLink,
-    confirm_success: bool = True,
-) -> Generator[None, "messages.ButtonRequest", str]:
+def get_mnemonic(debug: DebugLink) -> Generator[None, messages.ButtonRequest, str]:
+    """Used for BIP39 or SLIP-39 1-of-1 backup."""
     # mnemonic phrases
-    mnemonic = yield from read_and_confirm_mnemonic(debug)
-
-    is_slip39 = len(mnemonic.split()) in (20, 33)
-    if debug.layout_type in (LayoutType.Bolt, LayoutType.Caesar) or is_slip39:
-        br = yield  # confirm recovery share check
-        assert br.code == B.Success
-        debug.press_yes()
-
-    if confirm_success:
-        br = yield
-        assert br.code == B.Success
-
-    debug.press_yes()
-
-    assert mnemonic is not None
+    [mnemonic] = yield from load_N_shares(debug, n=1)
     return mnemonic
 
 
 class InputFlowBip39Backup(InputFlowBase):
-    def __init__(self, client: Client, confirm_success: bool = True):
+    def __init__(
+        self,
+        client: Client | DebugSession,
+        method: messages.BackupMethod = messages.BackupMethod.Display,
+    ):
         super().__init__(client)
         self.mnemonic = None
-        self.confirm_success = confirm_success
+        self.method = method
 
     def input_flow_common(self) -> BRGeneratorType:
-        # 1. Backup intro
-        # 2. Backup warning
-        yield from click_through(self.debug, screens=2, code=B.ResetDevice)
-
         # mnemonic phrases and rest
-        self.mnemonic = yield from get_mnemonic(self.debug, self.confirm_success)
+        if self.method is messages.BackupMethod.Display:
+            # 1. Backup intro
+            # 2. Backup warning
+            yield from click_through(self.debug, screens=2, code=B.ResetDevice)
+            self.mnemonic = yield from get_mnemonic(self.debug)
+        elif self.method is messages.BackupMethod.K1N1:
+            assert (yield).name == "backup_write"
+            self.mnemonic = k1n1_handle_write(self.debug).decode()
+            br = yield
+            assert br.name == "success_backup"
+            assert br.code == B.Success
+            self.debug.press_yes()
+        else:
+            raise RuntimeError
 
 
 class InputFlowBip39ResetBackup(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
+    def __init__(
+        self,
+        client: Client | DebugSession,
+        method: messages.BackupMethod = messages.BackupMethod.Display,
+    ):
         super().__init__(client)
         self.mnemonic = None
+        self.method = method
 
     # NOTE: same as above, just two more YES
     def input_flow_bolt(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         # 1. Confirm Reset
         # 2. Backup your seed
         # 3. Backup intro
@@ -1834,6 +2065,7 @@ class InputFlowBip39ResetBackup(InputFlowBase):
         self.mnemonic = yield from get_mnemonic(self.debug)
 
     def input_flow_caesar(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         # 1. Confirm Reset
         # 2. Backup your seed
         # 3. Backup intro
@@ -1844,6 +2076,7 @@ class InputFlowBip39ResetBackup(InputFlowBase):
         self.mnemonic = yield from get_mnemonic(self.debug)
 
     def input_flow_delizia(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         # 1. Confirm Reset
         # 2. Wallet created
         # 3. Backup your seed
@@ -1855,15 +2088,31 @@ class InputFlowBip39ResetBackup(InputFlowBase):
         self.mnemonic = yield from get_mnemonic(self.debug)
 
     def input_flow_eckhart(self) -> BRGeneratorType:
-        # 1. Confirm Reset
-        # 2. Wallet created
-        # 3. Backup your seed
-        # 4. Backup intro
-        # 5. Confirm warning
-        yield from click_through(self.debug, screens=5, code=B.ResetDevice)
+        if self.method is messages.BackupMethod.Display:
+            # 1. Confirm Reset
+            # 2. Wallet created
+            # 3. Backup your seed
+            # 4. Backup intro
+            # 5. Confirm warning
+            yield from click_through(self.debug, screens=5, code=B.ResetDevice)
 
-        # mnemonic phrases and rest
-        self.mnemonic = yield from get_mnemonic(self.debug)
+            # mnemonic phrases and rest
+            self.mnemonic = yield from get_mnemonic(self.debug)
+        elif self.method is messages.BackupMethod.K1N1:
+            # 1. Confirm Reset
+            # 2. Wallet created
+            # 3. Backup your seed
+            yield from click_through(self.debug, screens=3, code=B.ResetDevice)
+            # 4. Backup using K1N1
+            assert (yield).name == "backup_write"
+            self.mnemonic = k1n1_handle_write(self.debug).decode()
+            # 5. Success
+            br = yield
+            assert br.name == "success_backup"
+            assert br.code == B.Success
+            self.debug.press_yes()
+        else:
+            raise RuntimeError
 
 
 class InputFlowBip39ResetPIN(InputFlowBase):
@@ -1949,32 +2198,91 @@ class InputFlowBip39ResetFailedCheck(InputFlowBase):
 def load_N_shares(
     debug: DebugLink,
     n: int,
-) -> Generator[None, "messages.ButtonRequest", list[str]]:
+    method: messages.BackupMethod = messages.BackupMethod.Display,
+) -> Generator[None, messages.ButtonRequest, list[str]]:
     mnemonics: list[str] = []
 
     for _ in range(n):
-        # Phrase screen
-        mnemonic = yield from read_and_confirm_mnemonic(debug)
-        assert mnemonic is not None
-        mnemonics.append(mnemonic)
+        if method is messages.BackupMethod.Display:
+            # Phrase screen
+            mnemonic = yield from read_and_confirm_mnemonic(debug)
+            assert mnemonic is not None
+            mnemonics.append(mnemonic)
 
-        br = yield  # Confirm continue to next
-        assert br.code == B.Success
-        debug.press_yes()
+            if n > 1 or debug.layout_type in (LayoutType.Bolt, LayoutType.Caesar):
+                expected_br_name = "success_share_confirm"
+                if debug.layout_type is LayoutType.Eckhart:
+                    expected_br_name = "success_recovery"
+
+                br = yield  # Confirm continue to next
+                assert br.code == B.Success
+                assert br.name == expected_br_name
+                debug.press_yes()
+
+        elif method is messages.BackupMethod.K1N1:
+            assert (yield).name == "backup_write"
+            mnemonics.append(k1n1_handle_write(debug).decode())
+        else:
+            raise RuntimeError
+
+    yield from swipe_if_necessary(debug, B.Success, "success_backup")
+    debug.press_yes()
+
+    return mnemonics
+
+
+def load_N_groups(
+    debug: DebugLink,
+    groups: Sequence[tuple[int, int]],
+    method: messages.BackupMethod = messages.BackupMethod.Display,
+) -> Generator[None, messages.ButtonRequest, list[list[str]]]:
+    mnemonics: list[list[str]] = []
+    expected_br_name = "success_share_confirm"
+    if debug.layout_type is LayoutType.Eckhart:
+        expected_br_name = "success_recovery"
+
+    for _member_threshold, member_count in groups:
+        group_mnemonics: list[str] = []
+        for _share in range(member_count):
+            if method is messages.BackupMethod.Display:
+                # Phrase screen
+                mnemonic = yield from read_and_confirm_mnemonic(debug)
+                assert mnemonic is not None
+                group_mnemonics.append(mnemonic)
+
+                # Confirm continue to next
+                yield from swipe_if_necessary(debug, B.Success, expected_br_name)
+                debug.press_yes()
+
+            elif method is messages.BackupMethod.K1N1:
+                assert (yield).name == "backup_write"
+                group_mnemonics.append(k1n1_handle_write(debug).decode())
+            else:
+                raise RuntimeError
+        mnemonics.append(group_mnemonics)
+
+    yield from swipe_if_necessary(debug, B.Success, "success_backup")
+    debug.press_yes()
 
     return mnemonics
 
 
 class InputFlowSlip39BasicBackup(InputFlowBase):
     def __init__(
-        self, client: Client | DebugSession, click_info: bool, repeated: bool = False
+        self,
+        client: Client | DebugSession,
+        click_info: bool,
+        repeated: bool = False,
+        method: messages.BackupMethod = messages.BackupMethod.Display,
     ):
         super().__init__(client)
         self.mnemonics: list[str] = []
         self.click_info = click_info
         self.repeated = repeated
+        self.method = method
 
     def input_flow_bolt(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         if self.repeated:
             assert (yield).name == "confirm_repeated_backup"
             self.debug.press_yes()
@@ -2003,11 +2311,8 @@ class InputFlowSlip39BasicBackup(InputFlowBase):
         # Mnemonic phrases
         self.mnemonics = yield from load_N_shares(self.debug, 5)
 
-        br = yield  # Confirm backup
-        assert br.code == B.Success
-        self.debug.press_yes()
-
     def input_flow_caesar(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         if self.repeated:
             # intro confirmation screen
             yield
@@ -2035,50 +2340,49 @@ class InputFlowSlip39BasicBackup(InputFlowBase):
         # Mnemonic phrases
         self.mnemonics = yield from load_N_shares(self.debug, 5)
 
-        br = yield  # Confirm backup
-        assert br.code == B.Success
-        self.debug.press_yes()
-
     def input_flow_delizia(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         if self.repeated:
             # intro confirmation screen
             assert (yield).name == "confirm_repeated_backup"
             self.debug.press_yes()
 
         assert (yield).name == "backup_intro"
-        self.debug.swipe_up()
+        self.debug.press_yes()
         assert (yield).name == "slip39_checklist"
-        self.debug.swipe_up()
+        self.debug.press_yes()
         assert (yield).name == "slip39_shares"
         if self.click_info:
             click_info_button_delizia_eckhart(self.debug)
-        self.debug.swipe_up()
+        self.debug.press_yes()
         assert (yield).name == "slip39_checklist"
-        self.debug.swipe_up()
+        self.debug.press_yes()
         assert (yield).name == "slip39_threshold"
         if self.click_info:
             click_info_button_delizia_eckhart(self.debug)
-        self.debug.swipe_up()
+        self.debug.press_yes()
         assert (yield).name == "slip39_checklist"
-        self.debug.swipe_up()
+        self.debug.press_yes()
         assert (yield).name == "backup_warning"
-        self.debug.swipe_up()
+        self.debug.press_yes()
 
         # Mnemonic phrases
         self.mnemonics = yield from load_N_shares(self.debug, 5)
-
-        br = yield  # Confirm backup
-        assert br.code == B.Success
-        self.debug.press_yes()
 
     def input_flow_eckhart(self) -> BRGeneratorType:
+        assert self.method in (
+            messages.BackupMethod.Display,
+            messages.BackupMethod.K1N1,
+        )
         if self.repeated:
             # intro confirmation screen
             assert (yield).name == "confirm_repeated_backup"
             self.debug.press_yes()
 
-        assert (yield).name == "backup_intro"
-        self.debug.press_yes()
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_intro"
+            self.debug.press_yes()
+
         assert (yield).name == "slip39_checklist"
         self.debug.press_yes()
         assert (yield).name == "slip39_shares"
@@ -2093,23 +2397,27 @@ class InputFlowSlip39BasicBackup(InputFlowBase):
         self.debug.press_yes()
         assert (yield).name == "slip39_checklist"
         self.debug.press_yes()
-        assert (yield).name == "backup_warning"
-        self.debug.press_yes()
+
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_warning"
+            self.debug.press_yes()
 
         # Mnemonic phrases
-        self.mnemonics = yield from load_N_shares(self.debug, 5)
-
-        br = yield  # Confirm backup
-        assert br.code == B.Success
-        self.debug.press_yes()
+        self.mnemonics = yield from load_N_shares(self.debug, 5, self.method)
 
 
 class InputFlowSlip39BasicResetRecovery(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
+    def __init__(
+        self,
+        client: Client | DebugSession,
+        method: messages.BackupMethod = messages.BackupMethod.Display,
+    ):
         super().__init__(client)
         self.mnemonics: list[str] = []
+        self.method = method
 
     def input_flow_bolt(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         # 1. Confirm Reset
         # 2. Backup your seed
         # 3. Backup intro
@@ -2124,11 +2432,8 @@ class InputFlowSlip39BasicResetRecovery(InputFlowBase):
         # Mnemonic phrases
         self.mnemonics = yield from load_N_shares(self.debug, 5)
 
-        br = yield  # safety warning
-        assert br.code == B.Success
-        self.debug.press_yes()
-
     def input_flow_caesar(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         yield  # Confirm Reset
         self.debug.press_yes()
         yield  # Backup your seed
@@ -2155,11 +2460,8 @@ class InputFlowSlip39BasicResetRecovery(InputFlowBase):
         # Mnemonic phrases
         self.mnemonics = yield from load_N_shares(self.debug, 5)
 
-        br = yield  # Confirm backup
-        assert br.code == B.Success
-        self.debug.press_yes()
-
     def input_flow_delizia(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         # 1. Confirm Reset
         # 2. Wallet Created
         # 3. Backup your seed
@@ -2174,12 +2476,12 @@ class InputFlowSlip39BasicResetRecovery(InputFlowBase):
 
         # Mnemonic phrases
         self.mnemonics = yield from load_N_shares(self.debug, 5)
-
-        br = yield  # success screen
-        assert br.code == B.Success
-        self.debug.press_yes()
 
     def input_flow_eckhart(self) -> BRGeneratorType:
+        num_screens = {
+            messages.BackupMethod.Display: 10,
+            messages.BackupMethod.K1N1: 8,
+        }[self.method]
         # 1. Confirm Reset
         # 2. Wallet Created
         # 3. Backup your seed
@@ -2190,26 +2492,28 @@ class InputFlowSlip39BasicResetRecovery(InputFlowBase):
         # 8. Confirm show seeds
         # 9. Warning
         # 10. Instructions
-        yield from click_through(self.debug, screens=10, code=B.ResetDevice)
+        yield from click_through(self.debug, screens=num_screens, code=B.ResetDevice)
 
         # Mnemonic phrases
-        self.mnemonics = yield from load_N_shares(self.debug, 5)
-
-        br = yield  # success screen
-        assert br.code == B.Success
-        self.debug.press_yes()
+        self.mnemonics = yield from load_N_shares(self.debug, 5, self.method)
 
 
 class InputFlowSlip39CustomBackup(InputFlowBase):
     def __init__(
-        self, client: Client | DebugSession, share_count: int, repeated: bool = False
+        self,
+        client: Client | DebugSession,
+        share_count: int,
+        repeated: bool = False,
+        backup_method: messages.BackupMethod = messages.BackupMethod.Display,
     ):
         super().__init__(client)
         self.mnemonics: list[str] = []
         self.share_count = share_count
         self.repeated = repeated
+        self.backup_method = backup_method
 
     def input_flow_bolt(self) -> BRGeneratorType:
+        assert self.backup_method is messages.BackupMethod.Display
         if self.repeated:
             yield
             self.debug.press_yes()
@@ -2226,12 +2530,9 @@ class InputFlowSlip39CustomBackup(InputFlowBase):
 
         # Mnemonic phrases
         self.mnemonics = yield from load_N_shares(self.debug, self.share_count)
-
-        br = yield  # Confirm backup
-        assert br.code == B.Success
-        self.debug.press_yes()
 
     def input_flow_caesar(self) -> BRGeneratorType:
+        assert self.backup_method is messages.BackupMethod.Display
         if self.repeated:
             yield
             self.debug.press_yes()
@@ -2248,12 +2549,9 @@ class InputFlowSlip39CustomBackup(InputFlowBase):
 
         # Mnemonic phrases
         self.mnemonics = yield from load_N_shares(self.debug, self.share_count)
-
-        br = yield  # Confirm backup
-        assert br.code == B.Success
-        self.debug.press_yes()
 
     def input_flow_delizia(self) -> BRGeneratorType:
+        assert self.backup_method is messages.BackupMethod.Display
         if self.repeated:
             yield
             self.debug.press_yes()
@@ -2270,59 +2568,116 @@ class InputFlowSlip39CustomBackup(InputFlowBase):
 
         # Mnemonic phrases
         self.mnemonics = yield from load_N_shares(self.debug, self.share_count)
-
-        br = yield  # Confirm backup
-        assert br.code == B.Success
-        self.debug.press_yes()
 
     def input_flow_eckhart(self) -> BRGeneratorType:
         if self.repeated:
             yield
             self.debug.press_yes()
 
-        if self.share_count > 1:
-            yield  # Checklist
-            self.debug.press_yes()
-        else:
-            yield  # Backup intro
-            self.debug.press_yes()
+        if self.backup_method is messages.BackupMethod.Display:
+            if self.share_count > 1:
+                yield  # Checklist
+                self.debug.press_yes()
+            else:
+                yield  # Backup intro
+                self.debug.press_yes()
 
-        yield  # Confirm show seeds
-        self.debug.press_yes()
+            yield  # Confirm show seeds
+            self.debug.press_yes()
+        elif self.backup_method is messages.BackupMethod.K1N1:
+            if self.share_count > 1:
+                assert (yield).name == "warning_shamir_backup"
+                self.debug.press_yes()
+        else:
+            raise RuntimeError
 
         # Mnemonic phrases
-        self.mnemonics = yield from load_N_shares(self.debug, self.share_count)
+        self.mnemonics = yield from load_N_shares(
+            self.debug, self.share_count, self.backup_method
+        )
 
-        br = yield  # Confirm backup
-        assert br.code == B.Success
+
+class InputFlowSlip39AdvancedCustomBackup(InputFlowBase):
+    def __init__(
+        self,
+        client: Client | DebugSession,
+        groups: Sequence[tuple[int, int]],
+        backup_method: messages.BackupMethod = messages.BackupMethod.Display,
+    ):
+        super().__init__(client)
+        self.mnemonics: list[list[str]] = []
+        self.groups = groups
+        self.backup_method = backup_method
+
+    def input_flow_common(self) -> BRGeneratorType:
+        # 1. Confirm multi-group backup parameters
+        assert (yield).name in (
+            "warning_shamir_backup",
+            "warning_shamir_advanced_backup",
+        )
         self.debug.press_yes()
+
+        if len(self.groups) > 1:
+            # 2. Confirm individual groups thresholds
+            assert (yield).name == "shamir_advanced_backup_groups"
+            layout = self.debug.read_layout()
+            for _i in range(layout.page_count() - 1):
+                self.debug.press_right()
+            self.debug.press_yes()
+
+        if self.backup_method is messages.BackupMethod.Display:
+            # 3. Never make digital copies
+            yield
+            self.debug.press_yes()
+        elif self.backup_method is not messages.BackupMethod.K1N1:
+            raise RuntimeError
+
+        # Mnemonic phrases
+        self.mnemonics = yield from load_N_groups(
+            self.debug, self.groups, self.backup_method
+        )
 
 
 def load_5_groups_5_shares(
     debug: DebugLink,
-) -> Generator[None, "messages.ButtonRequest", list[str]]:
+    backup_method: messages.BackupMethod = messages.BackupMethod.Display,
+) -> Generator[None, messages.ButtonRequest, list[str]]:
     mnemonics: list[str] = []
 
     for _g in range(5):
         for _s in range(5):
-            # Phrase screen
-            mnemonic = yield from read_and_confirm_mnemonic(debug)
-            assert mnemonic is not None
+            if backup_method is messages.BackupMethod.Display:
+                # Phrase screen
+                mnemonic = yield from read_and_confirm_mnemonic(debug)
+                assert mnemonic is not None
+            elif backup_method is messages.BackupMethod.K1N1:
+                assert (yield).name == "backup_write"
+                mnemonic = k1n1_handle_write(debug).decode()
+            else:
+                raise RuntimeError
             mnemonics.append(mnemonic)
-            # Confirm continue to next
-            yield from swipe_if_necessary(debug, B.Success)
-            debug.press_yes()
+            if backup_method is messages.BackupMethod.Display:
+                # Confirm continue to next
+                yield from swipe_if_necessary(debug, B.Success)
+                debug.press_yes()
 
     return mnemonics
 
 
 class InputFlowSlip39AdvancedBackup(InputFlowBase):
-    def __init__(self, client: Client | DebugSession, click_info: bool):
+    def __init__(
+        self,
+        client: Client | DebugSession,
+        click_info: bool,
+        backup_method: messages.BackupMethod = messages.BackupMethod.Display,
+    ):
         super().__init__(client)
         self.mnemonics: list[str] = []
         self.click_info = click_info
+        self.backup_method = backup_method
 
     def input_flow_bolt(self) -> BRGeneratorType:
+        assert self.backup_method is messages.BackupMethod.Display
         assert (yield).name == "backup_intro"
         self.debug.press_yes()
         assert (yield).name == "slip39_checklist"
@@ -2363,6 +2718,7 @@ class InputFlowSlip39AdvancedBackup(InputFlowBase):
         self.debug.press_yes()
 
     def input_flow_caesar(self) -> BRGeneratorType:
+        assert self.backup_method is messages.BackupMethod.Display
         yield  # 1. Backup intro
         self.debug.press_yes()
         yield  # 2. Checklist
@@ -2388,38 +2744,41 @@ class InputFlowSlip39AdvancedBackup(InputFlowBase):
         self.debug.press_yes()
 
         # Mnemonic phrases - show & confirm shares for all groups
-        self.mnemonics = yield from load_5_groups_5_shares(self.debug)
+        self.mnemonics = yield from load_5_groups_5_shares(
+            self.debug, self.backup_method
+        )
 
         br = yield  # Confirm backup
         assert br.code == B.Success
         self.debug.press_yes()
 
     def input_flow_delizia(self) -> BRGeneratorType:
+        assert self.backup_method is messages.BackupMethod.Display
         assert (yield).name == "backup_intro"
-        self.debug.swipe_up()
+        self.debug.press_yes()
         assert (yield).name == "slip39_checklist"
-        self.debug.swipe_up()
+        self.debug.press_yes()
         assert (yield).name == "slip39_groups"
         if self.click_info:
             click_info_button_delizia_eckhart(self.debug)
-        self.debug.swipe_up()
+        self.debug.press_yes()
         assert (yield).name == "slip39_checklist"
-        self.debug.swipe_up()
+        self.debug.press_yes()
         assert (yield).name == "slip39_group_threshold"
         if self.click_info:
             click_info_button_delizia_eckhart(self.debug)
-        self.debug.swipe_up()
+        self.debug.press_yes()
         assert (yield).name == "slip39_checklist"
-        self.debug.swipe_up()
+        self.debug.press_yes()
         for _i in range(5):  # for each of 5 groups
             assert (yield).name == "slip39_shares"
             if self.click_info:
                 click_info_button_delizia_eckhart(self.debug)
-            self.debug.swipe_up()
+            self.debug.press_yes()
             assert (yield).name == "slip39_threshold"
             if self.click_info:
                 click_info_button_delizia_eckhart(self.debug)
-            self.debug.swipe_up()
+            self.debug.press_yes()
         assert (yield).name == "backup_warning"
         self.debug.press_yes()
 
@@ -2431,8 +2790,9 @@ class InputFlowSlip39AdvancedBackup(InputFlowBase):
         self.debug.press_yes()
 
     def input_flow_eckhart(self) -> BRGeneratorType:
-        assert (yield).name == "backup_intro"
-        self.debug.press_yes()
+        if self.backup_method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_intro"
+            self.debug.press_yes()
         assert (yield).name == "slip39_checklist"
         self.debug.press_yes()
         assert (yield).name == "slip39_groups"
@@ -2456,24 +2816,741 @@ class InputFlowSlip39AdvancedBackup(InputFlowBase):
             if self.click_info:
                 click_info_button_delizia_eckhart(self.debug)
             self.debug.press_yes()
-        assert (yield).name == "backup_warning"
-        self.debug.press_yes()
+        if self.backup_method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_warning"
+            self.debug.press_yes()
 
         # Mnemonic phrases - show & confirm shares for all groups
-        self.mnemonics = yield from load_5_groups_5_shares(self.debug)
+        self.mnemonics = yield from load_5_groups_5_shares(
+            self.debug, self.backup_method
+        )
 
         br = yield  # Confirm backup
         assert br.code == B.Success
         self.debug.press_yes()
 
 
+class InputFlowSlip39BasicBackupBackNavigation(InputFlowBase):
+    """Going back and forth in the SLIP39 basic backup creation, changing the
+    number of shares and the threshold."""
+
+    def __init__(
+        self,
+        client: Client | DebugSession,
+        method: messages.BackupMethod = messages.BackupMethod.Display,
+    ):
+        super().__init__(client)
+        self.mnemonics: list[str] = []
+        self.method = method
+
+    def input_flow_bolt(self) -> BRGeneratorType:
+        assert self.method in (
+            messages.BackupMethod.Display,
+            messages.BackupMethod.K1N1,
+        )
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_intro"
+            self.debug.press_yes()
+
+        # checklist: set number of shares (no going back from the first step)
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # number of shares prompt: change the default 5 to 3
+        assert (yield).name == "slip39_shares"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 5
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set threshold -- go back via the up arrow
+        assert (yield).name == "slip39_checklist"
+        self.debug.click(self.debug.screen_buttons.cancel())
+
+        # number of shares prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_shares"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set threshold
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # threshold prompt: increase the default 2 to 3
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 2
+        self.debug.click(self.debug.screen_buttons.number_input_plus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: write down the shares -- go back via the up arrow
+        assert (yield).name == "slip39_checklist"
+        self.debug.click(self.debug.screen_buttons.cancel())
+
+        # threshold prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: write down the shares
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_warning"
+            self.debug.press_yes()
+
+        # Mnemonic phrases
+        self.mnemonics = yield from load_N_shares(self.debug, 3, self.method)
+
+    def input_flow_caesar(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
+
+        yield  # Backup intro
+        self.debug.press_yes()
+
+        # checklist: set number of shares (no going back from the first step)
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # number of shares info
+        assert (yield).name == "slip39_shares"
+        self.debug.press_yes()
+
+        # number of shares carousel: navigate to the BACK item and select it
+        assert (yield).name == "slip39_shares"
+        for _ in range(5):  # initial value 5 -> 5 items to the left
+            self.debug.press_left()
+        self.debug.press_middle()
+
+        # checklist: set number of shares
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # number of shares info
+        assert (yield).name == "slip39_shares"
+        self.debug.press_yes()
+
+        # number of shares carousel: change the default 5 to 3
+        assert (yield).name == "slip39_shares"
+        self.debug.press_left()
+        self.debug.press_left()
+        self.debug.press_middle()
+
+        # checklist: set threshold
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # threshold info
+        assert (yield).name == "slip39_prompt_threshold"
+        self.debug.press_yes()
+
+        # threshold carousel: change the default 2 to 3
+        assert (yield).name == "slip39_threshold"
+        self.debug.press_right()
+        self.debug.press_middle()
+
+        # checklist: write down the shares -- go back via the up arrow
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_left()
+
+        # threshold info
+        assert (yield).name == "slip39_prompt_threshold"
+        self.debug.press_yes()
+
+        # threshold carousel: the previously entered 3 is preselected
+        assert (yield).name == "slip39_threshold"
+        self.debug.press_middle()
+
+        # checklist: write down the shares
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        yield  # Confirm show seeds
+        self.debug.press_yes()
+
+        # Mnemonic phrases
+        self.mnemonics = yield from load_N_shares(self.debug, 3, self.method)
+
+    def input_flow_delizia(self) -> BRGeneratorType:
+        assert self.method in (
+            messages.BackupMethod.Display,
+            messages.BackupMethod.K1N1,
+        )
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_intro"
+            self.debug.press_yes()
+
+        # checklist: set number of shares (no going back from the first step)
+        assert (yield).name == "slip39_checklist"
+        self.debug.swipe_up()
+
+        # number of shares prompt: change the default 5 to 3
+        assert (yield).name == "slip39_shares"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 5
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set threshold -- go back via the "Go back" menu item
+        assert (yield).name == "slip39_checklist"
+        self.debug.click(self.debug.screen_buttons.menu())
+        layout = self.debug.read_layout()
+        assert "ScrolledVerticalMenu" in layout.all_components()
+        self.debug.button_actions.navigate_to_menu_item(0)
+
+        # number of shares prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_shares"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set threshold
+        assert (yield).name == "slip39_checklist"
+        self.debug.swipe_up()
+
+        # threshold prompt: increase the default 2 to 3, then go back via the
+        # "Go back" menu item
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 2
+        self.debug.click(self.debug.screen_buttons.number_input_plus())
+        self.debug.click(self.debug.screen_buttons.menu())
+        layout = self.debug.read_layout()
+        assert "ScrolledVerticalMenu" in layout.all_components()
+        self.debug.button_actions.navigate_to_menu_item(1)
+
+        # checklist: set threshold
+        assert (yield).name == "slip39_checklist"
+        self.debug.swipe_up()
+
+        # threshold prompt: the default 2 is shown again, increase it to 3
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 2
+        self.debug.click(self.debug.screen_buttons.number_input_plus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: write down the shares -- go back via the "Go back" menu
+        # item
+        assert (yield).name == "slip39_checklist"
+        self.debug.click(self.debug.screen_buttons.menu())
+        layout = self.debug.read_layout()
+        assert "ScrolledVerticalMenu" in layout.all_components()
+        self.debug.button_actions.navigate_to_menu_item(0)
+
+        # threshold prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: write down the shares
+        assert (yield).name == "slip39_checklist"
+        self.debug.swipe_up()
+
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_warning"
+            self.debug.press_yes()
+
+        # Mnemonic phrases
+        self.mnemonics = yield from load_N_shares(self.debug, 3, self.method)
+
+    def input_flow_eckhart(self) -> BRGeneratorType:
+        assert self.method in (
+            messages.BackupMethod.Display,
+            messages.BackupMethod.K1N1,
+        )
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_intro"
+            self.debug.press_yes()
+
+        # checklist: set number of shares (no going back from the first step)
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # number of shares prompt: change the default 5 to 3
+        assert (yield).name == "slip39_shares"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 5
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set threshold -- go back from here
+        assert (yield).name == "slip39_checklist"
+        self.debug.click(self.debug.screen_buttons.cancel())
+
+        # number of shares prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_shares"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set threshold
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # threshold prompt: increase the default 2 to 3
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 2
+        self.debug.click(self.debug.screen_buttons.number_input_plus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: write down the shares -- go back from here
+        assert (yield).name == "slip39_checklist"
+        self.debug.click(self.debug.screen_buttons.cancel())
+
+        # threshold prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: write down the shares
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_warning"
+            self.debug.press_yes()
+
+        # Mnemonic phrases
+        self.mnemonics = yield from load_N_shares(self.debug, 3, self.method)
+
+
+class InputFlowSlip39AdvancedBackupBackNavigation(InputFlowBase):
+    """Going back and forth in the SLIP39 advanced backup creation, changing
+    the group parameters. Only for Eckhart, which supports going back in this
+    flow."""
+
+    def __init__(
+        self,
+        client: Client | DebugSession,
+        method: messages.BackupMethod = messages.BackupMethod.Display,
+    ):
+        super().__init__(client)
+        self.mnemonics: list[list[str]] = []
+        self.method = method
+
+    def input_flow_bolt(self) -> BRGeneratorType:
+        assert self.method in (
+            messages.BackupMethod.Display,
+            messages.BackupMethod.K1N1,
+        )
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_intro"
+            self.debug.press_yes()
+
+        # checklist: set number of groups (no going back from the first step)
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # number of groups prompt: change the default 5 to 2
+        assert (yield).name == "slip39_groups"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 5
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set group threshold
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # group threshold prompt: keep the default 2
+        assert (yield).name == "slip39_group_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 2
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set sizes and thresholds of the groups
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # group 1 shares prompt: change the default 5 to 3
+        assert (yield).name == "slip39_shares"
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 1 threshold prompt: keep the default 2
+        assert (yield).name == "slip39_threshold"
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 shares prompt: keep the default 5 -- go back via the up arrow
+        assert (yield).name == "slip39_shares"
+        self.debug.click(self.debug.screen_buttons.cancel())
+
+        # group 1 threshold prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 2
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 shares prompt: keep the default 5
+        assert (yield).name == "slip39_shares"
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 threshold prompt: change the default 3 to 4 -- go back
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.number_input_plus())
+        self.debug.click(self.debug.screen_buttons.cancel())
+
+        # group 2 shares prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_shares"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 5
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 threshold prompt: the default 3 is shown again -- keep it
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_warning"
+            self.debug.press_yes()
+
+        # Mnemonic phrases - show & confirm shares for all groups
+        # 2 groups: 2-of-3 and 3-of-5
+        self.mnemonics = yield from load_N_groups(
+            self.debug, [(2, 3), (3, 5)], self.method
+        )
+
+    def input_flow_caesar(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
+
+        yield  # Backup intro
+        self.debug.press_yes()
+
+        # checklist: set number of groups (no going back from the first step)
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # number of groups carousel: change the default 5 to 2
+        assert (yield).name == "slip39_groups"
+        for _ in range(3):  # 5 -> 2
+            self.debug.press_left()
+        self.debug.press_middle()
+
+        # checklist: set group threshold
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # group threshold carousel: keep the default 2
+        assert (yield).name == "slip39_group_threshold"
+        self.debug.press_middle()
+
+        # checklist: set sizes and thresholds of the groups
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # group 1 shares info
+        assert (yield).name == "slip39_shares"
+        self.debug.press_yes()
+
+        # group 1 shares carousel: change the default 5 to 3
+        assert (yield).name == "slip39_shares"
+        self.debug.press_left()
+        self.debug.press_left()
+        self.debug.press_middle()
+
+        # group 1 threshold info
+        assert (yield).name == "slip39_prompt_threshold"
+        self.debug.press_yes()
+
+        # group 1 threshold carousel: keep the default 2
+        assert (yield).name == "slip39_threshold"
+        self.debug.press_middle()
+
+        # group 2 shares info
+        assert (yield).name == "slip39_shares"
+        self.debug.press_yes()
+
+        # group 2 shares carousel: navigate to the BACK item and select it
+        assert (yield).name == "slip39_shares"
+        for _ in range(5):  # initial value 5 -> 5 items to the left
+            self.debug.press_left()
+        self.debug.press_middle()
+
+        # group 1 threshold info (again, after going back)
+        assert (yield).name == "slip39_prompt_threshold"
+        self.debug.press_yes()
+
+        # group 1 threshold carousel: the previously entered 2 is preselected
+        assert (yield).name == "slip39_threshold"
+        self.debug.press_middle()
+
+        # group 2 shares info
+        assert (yield).name == "slip39_shares"
+        self.debug.press_yes()
+
+        # group 2 shares carousel: keep the default 5
+        assert (yield).name == "slip39_shares"
+        self.debug.press_middle()
+
+        # group 2 threshold info
+        assert (yield).name == "slip39_prompt_threshold"
+        self.debug.press_yes()
+
+        # group 2 threshold carousel: change the default 3 to 4, then navigate
+        # to the BACK item and select it
+        assert (yield).name == "slip39_threshold"
+        self.debug.press_right()  # 3 -> 4
+        for _ in range(3):  # 4 is the third item -> 3 items to the left
+            self.debug.press_left()
+        self.debug.press_middle()
+
+        # group 2 shares info
+        assert (yield).name == "slip39_shares"
+        self.debug.press_yes()
+
+        # group 2 shares carousel: the previously entered 5 is preselected
+        assert (yield).name == "slip39_shares"
+        self.debug.press_middle()
+
+        # group 2 threshold info
+        assert (yield).name == "slip39_prompt_threshold"
+        self.debug.press_yes()
+
+        # group 2 threshold carousel: the default 3 is shown again -- keep it
+        assert (yield).name == "slip39_threshold"
+        self.debug.press_middle()
+
+        yield  # Confirm show seeds
+        self.debug.press_yes()
+
+        # Mnemonic phrases - show & confirm shares for all groups
+        # 2 groups: 2-of-3 and 3-of-5
+        self.mnemonics = yield from load_N_groups(
+            self.debug, [(2, 3), (3, 5)], self.method
+        )
+
+    def input_flow_delizia(self) -> BRGeneratorType:
+        assert self.method in (
+            messages.BackupMethod.Display,
+            messages.BackupMethod.K1N1,
+        )
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_intro"
+            self.debug.press_yes()
+
+        # checklist: set number of groups (no going back from the first step)
+        assert (yield).name == "slip39_checklist"
+        self.debug.swipe_up()
+
+        # number of groups prompt: change the default 5 to 2
+        assert (yield).name == "slip39_groups"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 5
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set group threshold
+        assert (yield).name == "slip39_checklist"
+        self.debug.swipe_up()
+
+        # group threshold prompt: keep the default 2
+        assert (yield).name == "slip39_group_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 2
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set sizes and thresholds of the groups -- go back via the
+        # "Go back" menu item
+        assert (yield).name == "slip39_checklist"
+        self.debug.click(self.debug.screen_buttons.menu())
+        layout = self.debug.read_layout()
+        assert "ScrolledVerticalMenu" in layout.all_components()
+        self.debug.button_actions.navigate_to_menu_item(0)
+
+        # group threshold prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_group_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 2
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set sizes and thresholds of the groups
+        assert (yield).name == "slip39_checklist"
+        self.debug.swipe_up()
+
+        # group 1 shares prompt: change the default 5 to 3
+        assert (yield).name == "slip39_shares"
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 1 threshold prompt: keep the default 2
+        assert (yield).name == "slip39_threshold"
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 shares prompt: keep the default 5 -- go back via the
+        # "Go back" menu item
+        assert (yield).name == "slip39_shares"
+        self.debug.click(self.debug.screen_buttons.menu())
+        layout = self.debug.read_layout()
+        assert "ScrolledVerticalMenu" in layout.all_components()
+        self.debug.button_actions.navigate_to_menu_item(1)
+
+        # group 1 threshold prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 2
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 shares prompt: keep the default 5
+        assert (yield).name == "slip39_shares"
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 threshold prompt: change the default 3 to 4, then go back
+        # via the "Go back" menu item
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.number_input_plus())
+        self.debug.click(self.debug.screen_buttons.menu())
+        layout = self.debug.read_layout()
+        assert "ScrolledVerticalMenu" in layout.all_components()
+        self.debug.button_actions.navigate_to_menu_item(1)
+
+        # group 2 shares prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_shares"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 5
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 threshold prompt: the default 3 is shown again -- keep it
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_warning"
+            self.debug.press_yes()
+
+        # Mnemonic phrases - show & confirm shares for all groups
+        # 2 groups: 2-of-3 and 3-of-5
+        self.mnemonics = yield from load_N_groups(
+            self.debug, [(2, 3), (3, 5)], self.method
+        )
+
+    def input_flow_eckhart(self) -> BRGeneratorType:
+        assert self.method in (
+            messages.BackupMethod.Display,
+            messages.BackupMethod.K1N1,
+        )
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_intro"
+            self.debug.press_yes()
+
+        # checklist: set number of groups (no going back from the first step)
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # number of groups prompt: change the default 5 to 2
+        assert (yield).name == "slip39_groups"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 5
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set group threshold
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # group threshold prompt: keep the default 2
+        assert (yield).name == "slip39_group_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 2
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # checklist: set sizes and thresholds of the groups
+        assert (yield).name == "slip39_checklist"
+        self.debug.press_yes()
+
+        # group 1 shares prompt: change the default 5 to 3
+        assert (yield).name == "slip39_shares"
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.number_input_minus())
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 1 threshold prompt: keep the default 2
+        assert (yield).name == "slip39_threshold"
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 shares prompt: keep the default 5 -- go back from here
+        assert (yield).name == "slip39_shares"
+        self.debug.click(self.debug.screen_buttons.cancel())
+
+        # group 1 threshold prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 2
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 shares prompt: keep the default 5
+        assert (yield).name == "slip39_shares"
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 threshold prompt: change the default 3 to 4 -- go back
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.number_input_plus())
+        self.debug.click(self.debug.screen_buttons.cancel())
+
+        # group 2 shares prompt: the previously entered value is preselected
+        assert (yield).name == "slip39_shares"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 5
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        # group 2 threshold prompt: the default 3 is shown again -- keep it
+        assert (yield).name == "slip39_threshold"
+        layout = self.debug.read_layout()
+        assert layout.find_unique_value_by_key("value", None, only_type=int) == 3
+        self.debug.click(self.debug.screen_buttons.ok())
+
+        if self.method is messages.BackupMethod.Display:
+            assert (yield).name == "backup_warning"
+            self.debug.press_yes()
+
+        # Mnemonic phrases - show & confirm shares for all groups
+        # 2 groups: 2-of-3 and 3-of-5
+        self.mnemonics = yield from load_N_groups(
+            self.debug, [(2, 3), (3, 5)], self.method
+        )
+
+
 class InputFlowSlip39AdvancedResetRecovery(InputFlowBase):
-    def __init__(self, client: Client | DebugSession, click_info: bool):
+    def __init__(
+        self,
+        client: Client | DebugSession,
+        click_info: bool,
+        method: messages.BackupMethod,
+    ):
         super().__init__(client)
         self.mnemonics: list[str] = []
         self.click_info = click_info
+        self.method = method
 
     def input_flow_bolt(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         # 1. Confirm Reset
         # 2. Backup your seed
         # 3. Backup intro
@@ -2496,6 +3573,7 @@ class InputFlowSlip39AdvancedResetRecovery(InputFlowBase):
         self.debug.press_yes()
 
     def input_flow_caesar(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         yield  # Wallet backup
         self.debug.press_yes()
         yield  # Wallet creation
@@ -2532,6 +3610,7 @@ class InputFlowSlip39AdvancedResetRecovery(InputFlowBase):
         self.debug.press_yes()
 
     def input_flow_delizia(self) -> BRGeneratorType:
+        assert self.method is messages.BackupMethod.Display
         # 1. Confirm Reset
         # 2. Wallet Created
         # 3. Prompt Backup
@@ -2559,7 +3638,7 @@ class InputFlowSlip39AdvancedResetRecovery(InputFlowBase):
         # 2. Wallet Created
         # 3. Prompt Backup
         # 4. Backup intro
-        # 5. Confirm warning
+        # 5. Confirm warning (only for BackupMethod.Display)
         # 6. shares info
         # 7. Set & Confirm number of groups
         # 8. threshold info
@@ -2567,11 +3646,15 @@ class InputFlowSlip39AdvancedResetRecovery(InputFlowBase):
         # 10-19: for each of 5 groups:
         #   1. Set & Confirm number of shares
         #   2. Set & confirm share threshold value
-        # 20. Confirm show seeds
-        yield from click_through(self.debug, screens=20, code=B.ResetDevice)
+        # 20. Confirm show seeds (only for BackupMethod.Display)
+        screens = {
+            messages.BackupMethod.Display: 20,
+            messages.BackupMethod.K1N1: 18,
+        }[self.method]
+        yield from click_through(self.debug, screens=screens, code=B.ResetDevice)
 
         # Mnemonic phrases - show & confirm shares for all groups
-        self.mnemonics = yield from load_5_groups_5_shares(self.debug)
+        self.mnemonics = yield from load_5_groups_5_shares(self.debug, self.method)
 
         br = yield  # safety warning
         assert br.code == B.Success
@@ -2597,7 +3680,6 @@ class InputFlowBip39RecoveryDryRun(InputFlowBase):
 
 
 class InputFlowBip39RecoveryDryRunInvalid(InputFlowBase):
-
     def __init__(self, session: DebugSession):
         super().__init__(session)
         self.invalid_mnemonic = ["stick"] * 12
@@ -2615,18 +3697,24 @@ class InputFlowBip39RecoveryDryRunInvalid(InputFlowBase):
 
 class InputFlowBip39Recovery(InputFlowBase):
     def __init__(
-        self, client: Client | DebugSession, mnemonic: list[str], pin: str | None = None
+        self,
+        client: Client | DebugSession,
+        mnemonic: list[str],
+        pin: str | None = None,
+        method: messages.BackupMethod = messages.BackupMethod.Display,
     ):
         super().__init__(client)
         self.mnemonic = mnemonic
         self.pin = pin
+        self.method = method
 
     def input_flow_common(self) -> BRGeneratorType:
         yield from self.REC.confirm_recovery()
         if self.pin is not None:
             yield from self.PIN.setup_new_pin(self.pin)
-        yield from self.REC.setup_bip39_recovery(len(self.mnemonic))
-        yield from self.REC.input_mnemonic(self.mnemonic)
+        if self.method is messages.BackupMethod.Display:
+            yield from self.REC.setup_bip39_recovery(len(self.mnemonic))
+        yield from self.REC.input_mnemonic(self.mnemonic, self.method)
         yield from self.REC.success_wallet_recovered()
 
 
@@ -2651,26 +3739,29 @@ class InputFlowSlip39AdvancedRecoveryDryRun(InputFlowBase):
 
 class InputFlowSlip39AdvancedRecovery(InputFlowBase):
     def __init__(
-        self, client: Client | DebugSession, shares: list[str], click_info: bool
+        self,
+        client: Client | DebugSession,
+        shares: list[str],
+        click_info: bool,
+        method: messages.BackupMethod = messages.BackupMethod.Display,
     ):
         super().__init__(client)
         self.shares = shares
         self.click_info = click_info
         self.word_count = len(shares[0].split(" "))
+        self.method = method
 
     def input_flow_common(self) -> BRGeneratorType:
         yield from self.REC.confirm_recovery()
-        yield from self.REC.setup_slip39_recovery(self.word_count)
+        if self.method is messages.BackupMethod.Display:
+            yield from self.REC.setup_slip39_recovery(self.word_count)
         yield from self.REC.input_all_slip39_shares(
-            self.shares, has_groups=True, click_info=self.click_info
+            self.shares, has_groups=True, click_info=self.click_info, method=self.method
         )
         yield from self.REC.success_wallet_recovered()
 
 
 class InputFlowSlip39AdvancedRecoveryAbort(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
-
     def input_flow_common(self) -> BRGeneratorType:
         yield from self.REC.confirm_recovery()
         if self.layout_type in (
@@ -2707,7 +3798,6 @@ class InputFlowSlip39AdvancedRecoveryNoAbort(InputFlowBase):
 
 
 class InputFlowSlip39AdvancedRecoveryThresholdReached(InputFlowBase):
-
     def __init__(
         self,
         session: DebugSession,
@@ -2733,7 +3823,6 @@ class InputFlowSlip39AdvancedRecoveryThresholdReached(InputFlowBase):
 
 
 class InputFlowSlip39AdvancedRecoveryShareAlreadyEntered(InputFlowBase):
-
     def __init__(
         self,
         session: DebugSession,
@@ -2764,21 +3853,27 @@ class InputFlowSlip39BasicRecoveryDryRun(InputFlowBase):
         client: Client | DebugSession,
         shares: list[str],
         mismatch: bool = False,
-        unlock_repeated_backup=False,
+        unlock_repeated_backup: bool = False,
+        method: messages.BackupMethod = messages.BackupMethod.Display,
     ):
         super().__init__(client)
         self.shares = shares
         self.mismatch = mismatch
         self.unlock_repeated_backup = unlock_repeated_backup
-        self.word_count = len(shares[0].split(" "))
+        self.method = method
+        if method is messages.BackupMethod.Display:
+            self.word_count = len(shares[0].split(" "))
+        else:
+            self.word_count = None
 
     def input_flow_common(self) -> BRGeneratorType:
         yield from self.REC.confirm_dry_run()
-        if self.unlock_repeated_backup:
-            yield from self.REC.setup_repeated_backup_recovery(self.word_count)
-        else:
-            yield from self.REC.setup_slip39_recovery(self.word_count)
-        yield from self.REC.input_all_slip39_shares(self.shares)
+        if self.word_count is not None:
+            if self.unlock_repeated_backup:
+                yield from self.REC.setup_repeated_backup_recovery(self.word_count)
+            else:
+                yield from self.REC.setup_slip39_recovery(self.word_count)
+        yield from self.REC.input_all_slip39_shares(self.shares, method=self.method)
         if self.mismatch:
             yield from self.REC.warning_slip39_dryrun_mismatch()
         elif not self.unlock_repeated_backup:
@@ -2791,25 +3886,29 @@ class InputFlowSlip39BasicRecovery(InputFlowBase):
         client: Client | DebugSession,
         shares: Sequence[str],
         pin: str | None = None,
+        method: messages.BackupMethod = messages.BackupMethod.Display,
     ):
         super().__init__(client)
         self.shares = shares
         self.pin = pin
-        self.word_count = len(shares[0].split(" "))
+        self.method = method
+        if self.method is messages.BackupMethod.Display:
+            self.word_count = len(shares[0].split(" "))
+        else:
+            self.word_count = None
 
     def input_flow_common(self) -> BRGeneratorType:
         yield from self.REC.confirm_recovery()
         if self.pin is not None:
             yield from self.PIN.setup_new_pin(self.pin)
-        yield from self.REC.setup_slip39_recovery(self.word_count)
-        yield from self.REC.input_all_slip39_shares(self.shares)
+        if self.word_count is not None:
+            yield from self.REC.setup_slip39_recovery(self.word_count)
+
+        yield from self.REC.input_all_slip39_shares(self.shares, method=self.method)
         yield from self.REC.success_wallet_recovered()
 
 
 class InputFlowSlip39BasicRecoveryAbortOnNumberOfWords(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
-
     def input_flow_common(self) -> BRGeneratorType:
         yield from self.REC.confirm_recovery()
         if self.layout_type in (
@@ -2821,9 +3920,6 @@ class InputFlowSlip39BasicRecoveryAbortOnNumberOfWords(InputFlowBase):
 
 
 class InputFlowSlip39BasicRecoveryAbort(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
-
     def input_flow_common(self) -> BRGeneratorType:
         yield from self.REC.confirm_recovery()
         if self.layout_type in (
@@ -2883,7 +3979,6 @@ class InputFlowSlip39BasicRecoveryAbortOnMnemonic(InputFlowBase):
 
 
 class InputFlowSlip39BasicRecoveryShareInfoBetweenShares(InputFlowBase):
-
     def __init__(self, session: DebugSession, shares: list[str]):
         super().__init__(session)
         self.first_share = shares[0].split(" ")
@@ -2937,7 +4032,6 @@ class InputFlowSlip39BasicRecoveryNoAbort(InputFlowBase):
 
 
 class InputFlowSlip39BasicRecoveryInvalidFirstShare(InputFlowBase):
-
     def __init__(self, session: DebugSession):
         super().__init__(session)
         self.first_invalid = ["slush"] * 20
@@ -2958,7 +4052,6 @@ class InputFlowSlip39BasicRecoveryInvalidFirstShare(InputFlowBase):
 
 
 class InputFlowSlip39BasicRecoveryInvalidSecondShare(InputFlowBase):
-
     def __init__(self, session: DebugSession, shares: list[str]):
         super().__init__(session)
         self.shares = shares
@@ -2982,7 +4075,6 @@ class InputFlowSlip39BasicRecoveryInvalidSecondShare(InputFlowBase):
 
 
 class InputFlowSlip39BasicRecoveryWrongNthWord(InputFlowBase):
-
     def __init__(self, session: DebugSession, share: list[str], nth_word: int):
         super().__init__(session)
         self.share = share
@@ -3004,7 +4096,6 @@ class InputFlowSlip39BasicRecoveryWrongNthWord(InputFlowBase):
 
 
 class InputFlowSlip39BasicRecoverySameShare(InputFlowBase):
-
     def __init__(self, session: DebugSession, share: list[str]):
         super().__init__(session)
         self.share = share
@@ -3025,9 +4116,6 @@ class InputFlowSlip39BasicRecoverySameShare(InputFlowBase):
 
 
 class InputFlowResetSkipBackup(InputFlowBase):
-    def __init__(self, client: Client | DebugSession):
-        super().__init__(client)
-
     def input_flow_bolt(self) -> BRGeneratorType:
         yield from self.BAK.confirm_new_wallet()
         yield  # Skip Backup
@@ -3041,8 +4129,19 @@ class InputFlowResetSkipBackup(InputFlowBase):
         yield from self.BAK.confirm_new_wallet()
         yield  # Skip Backup
         assert TR.backup__new_wallet_created in self.text_content()
+        assert self.debug.read_layout().title() == TR.words__title_success
+        # second page and back with "Shift"
         self.debug.press_right()
-        self.debug.press_no()
+        layout = self.debug.read_layout()
+        assert layout.title() == TR.reset__recovery_wallet_backup_title
+        assert TR.backup__recover_anytime in layout.text_content()
+        self.debug.press_right_with_shift()
+        layout = self.debug.read_layout()
+        assert layout.title() == TR.words__title_success
+        assert TR.backup__new_wallet_created in layout.text_content()
+        # skip from the menu
+        self.debug.press_left()
+        self.debug.button_actions.navigate_to_menu_item(0)
         yield  # Confirm skip backup
         assert TR.backup__want_to_skip in self.text_content()
         self.debug.press_no()
@@ -3073,11 +4172,19 @@ class InputFlowResetSkipBackup(InputFlowBase):
 
 
 class InputFlowConfirmAllWarnings(InputFlowBase):
+    def __init__(
+        self,
+        client: Client | DebugSession,
+        on_page: Callable[[LayoutContent], None] | None = None,
+    ) -> None:
+        super().__init__(client)
+        self.on_page = on_page
+
     def input_flow_bolt(self) -> BRGeneratorType:
-        return self.client.ui.default_input_flow()
+        return self.client.ui.default_input_flow(on_page=self.on_page)
 
     def input_flow_caesar(self) -> BRGeneratorType:
-        return self.client.ui.default_input_flow()
+        return self.client.ui.default_input_flow(on_page=self.on_page)
 
     def input_flow_delizia(self) -> BRGeneratorType:
         br = yield
@@ -3085,17 +4192,21 @@ class InputFlowConfirmAllWarnings(InputFlowBase):
             # Paginating (going as further as possible) and pressing Yes
             if br.pages is not None:
                 for _ in range(br.pages - 1):
-                    self.client.ui.visit_menu_items()
+                    layout = self.client.ui.visit_menu_items()
+                    if self.on_page is not None:
+                        self.on_page(layout)
                     self.debug.swipe_up()
 
             layout = self.client.ui.visit_menu_items()
 
+            if self.on_page is not None:
+                self.on_page(layout)
+
             text = layout.footer().lower()
             # hi priority warning
             hi_prio = (
-                TR.words__cancel_and_exit,
-                TR.send__cancel_sign,
-                TR.send__cancel_transaction,
+                TR.buttons__cancel_and_exit,
+                TR.buttons__cancel_sign,
             )
             if any(needle.lower() in text for needle in hi_prio):
                 self.debug.click(self.debug.screen_buttons.menu())
@@ -3115,16 +4226,21 @@ class InputFlowConfirmAllWarnings(InputFlowBase):
             # Paginating (going as further as possible) and pressing Yes
             if br.pages is not None:
                 for _ in range(br.pages - 1):
-                    self.client.ui.visit_menu_items()
+                    layout = self.client.ui.visit_menu_items()
+                    if self.on_page is not None:
+                        self.on_page(layout)
                     self.debug.click(self.debug.screen_buttons.ok())
 
             layout = self.client.ui.visit_menu_items()
+
+            if self.on_page is not None:
+                self.on_page(layout)
+
             text = layout.action_bar().lower()
             # hi priority warning
             hi_prio = (
-                TR.words__cancel_and_exit,
-                TR.send__cancel_sign,
-                TR.send__cancel_transaction,
+                TR.buttons__cancel_and_exit,
+                TR.buttons__cancel_sign,
             )
             if any(needle.lower() in text for needle in hi_prio):
                 self.debug.click(self.debug.screen_buttons.menu())
@@ -3161,7 +4277,6 @@ class InputFlowFidoConfirm(InputFlowBase):
 
 
 class InputFlowSetBrightness(InputFlowBase):
-
     def input_flow_bolt(self):
         return self.client.ui.default_input_flow()
 
@@ -3181,3 +4296,47 @@ class InputFlowCancelBrightness(InputFlowBase):
     def input_flow_delizia(self):
         yield
         self.debug.click(self.debug.screen_buttons.menu())
+
+
+# InputFlow adaptors
+
+
+def normal(_session: Session, flow: Callable[[], BRGeneratorType]) -> BRGeneratorType:
+    return flow()
+
+
+def try_to_cancel(skip_cancel: set[str] | None = None) -> FlowAdapter:
+    BACKUP_IN_PROGRESS = messages.Failure(
+        code=messages.FailureType.InProgress,
+        message="Backup in progress",
+    )
+
+    if skip_cancel is None:
+        skip_cancel = set()
+
+    def _try_to_cancel(
+        session: Session, flow: Callable[[], BRGeneratorType]
+    ) -> BRGeneratorType:
+        gen = flow()
+        next(gen)
+        cancels = 0
+        while True:
+            br = yield
+
+            # Don't cancel if the button request appears in `skip_cancel`
+            if br.name not in skip_cancel:
+                # Entering session's context will send an explicit THP ACK after `BACKUP_IN_PROGRESS` is received.
+                with session.client._interact(force_flush=True):
+                    # Try to cancel the backup flow on Core
+                    with pytest.raises(TrezorFailure) as exc_info:
+                        session.call(messages.Cancel(), expect=messages.Failure)
+                    # Following #6483, backup is not cancellable
+                    assert exc_info.value.failure == BACKUP_IN_PROGRESS
+                    cancels += 1
+            try:
+                gen.send(br)
+            except StopIteration:
+                assert cancels > 0
+                return
+
+    return _try_to_cancel

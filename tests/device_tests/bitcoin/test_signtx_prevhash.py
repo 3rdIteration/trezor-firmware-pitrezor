@@ -1,3 +1,19 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 from copy import copy
 from hashlib import sha256
 from io import BytesIO
@@ -73,7 +89,13 @@ def _check_error_message(value: bytes, model: models.TrezorModel, message: str):
 
 
 with_bad_prevhashes = pytest.mark.parametrize(
-    "prev_hash", (b"", b"x", b"hello world", b"x" * 33)
+    "prev_hash",
+    (
+        pytest.param(b"", id="empty"),
+        pytest.param(b"x", id="1_byte"),
+        pytest.param(b"hello world", id="11_bytes"),
+        pytest.param(b"x" * 33, id="33_bytes"),
+    ),
 )
 
 

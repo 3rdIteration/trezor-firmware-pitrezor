@@ -25,10 +25,9 @@
 #include <io/rsod.h>
 #include <sec/board_capabilities.h>
 #include <sec/boot_image.h>
+#include <sec/monoctr.h>
 #include <sec/option_bytes.h>
 #include <sec/random_delays.h>
-#include <sec/secret.h>
-#include <sec/secure_aes.h>
 #include <sec/unit_properties.h>
 #include <sys/bootutils.h>
 #include <sys/coreapp.h>
@@ -39,8 +38,7 @@
 #include <sys/systick.h>
 
 #ifdef USE_APP_LOADING
-#include <io/app_cache.h>
-#include <io/app_loader.h>
+#include <io/app_arena.h>
 #endif
 
 #ifdef USE_BUTTON
@@ -51,6 +49,10 @@
 #include <io/ble.h>
 #endif
 
+#ifdef USE_NFC
+#include <io/nfc.h>
+#endif
+
 #ifdef USE_CONSUMPTION_MASK
 #include <sec/consumption_mask.h>
 #endif
@@ -59,19 +61,27 @@
 #include <io/haptic.h>
 #endif
 
-#ifdef USE_HASH_PROCESSOR
+#if SECURE_MODE && USE_HASH_PROCESSOR
 #include <sec/hash_processor.h>
 #endif
 
-#ifdef USE_OPTIGA
+#if SECURE_MODE && USE_STORAGE_HWKEY
+#include <sec/secure_aes.h>
+#endif
+
+#ifdef USE_SECRET
+#include <sec/secret.h>
+#endif
+
+#if SECURE_MODE && USE_OPTIGA
 #include <sec/optiga_init.h>
 #endif
 
-#ifdef USE_BACKUP_RAM
+#if SECURE_MODE && USE_BACKUP_RAM
 #include <sec/backup_ram.h>
 #endif
 
-#ifdef USE_TROPIC
+#if SECURE_MODE && USE_TROPIC
 #include <sec/tropic.h>
 #endif
 
@@ -103,6 +113,10 @@
 #include <io/touch.h>
 #endif
 
+#if defined(USE_TRUSTZONE) && defined(SECURE_MODE)
+#include <sec/tz_init.h>
+#endif
+
 #ifdef USE_USB
 #include <io/usb.h>
 #include <io/usb_config.h>
@@ -114,8 +128,11 @@ void drivers_init() {
   UNUSED(status);
 
 #ifdef SECURE_MODE
+  monoctr_init();
+
   parse_boardloader_capabilities();
   unit_properties_init();
+
 #ifdef USE_STORAGE_HWKEY
   secure_aes_init();
 #endif
@@ -157,7 +174,7 @@ void drivers_init() {
 
 #ifdef SECURE_MODE
 #ifdef USE_OEM_KEYS_CHECK
-  check_oem_keys();
+  option_bytes_check_oem_keys();
 #endif
 
 #endif
@@ -187,12 +204,17 @@ void drivers_init() {
   ble_init();
 #endif
 
+#ifdef USE_NFC
+  status = nfc_init();
+  UNUSED(status);
+#endif
+
 #ifdef SECURE_MODE
 #ifdef USE_OPTIGA
   optiga_init_and_configure();
 #endif
 #ifdef USE_TROPIC
-  tropic_init();
+  ensure_true(tropic_init(NULL) == LT_OK, "Failed to initialize Tropic driver");
 #endif
 #endif  // SECURE_MODE
 
@@ -201,11 +223,8 @@ void drivers_init() {
 #endif
 
 #ifdef USE_APP_LOADING
-  status = app_cache_init();
-  ensure_ok(status, "app_cache_init failed");
-
-  status = app_loader_init();
-  ensure_ok(status, "app_loader_init failed");
+  status = app_arena_init();
+  ensure_ok(status, "app_arena_init failed");
 #endif
 }
 
@@ -238,7 +257,6 @@ static void kernel_loop(applet_t *coreapp) {
 
 // Shows RSOD (Red Screen of Death)
 static void show_rsod(const systask_postmortem_t *pminfo) {
-#ifdef RSOD_IN_COREAPP
   applet_t coreapp;
 
   // Reset and run the coreapp in RSOD mode
@@ -255,7 +273,6 @@ static void show_rsod(const systask_postmortem_t *pminfo) {
       return;
     }
   }
-#endif
 
   // If coreapp crashed, fallback to showing the error using a terminal
   rsod_terminal(pminfo);
@@ -294,6 +311,10 @@ static void kernel_panic(const systask_postmortem_t *pminfo) {
 }
 
 int main(void) {
+#if defined(USE_TRUSTZONE) && defined(SECURE_MODE)
+  tz_init();
+#endif
+
   // Initialize system's core services
   system_init(&kernel_panic);
 

@@ -5,6 +5,8 @@ from trezor.enums import ButtonRequestType
 from trezor.ui.layouts import (
     confirm_blob,
     confirm_ethereum_staking_tx,
+    confirm_ethereum_vault_claim,
+    confirm_ethereum_vault_tx,
     confirm_text,
     should_show_more,
 )
@@ -18,7 +20,7 @@ from .helpers import (
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
-    from typing import Awaitable, Iterable
+    from collections.abc import Awaitable, Iterable, Sequence
 
     from trezor.messages import (
         EthereumFieldType,
@@ -27,12 +29,14 @@ if TYPE_CHECKING:
         EthereumTokenInfo,
         PaymentRequest,
     )
-    from trezor.ui.layouts import StrPropertyType
+    from trezor.ui.layouts.properties import AboveThreshold
+    from trezorui_api import StrPropertyType
 
 
 async def require_confirm_approve(
-    to_bytes: AnyBytes,
-    value: int | None,
+    recipient_addr: str,
+    total_amount: str | AboveThreshold | None,
+    recipient_str: str | None,
     address_n: list[int],
     maximum_fee: str,
     fee_info_items: Iterable[StrPropertyType],
@@ -40,63 +44,105 @@ async def require_confirm_approve(
     network: EthereumNetworkInfo,
     token: EthereumTokenInfo,
     token_address: AnyBytes,
+    is_revoke: bool,
     chunkify: bool,
+    native_amount: str | None = None,
 ) -> None:
     from trezor.ui.layouts import confirm_ethereum_approve
 
-    from apps.ethereum.sc_constants import APPROVE_KNOWN_ADDRESSES as KNOWN_ADDRESSES
-    from apps.ethereum.sc_constants import (
-        SC_FUNC_APPROVE_REVOKE_AMOUNT as REVOKE_AMOUNT,
-    )
-
     from . import networks, tokens
 
-    if to_bytes in KNOWN_ADDRESSES:
-        recipient_str = KNOWN_ADDRESSES[to_bytes]
-    else:
-        recipient_str = None
-    recipient_addr = address_from_bytes(to_bytes, network)
     chain_id_str = f"{chain_id} ({hex(chain_id)})"
     token_address_str = address_from_bytes(token_address, network)
-    total_amount = (
-        format_ethereum_amount(value, token, network) if value is not None else None
-    )
     account, account_path = get_account_and_path(address_n)
 
+    if token is tokens.UNKNOWN_TOKEN:
+        title = (
+            TR.ethereum__approve_intro_title_revoke
+            if is_revoke
+            else TR.ethereum__approve_intro_title
+        )
+
+        await require_confirm_unknown_token(title)
+
     await confirm_ethereum_approve(
-        recipient_addr,
+        addr_pad(recipient_addr, chunkify),
         recipient_str,
         token is tokens.UNKNOWN_TOKEN,
-        token_address_str,
+        addr_pad(token_address_str, chunkify),
         token.symbol,
         network is networks.UNKNOWN_NETWORK,
         chain_id_str,
         network.name,
-        value == REVOKE_AMOUNT,
+        is_revoke,
         total_amount,
         account,
         account_path,
         maximum_fee,
         fee_info_items,
         chunkify=chunkify,
+        native_amount=native_amount,
+    )
+
+
+async def require_confirm_clear_signing(
+    contract_name: str,
+    intent: str,
+    properties: list[StrPropertyType],
+    maximum_fee: str,
+    contract_address: str,
+    chain_info: StrPropertyType,
+    amount: str | None = None,
+    account: str | None = None,
+    account_path: str | None = None,
+) -> None:
+    from trezor.ui.layouts import confirm_ethereum_clear_signing
+
+    await confirm_ethereum_clear_signing(
+        contract_name=contract_name,
+        intent=intent,
+        properties=properties,
+        maximum_fee=maximum_fee,
+        contract_address=contract_address,
+        chain_info=chain_info,
+        amount=amount,
+        account=account,
+        account_path=account_path,
     )
 
 
 async def require_confirm_tx(
     recipient: str | None,
-    value: int,
+    total_amount: str,
+    address_bytes: bytes,
     address_n: list[int],
     maximum_fee: str,
     fee_info_items: Iterable[StrPropertyType],
-    network: EthereumNetworkInfo,
     token: EthereumTokenInfo | None,
     is_send: bool,
     chunkify: bool,
+    native_amount: str | None = None,
 ) -> None:
     from trezor.ui.layouts import confirm_ethereum_tx
 
-    total_amount = format_ethereum_amount(value, token, network)
+    from . import tokens
+
     account, account_path = get_account_and_path(address_n)
+
+    if token is tokens.UNKNOWN_TOKEN:
+        title = TR.words__send
+        await require_confirm_unknown_token(title)
+        await require_confirm_address(
+            address_bytes,
+            title,
+            TR.ethereum__title_token_contract,
+            TR.buttons__continue,
+            "unknown_token",
+            TR.ethereum__unknown_contract_address,
+        )
+
+    if recipient is not None:
+        recipient = addr_pad(recipient, chunkify)
 
     await confirm_ethereum_tx(
         recipient,
@@ -106,6 +152,7 @@ async def require_confirm_tx(
         maximum_fee,
         fee_info_items,
         is_send,
+        native_amount=native_amount,
         chunkify=chunkify,
     )
 
@@ -115,11 +162,11 @@ async def require_confirm_payment_request(
     verified_payment_req: PaymentRequest,
     address_n: list[int],
     maximum_fee: str,
-    fee_info_items: Iterable[StrPropertyType],
+    fee_info_items: Sequence[StrPropertyType],
     chain_id: int,
     network: EthereumNetworkInfo,
     token: EthereumTokenInfo | None,
-    token_address: str,
+    token_address: str | None,
 ) -> None:
     from trezor import wire
     from trezor.ui.layouts import confirm_payment_request
@@ -182,7 +229,7 @@ async def require_confirm_payment_request(
         account_items,
         maximum_fee,
         fee_info_items,
-        [(TR.ethereum__token_contract, token_address)],
+        [(TR.ethereum__token_contract, token_address)] if token_address else [],
     )
 
 
@@ -197,6 +244,7 @@ async def require_confirm_stake(
 ) -> None:
 
     addr_str = address_from_bytes(addr_bytes, network)
+    addr_str = addr_pad(addr_str, chunkify)
     total_amount = format_ethereum_amount(value, None, network)
     account, account_path = get_account_and_path(address_n)
 
@@ -208,10 +256,101 @@ async def require_confirm_stake(
         account,
         account_path,
         maximum_fee,
-        addr_str,  # address
+        addr_str,
         TR.ethereum__staking_stake_address,  # address_title
         fee_info_items,  # info_items
         chunkify=chunkify,
+    )
+
+
+async def require_confirm_vault_tx(
+    value: int,
+    address_n: list[int],
+    maximum_fee: str,
+    fee_info_items: Iterable[StrPropertyType],
+    network: EthereumNetworkInfo,
+    vault_str: str,
+    token: EthereumTokenInfo,
+    func_sig: AnyBytes,
+    vault_is_address: bool = False,
+    extra_data: AnyBytes | None = None,
+    receiver_bytes: AnyBytes | None = None,
+    owner_bytes: AnyBytes | None = None,
+    chunkify: bool = True,
+) -> None:
+    from .yielding import FUNC_SIG_DEPOSIT, FUNC_SIG_REDEEM, FUNC_SIG_WITHDRAW
+
+    if func_sig == FUNC_SIG_DEPOSIT:
+        title = TR.words__deposit
+        intro_question = TR.ethereum__vault_deposit_intro
+        verb = TR.ethereum__deposit_to
+        amount_label = TR.ethereum__deposit_amount
+        br_name = "ethereum/vault/deposit"
+    elif func_sig == FUNC_SIG_REDEEM:
+        title = TR.ethereum__redeem
+        intro_question = TR.ethereum__vault_redeem_intro
+        verb = TR.ethereum__redeem_from
+        amount_label = TR.ethereum__redeem_amount
+        br_name = "ethereum/vault/redeem"
+    elif func_sig == FUNC_SIG_WITHDRAW:
+        title = TR.ethereum__withdraw
+        intro_question = TR.ethereum__vault_withdraw_intro
+        verb = TR.ethereum__withdraw_from
+        amount_label = TR.ethereum__withdraw_amount
+        br_name = "ethereum/vault/withdraw"
+    else:
+        raise ValueError("Unknown vault function signature")
+
+    amount = format_ethereum_amount(value, token, network)
+    account, account_path = get_account_and_path(address_n)
+
+    extra_data_str: str | None = (
+        "0x" + extra_data.hex() if extra_data is not None else None
+    )
+
+    receiver_address = (
+        address_from_bytes(receiver_bytes, network) if receiver_bytes else None
+    )
+    owner_address = address_from_bytes(owner_bytes, network) if owner_bytes else None
+
+    await confirm_ethereum_vault_tx(
+        title=title,
+        intro_question=intro_question,
+        verb=verb,
+        vault_str=vault_str,
+        vault_is_address=vault_is_address,
+        amount=amount,
+        amount_label=amount_label,
+        account=account,
+        account_path=account_path,
+        maximum_fee=maximum_fee,
+        info_items=fee_info_items,
+        chain=network.name,
+        br_name=br_name,
+        extra_data=extra_data_str,
+        receiver_address=receiver_address,
+        owner_address=owner_address,
+        chunkify=chunkify,
+    )
+
+
+async def require_confirm_claim_rewards(
+    address_n: list[int],
+    maximum_fee: str,
+    fee_info_items: Iterable[StrPropertyType],
+    token_labels: list[str],
+) -> None:
+    account, account_path = get_account_and_path(address_n)
+    token_list = "\n".join(token_labels)
+    await confirm_ethereum_vault_claim(
+        title=TR.ethereum__rewards_claim,
+        intro_question=TR.ethereum__vault_claim_intro,
+        account=account,
+        account_path=account_path,
+        maximum_fee=maximum_fee,
+        info_items=fee_info_items,
+        token_list=token_list,
+        br_name="ethereum/vault/claim",
     )
 
 
@@ -226,6 +365,7 @@ async def require_confirm_unstake(
 ) -> None:
 
     addr_str = address_from_bytes(addr_bytes, network)
+    addr_str = addr_pad(addr_str, chunkify)
     total_amount = format_ethereum_amount(value, None, network)
     account, account_path = get_account_and_path(address_n)
 
@@ -254,6 +394,7 @@ async def require_confirm_claim(
 ) -> None:
 
     addr_str = address_from_bytes(addr_bytes, network)
+    addr_str = addr_pad(addr_str, chunkify)
     account, account_path = get_account_and_path(address_n)
 
     await confirm_ethereum_staking_tx(
@@ -271,7 +412,7 @@ async def require_confirm_claim(
     )
 
 
-async def require_confirm_unknown_token(title: str | None) -> None:
+async def require_confirm_unknown_token(title: str) -> None:
     from trezor.ui.layouts import confirm_ethereum_unknown_contract_warning
 
     await confirm_ethereum_unknown_contract_warning(title)
@@ -283,30 +424,26 @@ def require_confirm_address(
     subtitle: str | None = None,
     verb: str | None = None,
     br_name: str | None = None,
-    warning_footer: str | None = None,
+    footer: str | None = None,
 ) -> Awaitable[None]:
-    from ubinascii import hexlify
-
     from trezor.ui.layouts import confirm_address
 
-    address_hex = "0x" + hexlify(address_bytes).decode()
+    address_hex = "0x" + address_bytes.hex()
     return confirm_address(
         title or TR.ethereum__title_signing_address,
         address_hex,
         subtitle=subtitle,
         verb=verb,
-        warning_footer=warning_footer,
+        footer=(footer, True) if footer is not None else None,
         br_name=br_name,
         br_code=ButtonRequestType.SignTx,
     )
 
 
 async def confirm_message_hash(message_hash: bytes) -> None:
-    from ubinascii import hexlify
-
     from trezor.ui.layouts import confirm_value
 
-    message_hash_hex = "0x" + hexlify(message_hash).decode()
+    message_hash_hex = "0x" + message_hash.hex()
 
     await confirm_value(
         TR.ethereum__title_confirm_message_hash,
@@ -315,7 +452,6 @@ async def confirm_message_hash(message_hash: bytes) -> None:
         "confirm_message_hash",
         verb=TR.buttons__confirm,
         br_code=ButtonRequestType.SignTx,
-        cancel=True,
     )
 
 
@@ -337,23 +473,6 @@ def confirm_empty_typed_message() -> Awaitable[None]:
         TR.ethereum__title_confirm_message,
         "",
         TR.ethereum__no_message_field,
-    )
-
-
-async def should_show_domain(name: AnyBytes, version: AnyBytes) -> bool:
-    domain_name = decode_typed_data(name, "string")
-    domain_version = decode_typed_data(version, "string")
-
-    para = (
-        (TR.ethereum__name_and_version, False),
-        (domain_name, False),
-        (domain_version, False),
-    )
-    return await should_show_more(
-        TR.ethereum__title_confirm_domain,
-        para,
-        TR.ethereum__show_full_domain,
-        "should_show_domain",
     )
 
 
@@ -443,9 +562,33 @@ async def confirm_typed_value(
         )
 
 
+def extract_properties(
+    name: str,
+    value: AnyBytes,
+    field: EthereumFieldType,
+) -> StrPropertyType:
+
+    from .helpers import get_type_name
+
+    type_name = get_type_name(field)
+    key = f"{name} ({type_name})"
+    data = decode_typed_data(value, type_name)
+
+    return (key, data, True)
+
+
 def limit_str(s: str, limit: int = 16) -> str:
     """Shortens string to show the last <limit> characters."""
     if len(s) <= limit + 2:
         return s
 
     return ".." + s[-limit:]
+
+
+def addr_pad(addr: str, chunkify: bool) -> str:
+    """Keep "0x" prefix in a separate chunk (#6601)."""
+
+    assert addr.startswith("0x")
+    if chunkify:
+        addr = "  " + addr
+    return addr

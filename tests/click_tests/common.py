@@ -1,3 +1,19 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 from __future__ import annotations
 
 import time
@@ -5,8 +21,7 @@ import typing as t
 from enum import Enum
 
 from trezorlib.debuglink import LayoutType
-
-from .. import translations as TR
+from trezorlib.testing import translations as TR
 
 if t.TYPE_CHECKING:
     from trezorlib.debuglink import DebugLink, LayoutContent
@@ -26,6 +41,22 @@ class CommonPass:
     WITH_SPACE_ADDRESS = "mvqzZUb9NaUc62Buk9WCP4L7hunsXFyamT"
 
     EMPTY_ADDRESS = "mvbu1Gdy8SUjTenqerxUaZyYjmveZvt33q"
+
+    # "AD..AD" is used sequence to avoid waiting for same-button timeout.
+    # However we avoid non-stop sequence of events, to avoid `loop._queue` overflow.
+    ADAD_LIMIT = "".join("AD" * 15 + str(i) * 2 for i in range(4))
+    ADAD_LIMIT_ADDRESS = "mskGTtM8g2ZvWzn2S4BBkm223aHTDQ5hJ9"
+
+    ADAD_SHORTER = ADAD_LIMIT[:-1]
+    ADAD_SHORTER_ADDRESS = "mvPu4mQYBY5JfPZo4K85oXf1uedyWJKuk7"
+
+    ADAD_LONGER = ADAD_LIMIT + "W"
+
+
+assert len(CommonPass.ADAD_LIMIT) == 128
+assert len(CommonPass.ADAD_SHORTER) == 127
+assert len(CommonPass.ADAD_LONGER) == 129
+assert CommonPass.ADAD_SHORTER_ADDRESS != CommonPass.ADAD_LIMIT_ADDRESS
 
 
 # Passphrase/Label keyboard layouts
@@ -66,7 +97,7 @@ def get_char_category(char: str) -> KeyboardCategory:
     return KeyboardCategory.Special
 
 
-def go_next(debug: "DebugLink") -> LayoutContent:
+def go_next(debug: DebugLink) -> LayoutContent:
     if debug.layout_type in (LayoutType.Bolt, LayoutType.Eckhart):
         debug.click(debug.screen_buttons.ok())
     elif debug.layout_type is LayoutType.Caesar:
@@ -78,7 +109,7 @@ def go_next(debug: "DebugLink") -> LayoutContent:
     return debug.read_layout()
 
 
-def go_back(debug: "DebugLink", r_middle: bool = False) -> LayoutContent:
+def go_back(debug: DebugLink, r_middle: bool = False) -> LayoutContent:
     if debug.layout_type in (LayoutType.Bolt, LayoutType.Delizia, LayoutType.Eckhart):
         debug.click(debug.screen_buttons.cancel())
     elif debug.layout_type is LayoutType.Caesar:
@@ -92,7 +123,7 @@ def go_back(debug: "DebugLink", r_middle: bool = False) -> LayoutContent:
 
 
 def navigate_to_action_and_press(
-    debug: "DebugLink",
+    debug: DebugLink,
     wanted_action: str,
     all_actions: AllActionsType,
     is_carousel: bool = True,
@@ -133,7 +164,7 @@ def _carousel_steps(current_index: int, wanted_index: int, length: int) -> int:
     return steps_forward if steps_forward <= steps_backward else -steps_backward
 
 
-def unlock_gesture(debug: "DebugLink") -> LayoutContent:
+def unlock_gesture(debug: DebugLink) -> LayoutContent:
     if debug.layout_type in (LayoutType.Bolt, LayoutType.Eckhart):
         debug.click(debug.screen_buttons.ok())
     elif debug.layout_type is LayoutType.Caesar:
@@ -172,18 +203,18 @@ def keyboard_categories(layout_type: LayoutType) -> list[KeyboardCategory]:
         raise ValueError("Wrong layout type")
 
 
-def get_category(debug: "DebugLink") -> KeyboardCategory:
+def get_category(debug: DebugLink) -> KeyboardCategory:
     category = debug.read_layout().find_unique_value_by_key(
         "active_layout", default="", only_type=str
     )
-    assert (
-        category in KeyboardCategory.__members__
-    ), f"Unknown layout name from debug: {category}"
+    assert category in KeyboardCategory.__members__, (
+        f"Unknown layout name from debug: {category}"
+    )
     return KeyboardCategory[category]
 
 
 def go_to_category(
-    debug: "DebugLink", category: KeyboardCategory, verify_layout: bool = False
+    debug: DebugLink, category: KeyboardCategory, verify_layout: bool = False
 ) -> None:
     """
     Go to a specific category on the passphrase/label keyboard.
@@ -217,7 +248,7 @@ def go_to_category(
     COORDS_PREV = (0, 0)  # type: ignore
 
 
-def press_char(debug: "DebugLink", char: str) -> None:
+def press_char(debug: DebugLink, char: str) -> None:
     """Press a character on the passphrase/label keyboard."""
     global COORDS_PREV
 
@@ -241,6 +272,6 @@ def press_char(debug: "DebugLink", char: str) -> None:
         debug.click(coords)
 
 
-def delete_char(debug: "DebugLink") -> None:
+def delete_char(debug: DebugLink) -> None:
     """Deletes the last char"""
     debug.click(debug.screen_buttons.pin_passphrase_erase())

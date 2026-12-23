@@ -5,7 +5,7 @@ from trezor.wire import DataError
 
 if TYPE_CHECKING:
     from buffer_types import AnyBytes
-    from typing import Sequence
+    from collections.abc import Sequence
 
     from trezor.messages import HDNodeType, MultisigRedeemScriptType
 
@@ -16,6 +16,7 @@ def multisig_fingerprint(multisig: MultisigRedeemScriptType) -> bytes:
     from trezor.crypto.hashlib import sha256
     from trezor.utils import HashWriter
 
+    from .scripts import validate_multisig_parameters
     from .writers import write_bytes_fixed, write_uint32
 
     if multisig.nodes:
@@ -24,9 +25,7 @@ def multisig_fingerprint(multisig: MultisigRedeemScriptType) -> bytes:
         pubnodes = [hd.node for hd in multisig.pubkeys]
     m = multisig.m
     n = len(pubnodes)
-
-    if n < 1 or n > 15 or m < 1 or m > 15:
-        raise DataError("Invalid multisig parameters")
+    validate_multisig_parameters(m, n)
 
     for d in pubnodes:
         if len(d.public_key) != 33 or len(d.chain_code) != 32:
@@ -85,16 +84,19 @@ def multisig_xpub_index(multisig: MultisigRedeemScriptType, pubkey: bytes) -> in
 def multisig_get_pubkey(n: HDNodeType, p: paths.Bip32Path) -> bytes:
     from trezor.crypto import bip32
 
-    node = bip32.HDNode(
-        depth=n.depth,
-        fingerprint=n.fingerprint,
-        child_num=n.child_num,
-        chain_code=n.chain_code,
-        public_key=n.public_key,
-    )
-    for i in p:
-        node.derive(i, True)
-    return node.public_key()
+    try:
+        node = bip32.HDNode(
+            depth=n.depth,
+            fingerprint=n.fingerprint,
+            child_num=n.child_num,
+            chain_code=n.chain_code,
+            public_key=n.public_key,
+        )
+        for i in p:
+            node.derive(i, True)
+        return node.public_key()
+    except ValueError:
+        raise DataError("Invalid multisig pubkey")
 
 
 def multisig_get_pubkeys(multisig: MultisigRedeemScriptType) -> Sequence[AnyBytes]:

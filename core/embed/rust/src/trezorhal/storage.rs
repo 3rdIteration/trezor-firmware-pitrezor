@@ -1,10 +1,10 @@
 #![allow(dead_code)]
 
-use super::ffi;
-use crate::error::{value_error, Error};
 use core::ptr;
 
 use num_traits::FromPrimitive;
+
+use super::ffi;
 
 /// Result of PIN delay callback.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -34,6 +34,9 @@ pub type PinDelayCallback =
     fn(wait: u32, progress: u32, message: PinCallbackMessage) -> PinCallbackResult;
 
 pub type ExternalSalt = [u8; ffi::EXTERNAL_SALT_SIZE as usize];
+
+/// Maximum length of a PIN or wipe code accepted by the storage.
+pub const MAX_PIN_LEN: usize = ffi::STORAGE_MAX_PIN_LEN as usize;
 
 /// Static reference to the currently set PIN callback function.
 static mut PIN_UI_CALLBACK: Option<PinDelayCallback> = None;
@@ -77,16 +80,16 @@ pub enum StorageError {
     CounterFailed,
 }
 
-impl From<StorageError> for Error {
+#[cfg(feature = "micropython")]
+impl From<StorageError> for crate::micropython::Error {
     fn from(err: StorageError) -> Self {
+        use crate::micropython::Error;
         match err {
-            StorageError::InvalidData => value_error!(c"Invalid data for storage"),
-            StorageError::WriteFailed => value_error!(c"Storage write failed"),
-            StorageError::ReadFailed => value_error!(c"Storage read failed"),
-            StorageError::DeleteFailed => value_error!(c"Storage delete failed"),
-            StorageError::CounterFailed => {
-                value_error!(c"Retrieving counter value failed")
-            }
+            StorageError::InvalidData => Error::ValueError(c"Invalid data for storage"),
+            StorageError::WriteFailed => Error::ValueError(c"Storage write failed"),
+            StorageError::ReadFailed => Error::ValueError(c"Storage read failed"),
+            StorageError::DeleteFailed => Error::ValueError(c"Storage delete failed"),
+            StorageError::CounterFailed => Error::ValueError(c"Retrieving counter value failed"),
         }
     }
 }
@@ -127,7 +130,7 @@ pub fn lock() {
 /// Unlock storage with PIN and optional external salt.
 /// Returns true if the PIN + salt combination is correct.
 pub fn unlock(pin: &str, salt: Option<&ExternalSalt>) -> bool {
-    let salt = salt.map(|s| s.as_ptr()).unwrap_or(ptr::null());
+    let salt = salt.map(|s| s.as_ptr()).unwrap_or_default();
     let result = unsafe { ffi::storage_unlock(pin.as_ptr() as *const _, pin.len(), salt) };
     matches!(result, ffi::storage_unlock_result_t::UNLOCK_OK)
 }
@@ -140,7 +143,7 @@ pub fn change_pin(new_pin: &str, new_salt: Option<&ExternalSalt>) -> bool {
         ffi::storage_change_pin(
             new_pin.as_ptr() as *const _,
             new_pin.len(),
-            new_salt.map(|s| s.as_ptr()).unwrap_or(ptr::null()),
+            new_salt.map(|s| s.as_ptr()).unwrap_or_default(),
         )
     };
     matches!(result, ffi::storage_pin_change_result_t::PIN_CHANGE_OK)

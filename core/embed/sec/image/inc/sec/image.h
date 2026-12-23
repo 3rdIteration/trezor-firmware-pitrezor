@@ -98,6 +98,8 @@ typedef enum {
   VENDOR_FW_TYPE_BTC_ONLY = 3,
   // Factory tester firmware
   VENDOR_FW_TYPE_PRODTEST = 4,
+  // Trezor CA firmware
+  VENDOR_FW_TYPE_CA = 5,
 } vendor_fw_type_t;
 
 typedef struct {
@@ -114,7 +116,8 @@ typedef struct {
   const uint8_t *vpub[MAX_VENDOR_PUBLIC_KEYS];
   uint8_t vstr_len;
   const char *vstr;
-  const uint8_t *vimg;
+  const uint8_t *vimg;  // vendor logo (TOIF); NULL when absent or malformed
+  uint32_t vimg_len;    // validated length of vimg; 0 when there is none
   uint8_t sigmask;
   uint8_t sig[64];
   const uint8_t *origin;  // pointer to the underlying data
@@ -161,7 +164,7 @@ secbool __wur check_image_header_sig(const image_header *const hdr,
                                      uint8_t key_m, uint8_t key_n,
                                      const uint8_t *const *keys);
 
-secbool __wur read_vendor_header(const uint8_t *const data,
+secbool __wur read_vendor_header(const uint8_t *const data, size_t data_Size,
                                  vendor_header *const vhdr);
 
 secbool __wur check_vendor_header_model(const vendor_header *const vhdr);

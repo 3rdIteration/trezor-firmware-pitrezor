@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from trezor import io, log, loop, utils, wire, workflow
 from trezor.messages import ButtonRequest
 from trezor.wire import context
-from trezor.wire.protocol_common import Context
+from trezor.wire.protocol_common import ButtonRequestHandler, Context
 from trezorui_api import (
     AttachType,
     BacklightLevels,
@@ -20,10 +20,11 @@ if utils.USE_POWER_MANAGER:
     from trezor.power_management.autodim import autodim_clear
 
 if TYPE_CHECKING:
-    from typing import Any, Callable, Generator, Generic, Iterator, TypeVar
+    from collections.abc import Callable, Generator, Iterator, Mapping
+    from typing import Any, Generic, TypeVar
 
     from trezor.enums import ButtonRequestType
-    from trezorui_api import LayoutObj, UiResult  # noqa: F401
+    from trezorui_api import LayoutContext, LayoutObj, UiResult  # noqa: F401
 
     T = TypeVar("T", covariant=True)
     ButtonRequestMsg = tuple[ButtonRequestType, str] | None
@@ -34,6 +35,8 @@ else:
 
 if __debug__:
     from trezorui_api import disable_animation
+
+    from apps.debug import notify_layout_change
 
     disable_animation(utils.DISABLE_ANIMATION)
 
@@ -49,9 +52,6 @@ _REQUEST_ANIMATION_FRAME = const(1)
 """Animation frame timer token.
 See `trezor::ui::layout::base::EventCtx::ANIM_FRAME_TIMER`.
 """
-
-_UNRESPONSIVE_WARNING_TIMEOUT_MS = const(2000)
-
 
 # allow only one alert at a time to avoid alerts overlapping
 _alert_in_progress = False
@@ -80,14 +80,6 @@ def alert(count: int = 3) -> None:
 
         _alert_in_progress = True
         loop.schedule(_alert(count))
-
-
-async def _waiting_screen() -> None:
-    from trezor import TR
-    from trezor.ui.layouts import show_wait_text
-
-    await loop.sleep(_UNRESPONSIVE_WARNING_TIMEOUT_MS)
-    show_wait_text(TR.words__comm_trouble)
 
 
 class Shutdown(Exception):
@@ -129,6 +121,11 @@ class Layout(Generic[T]):
     [docs/core/misc/layout-lifecycle.md] for details.
     """
 
+    # Supplies fresh construction parameters when the Rust layout asks for them.
+    # Subclasses of layouts that call `EventCtx::request_params()` override this
+    # with a `staticmethod`; everything else leaves it as None.
+    params_provider: "Callable[[], Mapping[str, Any]] | None" = None
+
     if __debug__:
 
         @staticmethod
@@ -144,29 +141,27 @@ class Layout(Generic[T]):
         def __str__(self) -> str:
             return f"{repr(self)}({self._trace(self.layout)[:150]})"
 
-        @staticmethod
-        def notify_debuglink(layout: "Layout | None") -> None:
-            from apps.debug import notify_layout_change
-
-            notify_layout_change(layout)
+        def is_layout_attached(self) -> bool:
+            return self._is_attached
 
     def __init__(self, layout: LayoutObj[T]) -> None:
         """Set up a layout."""
         self.layout = layout
-        self.tasks: set[loop.Task] = set()
-        self.timers: dict[int, loop.Task] = {}
+        self.tasks: set[loop.Task[None]] = set()
+        self.timers: dict[int, loop.Task[None]] = {}
         self.result_box: loop.mailbox[Any] = loop.mailbox()
-        self.button_request_ack_pending: bool = False
-        self.button_request_box: loop.mailbox[ButtonRequest | None] = loop.mailbox()
-        self.button_request_task: loop.Task | None = None
+        self.button_request_handler: ButtonRequestHandler | None = None
+        self.button_request_task: loop.Task[None] | None = None
         self.transition_out: AttachType | None = None
         self.backlight_level = BacklightLevels.NORMAL
         self.context: Context | None = None
-        self.state: LayoutState = LayoutState.INITIAL
 
         # Indicates whether we should use Resume attach style when launching.
         # Homescreen layouts can override this.
         self.should_resume = False
+
+        if __debug__:
+            self._is_attached: bool = False
 
     def is_ready(self) -> bool:
         """True if the layout is in READY state."""
@@ -179,9 +174,6 @@ class Layout(Generic[T]):
     def is_finished(self) -> bool:
         """True if the layout is in FINISHED state."""
         return CURRENT_LAYOUT is not self and not self.result_box.is_empty()
-
-    def is_layout_attached(self) -> bool:
-        return self.state is LayoutState.ATTACHED
 
     def start(self) -> None:
         """Start the layout, stopping any other RUNNING layout.
@@ -209,8 +201,10 @@ class Layout(Generic[T]):
         # do not notify debuglink, we will do it when we receive an ATTACHED event
         set_current_layout(self)
 
-        # save context
-        self.context = context.CURRENT_CONTEXT
+        try:
+            self.button_request_handler = context.get_context().button_request_handler
+        except context.NoWireContext:
+            pass
 
         # attach a timer callback and paint self
         self._event(self.layout.attach_timer_fn, self._set_timer, transition_in)
@@ -252,6 +246,9 @@ class Layout(Generic[T]):
         # shut down anyone who is waiting for the result
         if _close_all:
             self.result_box.maybe_close()
+            if __debug__ and self.button_request_task is not None:
+                # Don't raise in production to avoid THP desync
+                raise wire.FirmwareError("button request ack pending")
 
         if CURRENT_LAYOUT is self:
             # fade to black -- backlight is off while no layout is running
@@ -259,65 +256,40 @@ class Layout(Generic[T]):
 
             set_current_layout(None)
             if __debug__:
-                if self.button_request_ack_pending:
-                    msg = "button request ack pending"
-                    if utils.USE_THP:
-                        # Don't raise to avoid THP desync
-                        log.error(__name__, msg)
-                    else:
-                        raise wire.FirmwareError(msg)
-                self.notify_debuglink(None)
+                notify_layout_change(None)
 
     async def get_result(self) -> T:
         """Wait for, and return, the result of this UI layout."""
         if self.is_ready():
             self.start()
         # else we are (a) still running or (b) already finished
-        is_done = None
         try:
-            if (ctx := self.context) is not None and self.result_box.is_empty():
-                is_done = loop.mailbox()  # (see below)
-
-                def _button_request_task() -> Generator[Any, Any, None]:
-                    try:
-                        yield from ctx.button_request_handler.handle(
-                            button_requests=self.button_request_box,
-                            ack_callback=self._button_request_acked,
-                        )
-                    finally:
-                        is_done.put(None)
-
-                self.button_request_task = _button_request_task()
-                self._start_task(self.button_request_task)
-            elif __debug__ and not self.button_request_box.is_empty():
-                log.debug(
-                    __name__,
-                    "ButtonRequest task not started, %s ignored",
-                    self.button_request_box.value,
-                )
+            br_handler = self.button_request_handler
+            if br_handler is not None:
+                # Keep a reference to ButtonRequest handling task (to avoid prematurely closing it).
+                br_task = br_handler.br_task(self._button_request_acked)
+                self.button_request_task = br_task
+                self._start_task(br_task)
 
             result = await self.result_box
             assert CURRENT_LAYOUT is None  # the screen is blank now
 
-            if is_done is not None:
+            if br_handler is not None:
                 # Make sure ButtonRequest is ACKed, before the result is returned.
                 # Otherwise, THP channel may become desynced (due to two consecutive writes).
-                self.put_button_request(None)
-                task = loop.spawn(_waiting_screen())
-                try:
-                    await is_done
-                finally:
-                    task.close()
+                await br_handler.join()
 
             return result
         finally:
+            # No more ButtonRequests will be sent
+            self.button_request_handler = None
+            self.button_request_task = None
             # Close all tasks (including ButtonRequest handler)
             self.stop()
 
     def request_complete_repaint(self) -> None:
         """Request a complete repaint of the layout."""
-        msg = self.layout.request_complete_repaint()
-        assert msg is None
+        return self.layout.request_complete_repaint()
 
     def repaint(self) -> None:
         """Repaint the layout. Forces drawing at this moment.
@@ -337,53 +309,53 @@ class Layout(Generic[T]):
 
         first_paint = False
         state = event_call(*args)
+        if state is None:
+            # The layout may have asked for fresh parameters instead of finishing.
+            # Feed them in right away, so it can update itself in place.
+            state = self._refresh_params()
         self.transition_out = self.layout.get_transition_out()
 
         if state is LayoutState.DONE:
             self._emit_message(self.layout.return_value())
-
+            # Shutdown is raised after emitting the return value.
         elif state is LayoutState.ATTACHED:
             first_paint = True
-            self.button_request_ack_pending = self._button_request()
-            if self.button_request_ack_pending:
-                state = LayoutState.TRANSITIONING
-            elif __debug__:
-                self.notify_debuglink(self)
+            # Process a button request coming out of the Rust layout.
+            has_br = self.put_button_request(self.layout.button_request())
+            if __debug__:
+                self._is_attached = not has_br
+                if self._is_attached:
+                    notify_layout_change(self)
 
-        if state is not None:
-            self.state = state
+        elif __debug__ and state is not None:
+            self._is_attached = False
 
         if first_paint:
             self._first_paint()
         else:
             self._paint()
 
-    def _button_request(self) -> bool:
-        """Process a button request coming out of the Rust layout."""
-        res = self.layout.button_request()
-        if res is None:
+    def _refresh_params(self) -> LayoutState | None:
+        """Hand the layout fresh construction parameters, if it asked for them.
+
+        Returns the state of the resulting update pass, or None if no refresh
+        was requested. Lets a layout react to changed inputs without being torn
+        down and redrawn from scratch.
+        """
+        if not self.layout.needs_params_refresh():
+            return None
+        if self.params_provider is None:
+            # The layout is waiting for parameters nobody can supply, and the
+            # request stays pending, so it would ask again on every event pass.
+            raise wire.FirmwareError("layout asked for params but none are provided")
+        return self.layout.update_params(self.params_provider())
+
+    def put_button_request(self, msg: ButtonRequestMsg | None) -> bool:
+        if self.button_request_handler is None or msg is None:
             return False
 
-        if self.context is None:
-            if __debug__:
-                log.debug(__name__, "ButtonRequest ignored: %s", res)
-            return False
-
-        if __debug__ and not self.button_request_box.is_empty():
-            raise wire.FirmwareError(
-                "button request already pending -- "
-                "don't forget to yield your input flow from time to time ^_^"
-            )
-
-        self.put_button_request(res)
-        return True
-
-    def put_button_request(self, msg: ButtonRequestMsg | None) -> None:
-        br = msg and ButtonRequest(
-            code=msg[0], name=msg[1], pages=self.layout.page_count()
-        )
-        # in production, we don't want this to fail, hence replace=True
-        self.button_request_box.put(br, replace=True)
+        br = ButtonRequest(code=msg[0], name=msg[1], pages=self.layout.page_count())
+        return self.button_request_handler.put(br)
 
     def _paint(self) -> None:
         """Paint the layout and ensure that homescreen cache is properly invalidated."""
@@ -432,7 +404,7 @@ class Layout(Generic[T]):
         self.result_box.put(msg)
         raise Shutdown()
 
-    def create_tasks(self) -> Iterator[loop.Task]:
+    def create_tasks(self) -> Iterator[loop.Task[None]]:
         """Set up background tasks for a layout.
 
         Called from `start()`. Creates and yields a list of background tasks, typically
@@ -448,6 +420,8 @@ class Layout(Generic[T]):
             yield self._handle_ble_events()
         if utils.USE_POWER_MANAGER:
             yield self._handle_power_manager()
+        if utils.USE_NFC:
+            yield self._handle_nfc_events()
 
     if utils.USE_BUTTON:
 
@@ -490,11 +464,9 @@ class Layout(Generic[T]):
                 touch.close()
 
     def _button_request_acked(self) -> None:
-        if self.button_request_ack_pending and self.state is LayoutState.TRANSITIONING:
-            self.button_request_ack_pending = False
-            self.state = LayoutState.ATTACHED
-            if __debug__:
-                self.notify_debuglink(self)
+        if __debug__:
+            self._is_attached = True
+            notify_layout_change(self)
 
     if utils.USE_BLE:
 
@@ -516,6 +488,18 @@ class Layout(Generic[T]):
             except Shutdown:
                 return
 
+    if utils.USE_NFC:
+
+        async def _handle_nfc_events(self) -> None:
+            nfc = loop.wait(io.NFC_EVENT)
+            try:
+                while True:
+                    event = await nfc
+                    if __debug__:
+                        log.debug(__name__, "NFC event: %s", event)
+            except Shutdown:
+                return
+
     if utils.USE_POWER_MANAGER:
 
         def _handle_power_manager(self) -> Generator[Any, int, None]:
@@ -534,7 +518,7 @@ class Layout(Generic[T]):
             finally:
                 pm.close()
 
-    def _task_finalizer(self, task: loop.Task, value: Any) -> None:
+    def _task_finalizer(self, task: loop.Task[None], value: Any) -> None:
         if value is None:
             # all is good
             if __debug__:
@@ -560,11 +544,12 @@ class Layout(Generic[T]):
         if __debug__:
             log.error(__name__, "UI task returned non-None: %s (%s)", task, value)
 
-    def _start_task(self, task: loop.Task) -> None:
+    def _start_task(self, task: loop.Task[None]) -> None:
         self.tasks.add(task)
         loop.schedule(task, finalizer=self._task_finalizer)
 
     def __del__(self) -> None:
+        # safe to call even if `self.layout` has been already dropped.
         self.layout.__del__()
 
 
@@ -579,14 +564,16 @@ class ProgressLayout:
     is currently displayed, who needs to redraw and when.
     """
 
+    if __debug__:
+
+        def is_layout_attached(self) -> bool:
+            return True
+
     def __init__(self, layout: LayoutObj[UiResult]) -> None:
         self.layout = layout
         self.transition_out = None
         self.value = 0
         self.progress_step = 20
-
-    def is_layout_attached(self) -> bool:
-        return True
 
     def report(self, value: int, description: str | None = None) -> None:
         """Report a progress step.
@@ -619,6 +606,8 @@ class ProgressLayout:
         self.value = value
 
     def start(self) -> None:
+        workflow.close_others()  # request exclusive UI access
+
         if CURRENT_LAYOUT is not self and CURRENT_LAYOUT is not None:
             CURRENT_LAYOUT.stop()
 
