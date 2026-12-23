@@ -16,7 +16,6 @@ SDK=${SDK:-$(ls -d /opt/poky/5.0* 2>/dev/null | sort -V | tail -1)}
 case "$1" in
   "-clean")
     make clean
-    make -C vendor/nanopb/generator/proto clean
     make -C firmware/protob clean
     make -C firmware clean
     make -C emulator clean
@@ -46,7 +45,6 @@ esac
 git submodule update --init ../vendor/QR-Code-generator ../vendor/libopencm3 ../vendor/nanopb ../vendor/secp256k1-zkp
 make -C emulator/pizero
 make -C emulator
-make -C vendor/nanopb/generator/proto
 make -C firmware/protob
 make
 make -C firmware trezor.elf
