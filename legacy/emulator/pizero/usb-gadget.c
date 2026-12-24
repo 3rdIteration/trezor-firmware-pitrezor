@@ -252,7 +252,7 @@ find_ep0 (struct usb_gadget_dev_handle *handle)
           if (!ep0)
 	    break;
           usb_gadget_init_list_head (&ep0->ep_list);
-          ep0->ep.name = result->d_name;
+          ep0->ep.name = strdup (result->d_name); /* invalid after closedir */
           if (!ep0->ep.name)
             {
               free (ep0);
