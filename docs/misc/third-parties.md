@@ -9,6 +9,7 @@ _This usually requires some code changes in the affected software._
 - HWI https://github.com/bitcoin-core/HWI
 - Trezor Agent https://github.com/romanz/trezor-agent
 - Shadowlands https://github.com/kayagoban/shadowlands
+- Bitcoin Safe https://github.com/andreasgriffin/bitcoin-safe
 
 ### Using HWI
 _Updating HWI to the latest version should be enough._
@@ -17,6 +18,7 @@ _Updating HWI to the latest version should be enough._
 - Wasabi https://github.com/zkSNACKs/WalletWasabi
 
 ### Using no Trezor libraries
+- Sparrow Wallet https://github.com/sparrowwallet/sparrow
 - Monero https://github.com/monero-project/monero
 - Mycelium Android https://github.com/mycelium-com/wallet-android
 - Mycelium iOS https://github.com/mycelium-com/wallet-ios

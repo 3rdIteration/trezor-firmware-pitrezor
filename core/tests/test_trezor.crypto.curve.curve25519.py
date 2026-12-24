@@ -1,12 +1,16 @@
-from common import *
+# flake8: noqa: F403,F405
+from common import *  # isort:skip
 
 from trezor.crypto.curve import curve25519
 
 
 class TestCryptoCurve25519(unittest.TestCase):
-
     vectors = [
-        ('38c9d9b17911de26ed812f5cc19c0029e8d016bcbc6078bc9db2af33f1761e4a', '311b6248af8dabec5cc81eac5bf229925f6d218a12e0547fb1856e015cc76f5d', 'a93dbdb23e5c99da743e203bd391af79f2b83fb8d0fd6ec813371c71f08f2d4d'),
+        (
+            "38c9d9b17911de26ed812f5cc19c0029e8d016bcbc6078bc9db2af33f1761e4a",
+            "311b6248af8dabec5cc81eac5bf229925f6d218a12e0547fb1856e015cc76f5d",
+            "a93dbdb23e5c99da743e203bd391af79f2b83fb8d0fd6ec813371c71f08f2d4d",
+        ),
     ]
 
     def test_generate_secret(self):
@@ -17,8 +21,8 @@ class TestCryptoCurve25519(unittest.TestCase):
 
     def test_multiply(self):
         for sk, pk, session in self.vectors:
-            session2 = curve25519.multiply(unhexlify(sk), unhexlify(pk))
-            self.assertEqual(session2, unhexlify(session))
+            session2 = curve25519.multiply(bytes.fromhex(sk), bytes.fromhex(pk))
+            self.assertEqual(session2, bytes.fromhex(session))
 
     def test_multiply_random(self):
         for _ in range(100):
@@ -31,5 +35,5 @@ class TestCryptoCurve25519(unittest.TestCase):
             self.assertEqual(session1, session2)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

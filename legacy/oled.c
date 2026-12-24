@@ -118,10 +118,8 @@ static inline void SPISend(uint32_t base, const uint8_t *data, int len) {
   for (int i = 0; i < len; i++) {
     spi_send(base, data[i]);
   }
-  while (!(SPI_SR(base) & SPI_SR_TXE))
-    ;
-  while ((SPI_SR(base) & SPI_SR_BSY))
-    ;
+  while (!(SPI_SR(base) & SPI_SR_TXE));
+  while ((SPI_SR(base) & SPI_SR_BSY));
 }
 
 /*
@@ -177,9 +175,9 @@ void oledInit() {
 /*
  * Clears the display buffer (sets all pixels to black)
  */
-void oledClear() { memzero(_oledbuffer, sizeof(_oledbuffer)); }
+void oledClear(void) { memzero(_oledbuffer, sizeof(_oledbuffer)); }
 
-void oledInvertDebugLink() {
+void oledInvertDebugLink(void) {
 #if DEBUG_LINK
   oledInvertPixel(OLED_WIDTH - 5, 0);
   oledInvertPixel(OLED_WIDTH - 4, 0);
@@ -229,7 +227,7 @@ void oledRefresh() {
 }
 #endif
 
-const uint8_t *oledGetBuffer() { return _oledbuffer; }
+const uint8_t *oledGetBuffer(void) { return _oledbuffer; }
 
 void oledSetBuffer(uint8_t *buf) {
   memcpy(_oledbuffer, buf, sizeof(_oledbuffer));

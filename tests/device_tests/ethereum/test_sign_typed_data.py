@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -17,44 +17,50 @@
 import pytest
 
 from trezorlib import ethereum, exceptions
-from trezorlib.debuglink import TrezorClientDebugLink as Client
+from trezorlib.debuglink import DebugSession as Session
 from trezorlib.tools import parse_path
 
 from ...common import parametrize_using_common_fixtures
-
-SHOW_MORE = (143, 167)
+from ...input_flows import InputFlowEIP712Cancel, InputFlowEIP712ShowMore
 
 pytestmark = [pytest.mark.altcoin, pytest.mark.ethereum]
 
 
-@pytest.mark.skip_t1
+@pytest.mark.models("core")
 @parametrize_using_common_fixtures("ethereum/sign_typed_data.json")
-def test_ethereum_sign_typed_data(client: Client, parameters, result):
-    with client:
+def test_ethereum_sign_typed_data(session: Session, parameters, result):
+    with session.test_ctx:
         address_n = parse_path(parameters["path"])
         ret = ethereum.sign_typed_data(
-            client,
+            session,
             address_n,
             parameters["data"],
             metamask_v4_compat=parameters["metamask_v4_compat"],
+            show_message_hash=(
+                ethereum.decode_hex(parameters["show_message_hash"])
+                if "show_message_hash" in parameters
+                else None
+            ),
         )
         assert ret.address == result["address"]
         assert f"0x{ret.signature.hex()}" == result["sig"]
 
 
-@pytest.mark.skip_t2
+@pytest.mark.models("legacy")
 @parametrize_using_common_fixtures("ethereum/sign_typed_data.json")
-def test_ethereum_sign_typed_data_blind(client: Client, parameters, result):
-    with client:
+def test_ethereum_sign_typed_data_blind(session: Session, parameters, result):
+    with session.test_ctx:
         address_n = parse_path(parameters["path"])
         ret = ethereum.sign_typed_data_hash(
-            client,
+            session,
             address_n,
             ethereum.decode_hex(parameters["domain_separator_hash"]),
             # message hash is empty for domain-only hashes
-            ethereum.decode_hex(parameters["message_hash"])
-            if parameters["message_hash"]
-            else None,
+            (
+                ethereum.decode_hex(parameters["message_hash"])
+                if parameters["message_hash"]
+                else None
+            ),
         )
         assert ret.address == result["address"]
         assert f"0x{ret.signature.hex()}" == result["sig"]
@@ -94,73 +100,44 @@ DATA = {
 }
 
 
-def input_flow_show_more(client: Client):
-    """Clicks show_more button wherever possible"""
-    yield  # confirm domain
-    client.debug.wait_layout()
-    client.debug.click(SHOW_MORE)
-
-    # confirm domain properties
-    for _ in range(4):
-        yield
-        client.debug.press_yes()
-
-    yield  # confirm message
-    client.debug.wait_layout()
-    client.debug.click(SHOW_MORE)
-
-    yield  # confirm message.from
-    client.debug.wait_layout()
-    client.debug.click(SHOW_MORE)
-
-    # confirm message.from properties
-    for _ in range(2):
-        yield
-        client.debug.press_yes()
-
-    yield  # confirm message.to
-    client.debug.wait_layout()
-    client.debug.click(SHOW_MORE)
-
-    # confirm message.to properties
-    for _ in range(2):
-        yield
-        client.debug.press_yes()
-
-    yield  # confirm message.contents
-    client.debug.press_yes()
-
-    yield  # confirm final hash
-    client.debug.press_yes()
-
-
-def input_flow_cancel(client: Client):
-    """Clicks cancelling button"""
-    yield  # confirm domain
-    client.debug.press_no()
-
-
-@pytest.mark.skip_t1
-def test_ethereum_sign_typed_data_show_more_button(client: Client):
-    with client:
-        client.watch_layout()
-        client.set_input_flow(input_flow_show_more(client))
+@pytest.mark.models("core")
+def test_ethereum_sign_typed_data_show_more_button(session: Session):
+    with session.test_ctx as client:
+        IF = InputFlowEIP712ShowMore(client)
+        client.set_input_flow(IF.get())
         ethereum.sign_typed_data(
-            client,
+            session,
             parse_path("m/44h/60h/0h/0/0"),
             DATA,
             metamask_v4_compat=True,
         )
 
 
-@pytest.mark.skip_t1
-def test_ethereum_sign_typed_data_cancel(client: Client):
-    with client, pytest.raises(exceptions.Cancelled):
-        client.watch_layout()
-        client.set_input_flow(input_flow_cancel(client))
+@pytest.mark.models("core")
+def test_ethereum_sign_typed_data_cancel(session: Session):
+    with session.test_ctx as client, pytest.raises(exceptions.Cancelled):
+        IF = InputFlowEIP712Cancel(client)
+        client.set_input_flow(IF.get())
         ethereum.sign_typed_data(
-            client,
+            session,
             parse_path("m/44h/60h/0h/0/0"),
             DATA,
             metamask_v4_compat=True,
+        )
+
+
+@pytest.mark.models("core")
+def test_ethereum_sign_typed_data_bad_show_message_hash(session: Session):
+    with (
+        session.test_ctx,
+        pytest.raises(exceptions.TrezorFailure, match="Message hash mismatch"),
+    ):
+        ethereum.sign_typed_data(
+            session,
+            parse_path("m/44h/60h/0h/0/0"),
+            DATA,
+            metamask_v4_compat=True,
+            show_message_hash=ethereum.decode_hex(
+                "0xbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadb"
+            ),
         )

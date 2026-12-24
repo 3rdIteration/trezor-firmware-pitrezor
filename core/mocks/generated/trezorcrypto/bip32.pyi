@@ -1,7 +1,8 @@
 from typing import *
+from buffer_types import *
 
 
-# extmod/modtrezorcrypto/modtrezorcrypto-bip32.h
+# upymod/modtrezorcrypto/modtrezorcrypto-bip32.h
 class HDNode:
     """
     BIP0032 HD node structure.
@@ -12,9 +13,9 @@ class HDNode:
         depth: int,
         fingerprint: int,
         child_num: int,
-        chain_code: bytes,
-        private_key: bytes | None = None,
-        public_key: bytes | None = None,
+        chain_code: AnyBytes,
+        private_key: AnyBytes | None = None,
+        public_key: AnyBytes | None = None,
         curve_name: str | None = None,
     ) -> None:
         """
@@ -81,18 +82,6 @@ class HDNode:
         Compute a base58-encoded address string from the HD node.
         """
 
-    def nem_address(self, network: int) -> str:
-        """
-        Compute a NEM address string from the HD node.
-        """
-
-    def nem_encrypt(
-        self, transfer_public_key: bytes, iv: bytes, salt: bytes, payload: bytes
-    ) -> bytes:
-        """
-        Encrypts payload using the transfer's public key
-        """
-
     def ethereum_pubkeyhash(self) -> bytes:
         """
         Compute an Ethereum pubkeyhash (aka address) from the HD node.
@@ -104,8 +93,8 @@ class HDNode:
         """
 
 
-# extmod/modtrezorcrypto/modtrezorcrypto-bip32.h
-def from_seed(seed: bytes, curve_name: str) -> HDNode:
+# upymod/modtrezorcrypto/modtrezorcrypto-bip32.h
+def from_seed(seed: AnyBytes, curve_name: str) -> HDNode:
     """
     Construct a BIP0032 HD node from a BIP0039 seed value.
     """

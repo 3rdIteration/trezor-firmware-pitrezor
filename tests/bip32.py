@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -18,11 +18,12 @@ import hashlib
 import hmac
 import struct
 from copy import copy
-from typing import Any, List, Tuple
+from typing import Any
 
-import ecdsa
 from ecdsa.curves import SECP256k1
+from ecdsa.ecdsa import generator_secp256k1
 from ecdsa.ellipticcurve import INFINITY, Point
+from ecdsa.numbertheory import square_root_mod_prime
 from ecdsa.util import number_to_string, string_to_number
 
 from trezorlib import messages, tools
@@ -36,25 +37,23 @@ def point_to_pubkey(point: Point) -> bytes:
     return struct.pack("B", (vk[63] & 1) + 2) + vk[0:32]  # To compressed key
 
 
-def sec_to_public_pair(pubkey: bytes) -> Tuple[int, Any]:
+def sec_to_public_pair(pubkey: bytes) -> tuple[int, Any]:
     """Convert a public key in sec binary format to a public pair."""
     x = string_to_number(pubkey[1:33])
     sec0 = pubkey[:1]
     if sec0 not in (b"\2", b"\3"):
         raise ValueError("Compressed pubkey expected")
 
-    def public_pair_for_x(generator, x: int, is_even: bool) -> Tuple[int, Any]:
+    def public_pair_for_x(generator, x: int, is_even: bool) -> tuple[int, Any]:
         curve = generator.curve()
         p = curve.p()
         alpha = (pow(x, 3, p) + curve.a() * x + curve.b()) % p
-        beta = ecdsa.numbertheory.square_root_mod_prime(alpha, p)
+        beta = square_root_mod_prime(alpha, p)
         if is_even == bool(beta & 1):
             return (x, p - beta)
         return (x, beta)
 
-    return public_pair_for_x(
-        ecdsa.ecdsa.generator_secp256k1, x, is_even=(sec0 == b"\2")
-    )
+    return public_pair_for_x(generator_secp256k1, x, is_even=sec0 == b"\2")
 
 
 def fingerprint(pubkey: bytes) -> int:
@@ -65,7 +64,7 @@ def get_address(public_node: messages.HDNodeType, address_type: int) -> str:
     return tools.public_key_to_bc_address(public_node.public_key, address_type)
 
 
-def public_ckd(public_node: messages.HDNodeType, n: List[int]):
+def public_ckd(public_node: messages.HDNodeType, n: list[int]):
     if not isinstance(n, list):
         raise ValueError("Parameter must be a list")
 
@@ -135,7 +134,7 @@ def deserialize(xpub: str) -> messages.HDNodeType:
         fingerprint=struct.unpack(">I", data[5:9])[0],
         child_num=struct.unpack(">I", data[9:13])[0],
         chain_code=data[13:45],
-        public_key=None,
+        public_key=b"",
     )
 
     key = data[45:-4]

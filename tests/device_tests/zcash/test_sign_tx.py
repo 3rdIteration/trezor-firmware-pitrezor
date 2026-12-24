@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -17,10 +17,11 @@
 import pytest
 
 from trezorlib import btc, messages
-from trezorlib.debuglink import TrezorClientDebugLink as Client
+from trezorlib.debuglink import DebugSession as Session
 from trezorlib.exceptions import TrezorFailure
 from trezorlib.tools import parse_path
 
+from ...common import is_core
 from ..bitcoin.signtx import request_finished, request_input, request_output
 
 B = messages.ButtonRequestType
@@ -52,7 +53,7 @@ BRANCH_ID = 0xC2D6D0B4
 pytestmark = [pytest.mark.altcoin, pytest.mark.zcash]
 
 
-def test_version_group_id_missing(client: Client):
+def test_version_group_id_missing(session: Session):
     inp1 = messages.TxInputType(
         # tmQoJ3PTXgQLaRRZZYT6xk8XtjRbr2kCqwu
         address_n=parse_path("m/44h/1h/0h/0/0"),
@@ -68,7 +69,7 @@ def test_version_group_id_missing(client: Client):
 
     with pytest.raises(TrezorFailure, match="Version group ID must be set."):
         btc.sign_tx(
-            client,
+            session,
             "Zcash Testnet",
             [inp1],
             [out1],
@@ -76,7 +77,7 @@ def test_version_group_id_missing(client: Client):
         )
 
 
-def test_spend_v4_input(client: Client):
+def test_spend_v4_input(session: Session):
     # 4b6cecb81c825180786ebe07b65bcc76078afc5be0f1c64e08d764005012380d is a v4 tx
 
     inp1 = messages.TxInputType(
@@ -94,12 +95,13 @@ def test_spend_v4_input(client: Client):
         script_type=messages.OutputScriptType.PAYTOADDRESS,
     )
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
                 request_output(0),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(0),
                 request_output(0),
@@ -108,7 +110,7 @@ def test_spend_v4_input(client: Client):
         )
 
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Zcash Testnet",
             [inp1],
             [out1],
@@ -124,7 +126,7 @@ def test_spend_v4_input(client: Client):
         )
 
 
-def test_send_to_multisig(client: Client):
+def test_send_to_multisig(session: Session):
     inp1 = messages.TxInputType(
         # tmQoJ3PTXgQLaRRZZYT6xk8XtjRbr2kCqwu
         address_n=parse_path("m/44h/1h/0h/0/8"),
@@ -141,12 +143,13 @@ def test_send_to_multisig(client: Client):
         script_type=messages.OutputScriptType.PAYTOSCRIPTHASH,
     )
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
                 request_output(0),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(0),
                 request_output(0),
@@ -155,7 +158,7 @@ def test_send_to_multisig(client: Client):
         )
 
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Zcash Testnet",
             [inp1],
             [out1],
@@ -171,7 +174,7 @@ def test_send_to_multisig(client: Client):
         )
 
 
-def test_spend_v5_input(client: Client):
+def test_spend_v5_input(session: Session):
     inp1 = messages.TxInputType(
         # tmBMyeJebzkP5naji8XUKqLyL1NDwNkgJFt
         address_n=parse_path("m/44h/1h/0h/0/9"),
@@ -187,12 +190,13 @@ def test_spend_v5_input(client: Client):
         script_type=messages.OutputScriptType.PAYTOADDRESS,
     )
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
                 request_output(0),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(0),
                 request_output(0),
@@ -201,7 +205,7 @@ def test_spend_v5_input(client: Client):
         )
 
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Zcash Testnet",
             [inp1],
             [out1],
@@ -217,7 +221,7 @@ def test_spend_v5_input(client: Client):
         )
 
 
-def test_one_two(client: Client):
+def test_one_two(session: Session):
     inp1 = messages.TxInputType(
         # tmQoJ3PTXgQLaRRZZYT6xk8XtjRbr2kCqwu
         address_n=parse_path("m/44h/1h/0h/0/0"),
@@ -239,12 +243,13 @@ def test_one_two(client: Client):
         script_type=messages.OutputScriptType.PAYTOADDRESS,
     )
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
                 request_output(0),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 request_output(1),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(0),
@@ -255,7 +260,7 @@ def test_one_two(client: Client):
         )
 
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Zcash Testnet",
             [inp1],
             [out1, out2],
@@ -271,8 +276,66 @@ def test_one_two(client: Client):
         )
 
 
-@pytest.mark.skip_t1
-def test_external_presigned(client: Client):
+@pytest.mark.models("core")
+def test_unified_address(session: Session):
+    # identical to the test_one_two
+    # but receiver address is unified with an orchard address
+    inp1 = messages.TxInputType(
+        # tmQoJ3PTXgQLaRRZZYT6xk8XtjRbr2kCqwu
+        address_n=parse_path("m/44h/1h/0h/0/0"),
+        amount=4_134_720,
+        prev_hash=TXHASH_c5309b,
+        prev_index=0,
+    )
+
+    out1 = messages.TxOutputType(
+        # p2pkh: m/44h/1h/0h/0/8 + orchard: m/32h/1h/0h
+        address="utest1xt8k2akcdnncjfz8sfxkm49quc4w627skp3qpggkwp8c8ay3htftjf7tur9kftcw0w4vu4scwfg93ckfag84khy9k40yanl5k0qkanh9cyhddgws786qeqn37rtyf6rx4eflz09zk06",
+        amount=1_000_000,
+        script_type=messages.OutputScriptType.PAYTOADDRESS,
+    )
+
+    out2 = messages.TxOutputType(
+        address_n=parse_path("m/44h/1h/0h/0/0"),
+        amount=4_134_720 - 1_000_000 - 2_000,
+        script_type=messages.OutputScriptType.PAYTOADDRESS,
+    )
+
+    with session.test_ctx as client:
+        client.set_expected_responses(
+            [
+                request_input(0),
+                request_output(0),
+                messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
+                request_output(1),
+                messages.ButtonRequest(code=B.SignTx),
+                request_input(0),
+                request_output(0),
+                request_output(1),
+                request_finished(),
+            ]
+        )
+
+        _, serialized_tx = btc.sign_tx(
+            session,
+            "Zcash Testnet",
+            [inp1],
+            [out1, out2],
+            version=5,
+            version_group_id=VERSION_GROUP_ID,
+            branch_id=BRANCH_ID,
+        )
+
+        # Accepted by network: txid = d8cfa377012ca0b8d856586693b530835bf2fa14add0380e24ec6755bed5b931
+        assert (
+            serialized_tx.hex()
+            == "050000800a27a726b4d0d6c2000000000000000001bf79ce8a0403de4775d3538c670de802af72e8961c8b9174f36b8fa1d69b30c5000000006b483045022100be78eccf801dda4dd33f9d4e04c2aae01022869d1d506d51669204ec269d71a90220394a51838faf40176058cf45fe7032be9c5c942e21aff35d7dbe4b96ab5e0a500121030e669acac1f280d1ddf441cd2ba5e97417bf2689e4bbec86df4f831bf9f7ffd0ffffffff0240420f00000000001976a9141efeae5c937bfc7f095a06aabdb5476a5d6d19db88ac30cd2f00000000001976a914a579388225827d9f2fe9014add644487808c695d88ac000000"
+        )
+
+
+@pytest.mark.models("core")
+def test_external_presigned(session: Session):
     inp1 = messages.TxInputType(
         # tmQoJ3PTXgQLaRRZZYT6xk8XtjRbr2kCqwu
         address_n=parse_path("m/44h/1h/0h/0/0"),
@@ -302,13 +365,14 @@ def test_external_presigned(client: Client):
         script_type=messages.OutputScriptType.PAYTOADDRESS,
     )
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
                 request_input(1),
                 request_output(0),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(1),
                 request_input(0),
@@ -319,7 +383,7 @@ def test_external_presigned(client: Client):
         )
 
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Zcash Testnet",
             [inp1, inp2],
             [out1],
@@ -335,7 +399,7 @@ def test_external_presigned(client: Client):
         )
 
 
-def test_refuse_replacement_tx(client: Client):
+def test_refuse_replacement_tx(session: Session):
     inp1 = messages.TxInputType(
         address_n=parse_path("m/44h/1h/0h/0/4"),
         amount=174998,
@@ -373,7 +437,7 @@ def test_refuse_replacement_tx(client: Client):
         TrezorFailure, match="Replacement transactions are not supported."
     ):
         btc.sign_tx(
-            client,
+            session,
             "Zcash Testnet",
             [inp1],
             [out1, out2],
@@ -383,12 +447,12 @@ def test_refuse_replacement_tx(client: Client):
         )
 
 
-def test_spend_multisig(client: Client):
+def test_spend_multisig(session: Session):
     # Cloned from tests/device_tests/bitcoin/test_multisig.py::test_2_of_3
 
     nodes = [
         btc.get_public_node(
-            client, parse_path(f"m/48h/1h/{index}h/0h"), coin_name="Zcash Testnet"
+            session, parse_path(f"m/48h/1h/{index}h/0h"), coin_name="Zcash Testnet"
         ).node
         for index in range(1, 4)
     ]
@@ -418,16 +482,17 @@ def test_spend_multisig(client: Client):
         request_input(0),
         request_output(0),
         messages.ButtonRequest(code=B.ConfirmOutput),
+        (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
         messages.ButtonRequest(code=B.SignTx),
         request_input(0),
         request_output(0),
         request_finished(),
     ]
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(expected_responses)
         signatures1, _ = btc.sign_tx(
-            client,
+            session,
             "Zcash Testnet",
             [inp1],
             [out1],
@@ -464,10 +529,10 @@ def test_spend_multisig(client: Client):
         multisig=multisig,
     )
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(expected_responses)
         signatures2, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Zcash Testnet",
             [inp3],
             [out1],

@@ -2,7 +2,7 @@
 
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -16,9 +16,11 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from __future__ import annotations
+
 import decimal
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import click
 import requests
@@ -48,7 +50,7 @@ def prompt(*args: Any, **kwargs: Any):
     return click.prompt(*args, err=True, **kwargs)
 
 
-def _default_script_type(address_n: Optional[List[int]], script_types: Any) -> str:
+def _default_script_type(address_n: list[int] | None, script_types: Any) -> str:
     script_type = "address"
 
     if address_n is None:
@@ -62,24 +64,27 @@ def _default_script_type(address_n: Optional[List[int]], script_types: Any) -> s
     # return script_types[script_type]
 
 
-def parse_vin(s: str) -> Tuple[bytes, int]:
+def parse_vin(s: str) -> tuple[bytes, int]:
     txid, vout = s.split(":")
     return bytes.fromhex(txid), int(vout)
 
 
 def _get_inputs_interactive(
     blockbook_url: str,
-) -> Tuple[List[messages.TxInputType], Dict[str, messages.TransactionType]]:
-    inputs: List[messages.TxInputType] = []
-    txes: Dict[str, messages.TransactionType] = {}
+) -> tuple[list[messages.TxInputType], dict[str, messages.TransactionType]]:
+    inputs: list[messages.TxInputType] = []
+    txes: dict[str, messages.TransactionType] = {}
     while True:
         echo()
         prev = prompt(
-            "Previous output to spend (txid:vout)", type=parse_vin, default=""
+            "Previous output to spend (txid:vout / empty string to skip)", default=""
         )
         if not prev:
             break
-        prev_hash, prev_index = prev
+        try:
+            prev_hash, prev_index = parse_vin(prev)
+        except Exception:
+            continue
 
         txhash = prev_hash.hex()
         tx_url = blockbook_url + txhash
@@ -136,21 +141,25 @@ def _get_inputs_interactive(
     return inputs, txes
 
 
-def _get_outputs_interactive() -> List[messages.TxOutputType]:
-    outputs: List[messages.TxOutputType] = []
+def _get_outputs_interactive() -> list[messages.TxOutputType]:
+    outputs: list[messages.TxOutputType] = []
     while True:
         echo()
-        address = prompt("Output address (for non-change output)", default="")
+        address = prompt("Output address for non-change output", default="")
         if address:
             address_n = None
             script_type = messages.OutputScriptType.PAYTOADDRESS
         else:
             address = None
             address_n = prompt(
-                "BIP-32 path (for change output)", type=tools.parse_path, default=""
+                "BIP-32 path for change output (empty string to skip)", default=""
             )
             if not address_n:
                 break
+            try:
+                address_n = tools.parse_path(address_n)
+            except Exception:
+                continue
             script_type = prompt(
                 "Output type",
                 type=ChoiceType(OUTPUT_SCRIPTS),

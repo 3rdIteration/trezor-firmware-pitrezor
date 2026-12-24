@@ -1,86 +1,93 @@
 import utime
 from typing import Any, NoReturn
 
-import storage.cache
-import storage.sd_salt
-from trezor import config, wire
+from storage.cache_common import APP_COMMON_REQUEST_PIN_LAST_UNLOCK
+from trezor import TR, config, utils, wire
+from trezor.ui.layouts import show_error_and_raise
+from trezor.wire import context
 
-from .sdcard import SdCardUnavailable, request_sd_salt
 
+async def _request_sd_salt(
+    raise_cancelled_on_unavailable: bool = False,
+) -> bytearray | None:
+    """Helper to get SD salt in a general manner, working for all models.
 
-def can_lock_device() -> bool:
-    """Return True if the device has a PIN set or SD-protect enabled."""
-    return config.has_pin() or storage.sd_salt.is_enabled()
+    Is model-specific, because some models (like TR/T2B1) do not even
+    have SD card support (and we do not want to include SD-card connected code).
+    """
+    if not utils.USE_SD_CARD:
+        return None
+    else:
+        from .sdcard import SdCardUnavailable, request_sd_salt
+
+        try:
+            return await request_sd_salt()
+        except SdCardUnavailable:
+            if raise_cancelled_on_unavailable:
+                raise wire.PinCancelled("SD salt is unavailable")
+            else:
+                raise
 
 
 async def request_pin(
-    ctx: wire.GenericContext,
-    prompt: str = "Enter your PIN",
+    prompt: str,
     attempts_remaining: int | None = None,
     allow_cancel: bool = True,
 ) -> str:
     from trezor.ui.layouts import request_pin_on_device
 
-    return await request_pin_on_device(ctx, prompt, attempts_remaining, allow_cancel)
+    return await request_pin_on_device(prompt, attempts_remaining, allow_cancel)
 
 
-async def request_pin_confirm(ctx: wire.Context, *args: Any, **kwargs: Any) -> str:
+async def request_pin_confirm(*args: Any, **kwargs: Any) -> str:
+    from trezor.ui.layouts import confirm_reenter_pin, pin_mismatch_popup
+
     while True:
-        pin1 = await request_pin(ctx, "Enter new PIN", *args, **kwargs)
-        pin2 = await request_pin(ctx, "Re-enter new PIN", *args, **kwargs)
+        pin1 = await request_pin(TR.pin__enter_new, *args, **kwargs)
+        await confirm_reenter_pin()
+        pin2 = await request_pin(TR.pin__reenter_new, *args, **kwargs)
         if pin1 == pin2:
             return pin1
-        await pin_mismatch()
-
-
-async def pin_mismatch() -> None:
-    from trezor.ui.layouts import show_popup
-
-    await show_popup(
-        title="PIN mismatch",
-        description="The PINs you entered\ndo not match.\n\nPlease try again.",
-    )
+        await pin_mismatch_popup()
 
 
 async def request_pin_and_sd_salt(
-    ctx: wire.Context, prompt: str = "Enter your PIN", allow_cancel: bool = True
+    prompt: str, allow_cancel: bool = True
 ) -> tuple[str, bytearray | None]:
     if config.has_pin():
-        pin = await request_pin(ctx, prompt, config.get_pin_rem(), allow_cancel)
+        pin = await request_pin(prompt, config.get_pin_rem(), allow_cancel)
         config.ensure_not_wipe_code(pin)
     else:
         pin = ""
 
-    salt = await request_sd_salt(ctx)
+    salt = await _request_sd_salt()
 
     return pin, salt
 
 
 def _set_last_unlock_time() -> None:
     now = utime.ticks_ms()
-    storage.cache.set(
-        storage.cache.APP_COMMON_REQUEST_PIN_LAST_UNLOCK, now.to_bytes(4, "big")
-    )
-
-
-def _get_last_unlock_time() -> int:
-    return int.from_bytes(
-        storage.cache.get(storage.cache.APP_COMMON_REQUEST_PIN_LAST_UNLOCK, b""), "big"
-    )
+    context.cache_set_int(APP_COMMON_REQUEST_PIN_LAST_UNLOCK, now)
 
 
 async def verify_user_pin(
-    ctx: wire.GenericContext = wire.DUMMY_CONTEXT,
-    prompt: str = "Enter your PIN",
+    prompt: str | None = None,
     allow_cancel: bool = True,
     retry: bool = True,
     cache_time_ms: int = 0,
 ) -> None:
-    last_unlock = _get_last_unlock_time()
+    if prompt is None:
+        prompt = TR.pin__enter
+
+    # _get_last_unlock_time
+    last_unlock = int.from_bytes(
+        context.cache_get(APP_COMMON_REQUEST_PIN_LAST_UNLOCK, b""), "big"
+    )
+
     if (
         cache_time_ms
         and last_unlock
-        and utime.ticks_ms() - last_unlock <= cache_time_ms
+        and utime.ticks_diff(utime.ticks_ms(), last_unlock) <= cache_time_ms
         and config.is_unlocked()
     ):
         return
@@ -88,17 +95,12 @@ async def verify_user_pin(
     if config.has_pin():
         from trezor.ui.layouts import request_pin_on_device
 
-        pin = await request_pin_on_device(
-            ctx, prompt, config.get_pin_rem(), allow_cancel
-        )
+        pin = await request_pin_on_device(prompt, config.get_pin_rem(), allow_cancel)
         config.ensure_not_wipe_code(pin)
     else:
         pin = ""
 
-    try:
-        salt = await request_sd_salt(ctx)
-    except SdCardUnavailable:
-        raise wire.PinCancelled("SD salt is unavailable")
+    salt = await _request_sd_salt(raise_cancelled_on_unavailable=True)
     if config.unlock(pin, salt):
         _set_last_unlock_time()
         return
@@ -106,8 +108,8 @@ async def verify_user_pin(
         raise RuntimeError
 
     while retry:
-        pin = await request_pin_on_device(  # type: ignore ["request_pin_on_device" is possibly unbound]
-            ctx, "Wrong PIN, enter again", config.get_pin_rem(), allow_cancel
+        pin = await request_pin_on_device(
+            TR.pin__enter, config.get_pin_rem(), allow_cancel, wrong_pin=True
         )
         if config.unlock(pin, salt):
             _set_last_unlock_time()
@@ -116,29 +118,21 @@ async def verify_user_pin(
     raise wire.PinInvalid
 
 
-async def error_pin_invalid(ctx: wire.Context) -> NoReturn:
-    from trezor.ui.layouts import show_error_and_raise
-
+async def error_pin_invalid() -> NoReturn:
     await show_error_and_raise(
-        ctx,
         "warning_wrong_pin",
-        header="Wrong PIN",
-        content="The PIN you entered is invalid.",
-        red=True,
+        TR.pin__entered_not_valid,
+        TR.pin__wrong_pin,  # header
         exc=wire.PinInvalid,
     )
-    assert False
+    raise RuntimeError  # should be unreachable
 
 
-async def error_pin_matches_wipe_code(ctx: wire.Context) -> NoReturn:
-    from trezor.ui.layouts import show_error_and_raise
-
+async def error_pin_matches_wipe_code() -> NoReturn:
     await show_error_and_raise(
-        ctx,
         "warning_invalid_new_pin",
-        header="Invalid PIN",
-        content="The new PIN must be different from your\nwipe code.",
-        red=True,
+        TR.pin__diff_from_wipe_code,
+        TR.pin__invalid_pin,  # header
         exc=wire.PinInvalid,
     )
-    assert False
+    raise RuntimeError  # should be unreachable

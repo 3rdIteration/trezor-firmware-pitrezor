@@ -3,39 +3,114 @@ import sys
 from trezorutils import (  # noqa: F401
     BITCOIN_ONLY,
     EMULATOR,
+    HOMESCREEN_MAXSIZE,
+    INTERNAL_MODEL,
     MODEL,
-    SCM_REVISION,
-    VERSION_MAJOR,
-    VERSION_MINOR,
-    VERSION_PATCH,
+    MODEL_FULL_NAME,
+    MODEL_USB_MANUFACTURER,
+    MODEL_USB_PRODUCT,
+    NOTIFY_BOOT,
+    NOTIFY_DISCONNECT,
+    NOTIFY_LOCK,
+    NOTIFY_PIN_CHANGE,
+    NOTIFY_SETTING_CHANGE,
+    NOTIFY_SOFTLOCK,
+    NOTIFY_SOFTUNLOCK,
+    NOTIFY_UNLOCK,
+    NOTIFY_UNPAIR,
+    NOTIFY_WIPE,
+    SCM_REVISION_XOR2,
+    UI_LAYOUT,
+    USE_AES_GCM,
+    USE_APP_LOADING,
+    USE_BACKLIGHT,
+    USE_BLE,
+    USE_BUTTON,
+    USE_DBG_CONSOLE,
+    USE_HAPTIC,
+    USE_K1N1,
+    USE_MCU_ATTESTATION,
+    USE_MINISCRIPT,
+    USE_NFC,
+    USE_NRF,
+    USE_OPTIGA,
+    USE_POWER_MANAGER,
+    USE_RGB_LED,
+    USE_SD_CARD,
+    USE_SERIAL_NUMBER,
+    USE_TELEMETRY,
+    USE_THP,
+    USE_TOUCH,
+    USE_TOUCH_WAKEUP,
+    USE_TROPIC,
+    USE_WARD,
+    VERSION,
+    bootloader_locked,
+    check_firmware_header,
     consteq,
     firmware_hash,
     firmware_vendor,
+    get_scm_revision,
     halt,
     memcpy,
+    memzero,
+    notify_send,
+    presize_module,
+    reboot,
+    reboot_and_upgrade,
     reboot_to_bootloader,
+    sd_hotswap_enabled,
+    unit_btconly,
+    unit_color,
+    unit_packaging,
+    unit_production_date,
+    zero_unused_stack,
 )
+
+if USE_TELEMETRY:
+    from trezorutils import telemetry_get  # noqa: F401
+
+if USE_NRF:
+    from trezorutils import nrf_get_version  # noqa: F401
+
+if USE_DBG_CONSOLE:
+    from trezorutils import set_log_filter  # noqa: F401
+
+if USE_SERIAL_NUMBER:
+    from trezorutils import serial_number  # noqa: F401
+
 from typing import TYPE_CHECKING
 
-DISABLE_ANIMATION = 0
-
 if __debug__:
-    if EMULATOR:
-        import uos
+    from trezorutils import (  # noqa: F401
+        LOG_STACK_USAGE,
+        check_heap_fragmentation,
+        clear_gc_info,
+        get_gc_info,
+        update_gc_info,
+    )
 
-        DISABLE_ANIMATION = int(uos.getenv("TREZOR_DISABLE_ANIMATION") or "0")
-        LOG_MEMORY = int(uos.getenv("TREZOR_LOG_MEMORY") or "0")
+    if LOG_STACK_USAGE:
+        from trezorutils import estimate_unused_stack  # noqa: F401
+
+    if EMULATOR:
+        import os
+
+        DISABLE_ANIMATION = os.getenv("TREZOR_DISABLE_ANIMATION") == "1"
+        LOG_MEMORY = os.getenv("TREZOR_LOG_MEMORY") == "1"
     else:
+        from trezorutils import DISABLE_ANIMATION
+
         LOG_MEMORY = 0
 
+else:
+    DISABLE_ANIMATION = False
+    LOG_STACK_USAGE = False
+
 if TYPE_CHECKING:
-    from typing import (
-        Any,
-        Iterator,
-        Protocol,
-        TypeVar,
-        Sequence,
-    )
+    from buffer_types import AnyBuffer, AnyBytes
+    from collections.abc import Iterator, Sequence
+    from typing import Any, Protocol, TypeVar
 
     from trezor.protobuf import MessageType
 
@@ -45,10 +120,8 @@ def unimport_begin() -> set[str]:
 
 
 def unimport_end(mods: set[str], collect: bool = True) -> None:
-    # static check that the size of sys.modules never grows above value of
-    # MICROPY_LOADED_MODULES_DICT_SIZE, so that the sys.modules dict is never
-    # reallocated at run-time
-    assert len(sys.modules) <= 160, "Please bump preallocated size in mpconfigport.h"
+    if __debug__:
+        check_heap_fragmentation()
 
     for mod in sys.modules:  # pylint: disable=consider-using-dict-items
         if mod not in mods:
@@ -74,33 +147,33 @@ def unimport_end(mods: set[str], collect: bool = True) -> None:
 class unimport:
     def __init__(self) -> None:
         self.mods: set[str] | None = None
+        if __debug__:
+            clear_gc_info()
 
     def __enter__(self) -> None:
         self.mods = unimport_begin()
 
-    def __exit__(self, _exc_type: Any, _exc_value: Any, _tb: Any) -> None:
+    def __exit__(self, exc_type: Any, _exc_value: Any, _tb: Any) -> None:
         assert self.mods is not None
         unimport_end(self.mods, collect=False)
         self.mods.clear()
         self.mods = None
         gc.collect()
 
-
-def presize_module(modname: str, size: int) -> None:
-    """Ensure the module's dict is preallocated to an expected size.
-
-    This is used in modules like `trezor`, whose dict size depends not only on the
-    symbols defined in the file itself, but also on the number of submodules that will
-    be inserted into the module's namespace.
-    """
-    module = sys.modules[modname]
-    for i in range(size):
-        setattr(module, f"___PRESIZE_MODULE_{i}", None)
-    for i in range(size):
-        delattr(module, f"___PRESIZE_MODULE_{i}")
+        # If an exception is being handled here, `update_gc_info()` internal assertion
+        #  will fail (since the exception survives `gc.collect()` call above).
+        # So we prefer to skip the check, in order to preserve the exception.
+        if __debug__ and exc_type is None:
+            update_gc_info()
 
 
 if __debug__:
+    try:
+        from trezorutils import enable_oom_dump
+
+        enable_oom_dump()
+    except ImportError:
+        pass
 
     def mem_dump(filename: str) -> None:
         from micropython import mem_info
@@ -135,37 +208,55 @@ def chunks(items: Chunkable, size: int) -> Iterator[Chunkable]:
         yield items[i : i + size]
 
 
-def chunks_intersperse(items: str, size: int, sep: str = "\n") -> Iterator[str]:
-    first = True
-    for i in range(0, len(items), size):
-        if not first:
-            yield sep
-        else:
-            first = False
-        yield items[i : i + size]
-
-
 if TYPE_CHECKING:
 
     class HashContext(Protocol):
-        def update(self, __buf: bytes) -> None:
-            ...
+        def update(self, __buf: AnyBytes) -> None: ...
 
-        def digest(self) -> bytes:
-            ...
+        def digest(self) -> bytes: ...
 
     class HashContextInitable(HashContext, Protocol):
         def __init__(  # pylint: disable=super-init-not-called
-            self, __data: bytes | None = None
-        ) -> None:
-            ...
+            self, __data: AnyBytes | None = None
+        ) -> None: ...
 
     class Writer(Protocol):
-        def append(self, __b: int) -> None:
-            ...
+        def append(self, __b: int) -> None: ...
 
-        def extend(self, __buf: bytes) -> None:
-            ...
+        def extend(self, __buf: AnyBytes) -> None: ...
+
+
+if False:  # noqa
+
+    class DebugHashContextWrapper:
+        """
+        Use this wrapper to debug hashing operations. When digest() is called,
+        it will log all of the data that was provided to update().
+
+        Example usage:
+        self.h_prevouts = HashWriter(DebugHashContextWrapper(sha256()))
+        """
+
+        def __init__(self, ctx: HashContext) -> None:
+            self.ctx = ctx
+            self.data = ""
+
+        def update(self, data: bytes) -> None:
+            self.ctx.update(data)
+            self.data += data.hex() + " "
+
+        def digest(self) -> bytes:
+            from trezor import log
+
+            digest = self.ctx.digest()
+            log.debug(
+                __name__,
+                "%s hash: %s, data: %s",
+                self.ctx.__class__.__name__,
+                digest.hex(),
+                self.data,
+            )
+            return digest
 
 
 class HashWriter:
@@ -177,54 +268,20 @@ class HashWriter:
         self.buf[0] = b
         self.ctx.update(self.buf)
 
-    def extend(self, buf: bytes) -> None:
-        self.ctx.update(buf)
+    def extend(self, __buf: AnyBytes) -> None:
+        self.ctx.update(__buf)
 
-    def write(self, buf: bytes) -> None:  # alias for extend()
-        self.ctx.update(buf)
+    def write(self, __buf: AnyBytes) -> None:  # alias for extend()
+        self.ctx.update(__buf)
 
     def get_digest(self) -> bytes:
         return self.ctx.digest()
 
 
-if TYPE_CHECKING:
-    BufferType = bytearray | memoryview
-
-
-class BufferWriter:
-    """Seekable and writeable view into a buffer."""
-
-    def __init__(self, buffer: BufferType) -> None:
-        self.buffer = buffer
-        self.offset = 0
-
-    def seek(self, offset: int) -> None:
-        """Set current offset to `offset`.
-
-        If negative, set to zero. If longer than the buffer, set to end of buffer.
-        """
-        offset = min(offset, len(self.buffer))
-        offset = max(offset, 0)
-        self.offset = offset
-
-    def write(self, src: bytes) -> int:
-        """Write exactly `len(src)` bytes into buffer, or raise EOFError.
-
-        Returns number of bytes written.
-        """
-        buffer = self.buffer
-        offset = self.offset
-        if len(src) > len(buffer) - offset:
-            raise EOFError
-        nwrite = memcpy(buffer, offset, src, 0)
-        self.offset += nwrite
-        return nwrite
-
-
 class BufferReader:
     """Seekable and readable view into a buffer."""
 
-    def __init__(self, buffer: bytes | memoryview) -> None:
+    def __init__(self, buffer: AnyBytes) -> None:
         if isinstance(buffer, memoryview):
             self.buffer = buffer
         else:
@@ -240,7 +297,7 @@ class BufferReader:
         offset = max(offset, 0)
         self.offset = offset
 
-    def readinto(self, dst: BufferType) -> int:
+    def readinto(self, dst: AnyBuffer) -> int:
         """Read exactly `len(dst)` bytes into `dst`, or raise EOFError.
 
         Returns number of bytes read.
@@ -300,14 +357,14 @@ class BufferReader:
         return byte
 
 
-def obj_eq(self: Any, __o: Any) -> bool:
+def obj_eq(__self: Any, __o: Any) -> bool:
     """
     Compares object contents.
     """
-    if self.__class__ is not __o.__class__:
+    if __self.__class__ is not __o.__class__:
         return False
-    assert not hasattr(self, "__slots__")
-    return self.__dict__ == __o.__dict__
+    assert not hasattr(__self, "__slots__")
+    return __self.__dict__ == __o.__dict__
 
 
 def obj_repr(self: Any) -> str:
@@ -351,21 +408,30 @@ def empty_bytearray(preallocate: int) -> bytearray:
     return b
 
 
+def hexlify_if_bytes(data: str | bytes | bytearray | memoryview) -> str:
+    if isinstance(data, str):
+        return data
+    elif isinstance(data, (bytes, bytearray, memoryview)):
+        return data.hex()
+    else:
+        raise TypeError("Expected str, bytes, bytearray, or memoryview")
+
+
 if __debug__:
 
     def dump_protobuf_lines(msg: MessageType, line_start: str = "") -> Iterator[str]:
-        msg_dict = msg.__dict__
+        msg_dict = {k: v for k, v in msg.__dict__.items() if v is not None and v != []}
         if not msg_dict:
             yield line_start + msg.MESSAGE_NAME + " {}"
             return
 
         yield line_start + msg.MESSAGE_NAME + " {"
         for key, val in msg_dict.items():
-            if type(val) == type(msg):
+            if type(val) is type(msg):
                 sublines = dump_protobuf_lines(val, line_start=key + ": ")
                 for subline in sublines:
                     yield "    " + subline
-            elif val and isinstance(val, list) and type(val[0]) == type(msg):
+            elif val and isinstance(val, list) and type(val[0]) is type(msg):
                 # non-empty list of protobuf messages
                 yield f"    {key}: ["
                 for subval in val:

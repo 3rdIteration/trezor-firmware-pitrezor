@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2020 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -17,10 +17,11 @@
 import pytest
 
 from trezorlib import btc, messages
-from trezorlib.debuglink import TrezorClientDebugLink as Client
+from trezorlib.debuglink import DebugSession as Session
 from trezorlib.exceptions import TrezorFailure
 from trezorlib.tools import parse_path
 
+from ...common import is_core
 from ...tx_cache import TxCache
 from .signtx import (
     request_finished,
@@ -89,7 +90,7 @@ TXHASH_8e4af7 = bytes.fromhex(
 )
 
 
-def test_p2pkh_fee_bump(client: Client):
+def test_p2pkh_fee_bump(session: Session):
     inp1 = messages.TxInputType(
         address_n=parse_path("m/44h/0h/0h/0/4"),
         amount=174_998,
@@ -115,9 +116,7 @@ def test_p2pkh_fee_bump(client: Client):
         orig_index=1,
     )
 
-    tt = client.features.model == "T"
-
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
@@ -133,7 +132,7 @@ def test_p2pkh_fee_bump(client: Client):
                 request_meta(TXHASH_beafc7),
                 request_input(0, TXHASH_beafc7),
                 request_output(0, TXHASH_beafc7),
-                (tt, request_orig_input(0, TXHASH_50f6f1)),
+                (is_core(session), request_orig_input(0, TXHASH_50f6f1)),
                 request_orig_input(0, TXHASH_50f6f1),
                 request_orig_output(0, TXHASH_50f6f1),
                 request_orig_output(1, TXHASH_50f6f1),
@@ -146,7 +145,7 @@ def test_p2pkh_fee_bump(client: Client):
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Bitcoin",
             [inp1],
             [out1, out2],
@@ -160,7 +159,7 @@ def test_p2pkh_fee_bump(client: Client):
     )
 
 
-def test_p2wpkh_op_return_fee_bump(client: Client):
+def test_p2wpkh_op_return_fee_bump(session: Session):
     # Original input.
     inp1 = messages.TxInputType(
         address_n=parse_path("m/84h/1h/1h/0/14"),
@@ -191,9 +190,9 @@ def test_p2wpkh_op_return_fee_bump(client: Client):
         orig_index=1,
     )
 
-    with client:
+    with session.test_ctx:
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Testnet",
             [inp1],
             [out1, out2],
@@ -208,7 +207,7 @@ def test_p2wpkh_op_return_fee_bump(client: Client):
 
 
 # txid 48bc29fc42a64b43d043b0b7b99b21aa39654234754608f791c60bcbd91a8e92
-def test_p2tr_fee_bump(client: Client):
+def test_p2tr_fee_bump(session: Session):
     inp1 = messages.TxInputType(
         # tb1p8tvmvsvhsee73rhym86wt435qrqm92psfsyhy6a3n5gw455znnpqm8wald
         address_n=parse_path("m/86h/1h/0h/0/1"),
@@ -244,7 +243,7 @@ def test_p2tr_fee_bump(client: Client):
         orig_index=1,
         script_type=messages.OutputScriptType.PAYTOTAPROOT,
     )
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
@@ -270,7 +269,7 @@ def test_p2tr_fee_bump(client: Client):
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client, "Testnet", [inp1, inp2], [out1, out2], prev_txes=TX_CACHE_TESTNET
+            session, "Testnet", [inp1, inp2], [out1, out2], prev_txes=TX_CACHE_TESTNET
         )
 
     # Transaction does not exist on the blockchain, not using assert_tx_matches()
@@ -282,7 +281,7 @@ def test_p2tr_fee_bump(client: Client):
     )
 
 
-def test_p2wpkh_finalize(client: Client):
+def test_p2wpkh_finalize(session: Session):
     # Original input with disabled RBF opt-in, i.e. we finalize the transaction.
     inp1 = messages.TxInputType(
         address_n=parse_path("m/84h/1h/0h/0/2"),
@@ -313,7 +312,7 @@ def test_p2wpkh_finalize(client: Client):
         orig_index=1,
     )
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
@@ -340,7 +339,7 @@ def test_p2wpkh_finalize(client: Client):
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Testnet",
             [inp1],
             [out1, out2],
@@ -355,54 +354,59 @@ def test_p2wpkh_finalize(client: Client):
     )
 
 
-@pytest.mark.skip_t1
+@pytest.mark.models("core")
 @pytest.mark.parametrize(
     "out1_amount, out2_amount, copayer_witness, fee_confirm, expected_tx",
     (
-        (
+        pytest.param(
             # Scenario 1: No fee bump by sender or receiver.
             10000 + 19899859,  # out1: Receiver does not contribute to fee.
             100000 - 10000 - 141,  # out2: Original change.
             "02483045022100eb74abb36f317d707c36d6fe1f4f73192d54417b9d5cd274e0077590833aad0a02206cf26621706aaf232c48a139910de71f7dbf17f3fb6af52a7222d19d88041e8b012102d587bc96e0ceab05f27401d66dc3e596ba02f2c0d7b018b5f80eebfaeb011012",
             False,
             "010000000001026bb504f52d634e67966da4c0c3f930634a3bda329881b58aa16e855941b2b5e400000000005a2417009e506939e23ad82a559f2c5e812d13788644e1e0017afd5c40383ab01e87f9700100000000ffffffff02e3cc2f0100000000160014fb7e49f4017dc951615dea221b66626189aa43b9035f0100000000001600141d03a4d2167961b853d6cadfeab08e4937c5dfe802483045022100fd695bb0b5d07f0578ba56cb385b7662b98a1eb7d61ac25eaa565376ebd042de02201dc5209206d5d4c1bb79f9278a330767bf73afa774cd6a8331068d430bc95e50012103adc58245cf28406af0ef5cc24b8afba7f1be6c72f279b642d85c48798685f86202483045022100eb74abb36f317d707c36d6fe1f4f73192d54417b9d5cd274e0077590833aad0a02206cf26621706aaf232c48a139910de71f7dbf17f3fb6af52a7222d19d88041e8b012102d587bc96e0ceab05f27401d66dc3e596ba02f2c0d7b018b5f80eebfaeb0110125a241700",
+            id="no_fee_bump",
         ),
-        (
+        pytest.param(
             # Scenario 2: Sender fee bump only.
             10000 + 19899859,  # out1: Receiver does not contribute to fee.
             100000 - 10000 - 200,  # out2: Sender bumps fee from 141 to 200.
             "02483045022100af3a874c966ee595321e8699e7157f0b21f2542ddcdcafd06a9c2b4fd75e998b02206daecf235b5eb3c9dac088c904774cc0a61ac601c840efc5cbe00f99e1979a09012102d587bc96e0ceab05f27401d66dc3e596ba02f2c0d7b018b5f80eebfaeb011012",
             True,
             "010000000001026bb504f52d634e67966da4c0c3f930634a3bda329881b58aa16e855941b2b5e400000000005a2417009e506939e23ad82a559f2c5e812d13788644e1e0017afd5c40383ab01e87f9700100000000ffffffff02e3cc2f0100000000160014fb7e49f4017dc951615dea221b66626189aa43b9c85e0100000000001600141d03a4d2167961b853d6cadfeab08e4937c5dfe8024730440220524e0f020a4ed910fa8e654feca8a2d54962e9691b2e1be9648685fbe84d900402203971dbba53400ed93d69dc5811cc0c7b3d368ffa9ba92c746fda8925bd5f556f012103adc58245cf28406af0ef5cc24b8afba7f1be6c72f279b642d85c48798685f86202483045022100af3a874c966ee595321e8699e7157f0b21f2542ddcdcafd06a9c2b4fd75e998b02206daecf235b5eb3c9dac088c904774cc0a61ac601c840efc5cbe00f99e1979a09012102d587bc96e0ceab05f27401d66dc3e596ba02f2c0d7b018b5f80eebfaeb0110125a241700",
+            id="sender_fee_bump",
         ),
-        (
+        pytest.param(
             # Scenario 3: Receiver fee bump.
             10000 + 19899859 - 59,  # out1: Receiver contributes 59 to fee.
             100000 - 10000 - 141,  # out2: Sender does not bump fee.
             "0248304502210097a42b35d3d16fa169667cd85a007eaf6b674495634b120d9fb62d72a0df872402203d0cdf746fd7a668276f93f660a9d052bc8a5d7cd8fea36073de38da463ece85012102d587bc96e0ceab05f27401d66dc3e596ba02f2c0d7b018b5f80eebfaeb011012",
             False,
             "010000000001026bb504f52d634e67966da4c0c3f930634a3bda329881b58aa16e855941b2b5e400000000005a2417009e506939e23ad82a559f2c5e812d13788644e1e0017afd5c40383ab01e87f9700100000000ffffffff02a8cc2f0100000000160014fb7e49f4017dc951615dea221b66626189aa43b9035f0100000000001600141d03a4d2167961b853d6cadfeab08e4937c5dfe802473044022002bdb052c49648cd7a9488080c5489f89cff52b752acfcabf6e130d2e9f9fe3902202433f50b8b2a0cc4d463c44c0f24812e0b7f2f5c8f2ec67137694a934335b60f012103adc58245cf28406af0ef5cc24b8afba7f1be6c72f279b642d85c48798685f8620248304502210097a42b35d3d16fa169667cd85a007eaf6b674495634b120d9fb62d72a0df872402203d0cdf746fd7a668276f93f660a9d052bc8a5d7cd8fea36073de38da463ece85012102d587bc96e0ceab05f27401d66dc3e596ba02f2c0d7b018b5f80eebfaeb0110125a241700",
+            id="receiver_fee_bump",
         ),
-        (
+        pytest.param(
             # Scenario 4: Receiver pays entire fee.
             10000 + 19899859 - 141,  # out1: Receiver pays entire original fee of 141.
             100000 - 10000,  # out2: Sender pays no fee.
             "024730440220753f53049ca43d55f65633d3f1a8fe0464f24f780070db27474fd48d161b958302204a08e2956ac9bf1bdc762eb19f77cab5aa22ab24e058f31b8db2b878c875be74012102d587bc96e0ceab05f27401d66dc3e596ba02f2c0d7b018b5f80eebfaeb011012",
             False,
             "010000000001026bb504f52d634e67966da4c0c3f930634a3bda329881b58aa16e855941b2b5e400000000005a2417009e506939e23ad82a559f2c5e812d13788644e1e0017afd5c40383ab01e87f9700100000000ffffffff0256cc2f0100000000160014fb7e49f4017dc951615dea221b66626189aa43b9905f0100000000001600141d03a4d2167961b853d6cadfeab08e4937c5dfe802483045022100e7f8b2d226cf98ab342c99d1bd51728661c8a81c94b0e198ea423c3cf704c29402203f522364bd1e4221bd5aa2db2364f1618b67fcddf54a838d8994b9f51f0c1c0c012103adc58245cf28406af0ef5cc24b8afba7f1be6c72f279b642d85c48798685f862024730440220753f53049ca43d55f65633d3f1a8fe0464f24f780070db27474fd48d161b958302204a08e2956ac9bf1bdc762eb19f77cab5aa22ab24e058f31b8db2b878c875be74012102d587bc96e0ceab05f27401d66dc3e596ba02f2c0d7b018b5f80eebfaeb0110125a241700",
+            id="receiver_pays_fee",
         ),
-        (
+        pytest.param(
             # Scenario 5: Receiver bumps and pays entire fee.
             10000 + 19899859 - 200,  # out1: Receiver bumps fee from 141 to 200.
             100000 - 10000,  # out2: Sender pays no fee.
             "02483045022100aa1b91fb25cc9a0ace45db3dfae5d0beffdda4b76ccd4f362b460729efdf78b502206ed6de7fb6cdacdddd90f184416a46ea692f4a656a26702665bf2db1ef080a03012102d587bc96e0ceab05f27401d66dc3e596ba02f2c0d7b018b5f80eebfaeb011012",
             False,
             "010000000001026bb504f52d634e67966da4c0c3f930634a3bda329881b58aa16e855941b2b5e400000000005a2417009e506939e23ad82a559f2c5e812d13788644e1e0017afd5c40383ab01e87f9700100000000ffffffff021bcc2f0100000000160014fb7e49f4017dc951615dea221b66626189aa43b9905f0100000000001600141d03a4d2167961b853d6cadfeab08e4937c5dfe802473044022075c504c90351394d0d019bc5022f860ecb33c0fcbf3b448b97d03169d1605427022007f0330591652a9a4a36417dc1477c8242abcc5110b312dfffc04df06901979c012103adc58245cf28406af0ef5cc24b8afba7f1be6c72f279b642d85c48798685f86202483045022100aa1b91fb25cc9a0ace45db3dfae5d0beffdda4b76ccd4f362b460729efdf78b502206ed6de7fb6cdacdddd90f184416a46ea692f4a656a26702665bf2db1ef080a03012102d587bc96e0ceab05f27401d66dc3e596ba02f2c0d7b018b5f80eebfaeb0110125a241700",
+            id="receiver_bumps_and_pays_fee",
         ),
     ),
 )
 def test_p2wpkh_payjoin(
-    client, out1_amount, out2_amount, copayer_witness, fee_confirm, expected_tx
+    session, out1_amount, out2_amount, copayer_witness, fee_confirm, expected_tx
 ):
     # Original input.
     inp1 = messages.TxInputType(
@@ -445,7 +449,7 @@ def test_p2wpkh_payjoin(
         orig_index=1,
     )
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
@@ -479,7 +483,7 @@ def test_p2wpkh_payjoin(
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Testnet",
             [inp1, inp2],
             [out1, out2],
@@ -490,7 +494,7 @@ def test_p2wpkh_payjoin(
     assert serialized_tx.hex() == expected_tx
 
 
-def test_p2wpkh_in_p2sh_remove_change(client: Client):
+def test_p2wpkh_in_p2sh_remove_change(session: Session):
     # Test fee bump with change-output removal. Originally fee was 3780, now 98060.
 
     inp1 = messages.TxInputType(
@@ -521,7 +525,7 @@ def test_p2wpkh_in_p2sh_remove_change(client: Client):
         orig_index=0,
     )
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
@@ -554,7 +558,7 @@ def test_p2wpkh_in_p2sh_remove_change(client: Client):
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Testnet",
             [inp1, inp2],
             [out1],
@@ -568,7 +572,7 @@ def test_p2wpkh_in_p2sh_remove_change(client: Client):
     )
 
 
-def test_p2wpkh_in_p2sh_fee_bump_from_external(client: Client):
+def test_p2wpkh_in_p2sh_fee_bump_from_external(session: Session):
     # Use the change output and an external output to bump the fee.
     # Originally fee was 3780, now 108060 (94280 from change and 10000 from external).
 
@@ -600,8 +604,7 @@ def test_p2wpkh_in_p2sh_fee_bump_from_external(client: Client):
         orig_index=0,
     )
 
-    t1 = client.features.model == "1"
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
@@ -613,7 +616,7 @@ def test_p2wpkh_in_p2sh_fee_bump_from_external(client: Client):
                 request_output(0),
                 request_orig_output(0, TXHASH_334cd7),
                 messages.ButtonRequest(code=B.ConfirmOutput),
-                (t1, messages.ButtonRequest(code=B.ConfirmOutput)),
+                messages.ButtonRequest(code=B.ConfirmOutput),
                 request_orig_output(1, TXHASH_334cd7),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(0),
@@ -636,7 +639,7 @@ def test_p2wpkh_in_p2sh_fee_bump_from_external(client: Client):
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Testnet",
             [inp1, inp2],
             [out1],
@@ -650,8 +653,8 @@ def test_p2wpkh_in_p2sh_fee_bump_from_external(client: Client):
     )
 
 
-@pytest.mark.skip_t1
-def test_tx_meld(client: Client):
+@pytest.mark.models("core")
+def test_tx_meld(session: Session):
     # Meld two original transactions into one, joining the change-outputs into a different one.
 
     inp1 = messages.TxInputType(
@@ -722,7 +725,7 @@ def test_tx_meld(client: Client):
         script_type=messages.OutputScriptType.PAYTOP2SHWITNESS,
     )
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
@@ -787,7 +790,7 @@ def test_tx_meld(client: Client):
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Testnet",
             [inp1, inp2, inp3, inp4],
             [out1, out2, out3],
@@ -801,7 +804,7 @@ def test_tx_meld(client: Client):
     )
 
 
-def test_attack_steal_change(client: Client):
+def test_attack_steal_change(session: Session):
     # Attempt to steal amount equivalent to the change in the original transaction by
     # hiding the fact that an output in the original transaction is a change-output.
 
@@ -862,7 +865,7 @@ def test_attack_steal_change(client: Client):
         TrezorFailure, match="Original output is missing change-output parameters"
     ):
         btc.sign_tx(
-            client,
+            session,
             "Testnet",
             [inp1, inp2],
             [out1, out2, out3],
@@ -871,8 +874,8 @@ def test_attack_steal_change(client: Client):
         )
 
 
-@pytest.mark.skip_t1
-def test_attack_false_internal(client: Client):
+@pytest.mark.models("core")
+def test_attack_false_internal(session: Session):
     # Falsely claim that an external input is internal in the original transaction.
     # If this were possible, it would allow an attacker to make it look like the
     # user was spending more in the original than they actually were, making it
@@ -916,7 +919,7 @@ def test_attack_false_internal(client: Client):
         TrezorFailure, match="Original input does not match current input"
     ):
         btc.sign_tx(
-            client,
+            session,
             "Testnet",
             [inp1, inp2],
             [out1],
@@ -924,7 +927,7 @@ def test_attack_false_internal(client: Client):
         )
 
 
-def test_attack_fake_int_input_amount(client: Client):
+def test_attack_fake_int_input_amount(session: Session):
     # Give a fake input amount for an original internal input while giving the correct
     # amount for the replacement input. If an attacker could increase the amount of an
     # internal input in the original transaction, then they could bump the fee of the
@@ -970,7 +973,7 @@ def test_attack_fake_int_input_amount(client: Client):
         TrezorFailure, match="Original input does not match current input"
     ):
         btc.sign_tx(
-            client,
+            session,
             "Bitcoin",
             [inp1],
             [out1, out2],
@@ -978,8 +981,8 @@ def test_attack_fake_int_input_amount(client: Client):
         )
 
 
-@pytest.mark.skip_t1
-def test_attack_fake_ext_input_amount(client: Client):
+@pytest.mark.models("core")
+def test_attack_fake_ext_input_amount(session: Session):
     # Give a fake input amount for an original external input while giving the correct
     # amount for the replacement input. If an attacker could decrease the amount of an
     # external input in the original transaction, then they could steal the fee from
@@ -1046,7 +1049,7 @@ def test_attack_fake_ext_input_amount(client: Client):
         TrezorFailure, match="Original input does not match current input"
     ):
         btc.sign_tx(
-            client,
+            session,
             "Testnet",
             [inp1, inp2],
             [out1, out2],
@@ -1054,7 +1057,7 @@ def test_attack_fake_ext_input_amount(client: Client):
         )
 
 
-def test_p2wpkh_invalid_signature(client: Client):
+def test_p2wpkh_invalid_signature(session: Session):
     # Ensure that transaction replacement fails when the original signature is invalid.
 
     # Original input with disabled RBF opt-in, i.e. we finalize the transaction.
@@ -1098,7 +1101,7 @@ def test_p2wpkh_invalid_signature(client: Client):
 
     with pytest.raises(TrezorFailure, match="Invalid signature"):
         btc.sign_tx(
-            client,
+            session,
             "Testnet",
             [inp1],
             [out1, out2],
@@ -1107,7 +1110,7 @@ def test_p2wpkh_invalid_signature(client: Client):
         )
 
 
-def test_p2tr_invalid_signature(client: Client):
+def test_p2tr_invalid_signature(session: Session):
     # Ensure that transaction replacement fails when the original signature is invalid.
 
     inp1 = messages.TxInputType(
@@ -1153,4 +1156,59 @@ def test_p2tr_invalid_signature(client: Client):
     prev_txes = {TXHASH_8e4af7: prev_tx_invalid}
 
     with pytest.raises(TrezorFailure, match="Invalid signature"):
-        btc.sign_tx(client, "Testnet", [inp1, inp2], [out1, out2], prev_txes=prev_txes)
+        btc.sign_tx(session, "Testnet", [inp1, inp2], [out1, out2], prev_txes=prev_txes)
+
+
+def test_attack_add_external_output_in_replacement(session: Session):
+    inp1 = messages.TxInputType(
+        address_n=parse_path("m/49h/1h/0h/0/4"),
+        amount=100_000,
+        script_type=messages.InputScriptType.SPENDP2SHWITNESS,
+        prev_hash=TXHASH_5e7667,
+        prev_index=1,
+        orig_hash=TXHASH_334cd7,
+        orig_index=0,
+    )
+
+    inp2 = messages.TxInputType(
+        address_n=parse_path("m/49h/1h/0h/0/3"),
+        amount=998_060,
+        script_type=messages.InputScriptType.SPENDP2SHWITNESS,
+        prev_hash=TXHASH_efaa41,
+        prev_index=0,
+        orig_hash=TXHASH_334cd7,
+        orig_index=1,
+    )
+
+    # Original recipient, decreased to fund the attacker output.
+    out_bob = messages.TxOutputType(
+        address="2MvUUSiQZDSqyeSdofKX9KrSCio1nANPDTe",
+        amount=990_000,
+        orig_hash=TXHASH_334cd7,
+        orig_index=0,
+    )
+
+    # Attacker's new external output. No orig_hash.
+    out_attacker = messages.TxOutputType(
+        address="tb1q694ccp5qcc0udmfwgp692u2s2hjpq5h407urtu",
+        amount=5_000,
+        script_type=messages.OutputScriptType.PAYTOWITNESS,
+    )
+
+    out_change = messages.TxOutputType(
+        address_n=parse_path("m/49h/1h/0h/1/0"),
+        amount=94_280,
+        script_type=messages.OutputScriptType.PAYTOP2SHWITNESS,
+    )
+
+    with pytest.raises(
+        TrezorFailure,
+        match="Adding new external outputs in replacement transactions is not supported",
+    ):
+        btc.sign_tx(
+            session,
+            "Testnet",
+            [inp1, inp2],
+            [out_bob, out_attacker, out_change],
+            prev_txes=TX_CACHE_TESTNET,
+        )

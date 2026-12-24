@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,16 +14,18 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from __future__ import annotations
+
 import logging
-import struct
-from typing import TYPE_CHECKING, Any, Dict, Iterable, Optional
+import typing as t
 
 import requests
+from typing_extensions import Self
 
 from ..log import DUMP_PACKETS
-from . import DeviceIsBusy, MessagePayload, Transport, TransportException
+from . import DeviceIsBusy, Transport, TransportException
 
-if TYPE_CHECKING:
+if t.TYPE_CHECKING:
     from ..models import TrezorModel
 
 LOG = logging.getLogger(__name__)
@@ -32,6 +34,8 @@ TREZORD_HOST = "http://127.0.0.1:21325"
 TREZORD_ORIGIN_HEADER = {"Origin": "https://python.trezor.io"}
 
 TREZORD_VERSION_MODERN = (2, 0, 25)
+# https://github.com/trezor/trezor-suite/commit/4881cefcd4aec9f4da44220cf5ee4c79fd5eb3ff
+TREZORD_VERSION_THP_SUPPORT = (3, 1, 0)
 
 CONNECTION = requests.Session()
 CONNECTION.headers.update(TREZORD_ORIGIN_HEADER)
@@ -45,25 +49,34 @@ class BridgeException(TransportException):
         super().__init__(f"trezord: {path} failed with code {status}: {message}")
 
 
-def call_bridge(path: str, data: Optional[str] = None) -> requests.Response:
+def call_bridge(
+    path: str, data: str | None = None, timeout: float | None = None
+) -> requests.Response:
     url = TREZORD_HOST + "/" + path
-    r = CONNECTION.post(url, data=data)
+    r = CONNECTION.post(url, data=data, timeout=timeout)
     if r.status_code != 200:
         raise BridgeException(path, r.status_code, r.json()["error"])
     return r
 
 
-def is_legacy_bridge() -> bool:
+def get_bridge_version() -> tuple[int, ...]:
     config = call_bridge("configure").json()
-    version_tuple = tuple(map(int, config["version"].split(".")))
-    return version_tuple < TREZORD_VERSION_MODERN
+    return tuple(map(int, config["version"].split(".")))
+
+
+def is_legacy_bridge() -> bool:
+    return get_bridge_version() < TREZORD_VERSION_MODERN
+
+
+def supports_protocolV2() -> bool:
+    return get_bridge_version() >= TREZORD_VERSION_THP_SUPPORT
 
 
 class BridgeHandle:
-    def __init__(self, transport: "BridgeTransport") -> None:
+    def __init__(self, transport: BridgeTransport) -> None:
         self.transport = transport
 
-    def read_buf(self) -> bytes:
+    def read_buf(self, timeout: float | None = None) -> bytes:
         raise NotImplementedError
 
     def write_buf(self, buf: bytes) -> None:
@@ -75,28 +88,28 @@ class BridgeHandleModern(BridgeHandle):
         LOG.log(DUMP_PACKETS, f"sending message: {buf.hex()}")
         self.transport._call("post", data=buf.hex())
 
-    def read_buf(self) -> bytes:
-        data = self.transport._call("read")
+    def read_buf(self, timeout: float | None = None) -> bytes:
+        data = self.transport._call("read", timeout=timeout)
         LOG.log(DUMP_PACKETS, f"received message: {data.text}")
         return bytes.fromhex(data.text)
 
 
 class BridgeHandleLegacy(BridgeHandle):
-    def __init__(self, transport: "BridgeTransport") -> None:
+    def __init__(self, transport: BridgeTransport) -> None:
         super().__init__(transport)
-        self.request: Optional[str] = None
+        self.request: str | None = None
 
     def write_buf(self, buf: bytes) -> None:
         if self.request is not None:
             raise TransportException("Can't write twice on legacy Bridge")
         self.request = buf.hex()
 
-    def read_buf(self) -> bytes:
+    def read_buf(self, timeout: float | None = None) -> bytes:
         if self.request is None:
             raise TransportException("Can't read without write on legacy Bridge")
         try:
             LOG.log(DUMP_PACKETS, f"calling with message: {self.request}")
-            data = self.transport._call("call", data=self.request)
+            data = self.transport._call("call", data=self.request, timeout=timeout)
             LOG.log(DUMP_PACKETS, f"received response: {data.text}")
             return bytes.fromhex(data.text)
         finally:
@@ -110,15 +123,17 @@ class BridgeTransport(Transport):
 
     PATH_PREFIX = "bridge"
     ENABLED = True
+    CHUNK_SIZE = None
 
     def __init__(
-        self, device: Dict[str, Any], legacy: bool, debug: bool = False
+        self, device: dict[str, t.Any], legacy: bool, debug: bool = False
     ) -> None:
         if legacy and debug:
             raise TransportException("Debugging not supported on legacy Bridge")
-
         self.device = device
-        self.session: Optional[str] = None
+        self.session: str | None = device["session"]
+        if debug:
+            self.session = device["debugSession"]
         self.debug = debug
         self.legacy = legacy
 
@@ -130,22 +145,27 @@ class BridgeTransport(Transport):
     def get_path(self) -> str:
         return f"{self.PATH_PREFIX}:{self.device['path']}"
 
-    def find_debug(self) -> "BridgeTransport":
+    def find_debug(self) -> Self:
         if not self.device.get("debug"):
             raise TransportException("Debug device not available")
-        return BridgeTransport(self.device, self.legacy, debug=True)
+        return self.__class__(self.device, self.legacy, debug=True)
 
-    def _call(self, action: str, data: Optional[str] = None) -> requests.Response:
+    def _call(
+        self,
+        action: str,
+        data: str | None = None,
+        timeout: float | None = None,
+    ) -> requests.Response:
         session = self.session or "null"
         uri = action + "/" + str(session)
         if self.debug:
             uri = "debug/" + uri
-        return call_bridge(uri, data=data)
+        return call_bridge(uri, data=data, timeout=timeout)
 
     @classmethod
     def enumerate(
-        cls, _models: Optional[Iterable["TrezorModel"]] = None
-    ) -> Iterable["BridgeTransport"]:
+        cls, models: t.Iterable[TrezorModel] | None = None
+    ) -> t.Iterable[BridgeTransport]:
         try:
             legacy = is_legacy_bridge()
             return [
@@ -154,7 +174,7 @@ class BridgeTransport(Transport):
         except Exception:
             return []
 
-    def begin_session(self) -> None:
+    def _open(self) -> None:
         try:
             data = self._call("acquire/" + self.device["path"])
         except BridgeException as e:
@@ -163,18 +183,22 @@ class BridgeTransport(Transport):
             raise
         self.session = data.json()["session"]
 
-    def end_session(self) -> None:
+    def _close(self) -> None:
         if not self.session:
             return
         self._call("release")
         self.session = None
 
-    def write(self, message_type: int, message_data: bytes) -> None:
-        header = struct.pack(">HL", message_type, len(message_data))
-        self.handle.write_buf(header + message_data)
+    def write_chunk(self, chunk: bytes, /) -> None:
+        self.handle.write_buf(chunk)
 
-    def read(self) -> MessagePayload:
-        data = self.handle.read_buf()
-        headerlen = struct.calcsize(">HL")
-        msg_type, datalen = struct.unpack(">HL", data[:headerlen])
-        return msg_type, data[headerlen : headerlen + datalen]
+    def read_chunk(self, *, timeout: float | None = None) -> bytes:
+        return self.handle.read_buf(timeout=timeout)
+
+    def _discard_stale_packets(self) -> None:
+        # Bridge can't do a harmless timed read: aborting one releases the session
+        # (Bridge v2) or USB-resets the device (Bridge v3).
+        pass
+
+    def is_open(self) -> bool:
+        return self.session is not None

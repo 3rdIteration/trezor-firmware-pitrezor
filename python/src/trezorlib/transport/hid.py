@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,15 +14,16 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from __future__ import annotations
+
 import logging
 import sys
 import time
-from typing import Any, Dict, Iterable, List, Optional
+import typing as t
 
 from ..log import DUMP_PACKETS
 from ..models import TREZOR_ONE, TrezorModel
-from . import UDEV_RULES_STR, TransportException
-from .protocol import ProtocolBasedTransport, ProtocolV1
+from . import UDEV_RULES_STR, Timeout, Transport, TransportException
 
 LOG = logging.getLogger(__name__)
 
@@ -35,23 +36,62 @@ except Exception as e:
     HID_IMPORTED = False
 
 
-HidDevice = Dict[str, Any]
-HidDeviceHandle = Any
+HidDevice = dict[str, t.Any]
+HidDeviceHandle = t.Any
 
 
-class HidHandle:
-    def __init__(
-        self, path: bytes, serial: str, probe_hid_version: bool = False
-    ) -> None:
-        self.path = path
-        self.serial = serial
+class HidTransport(Transport):
+    """
+    HidTransport implements transport over USB HID interface.
+    """
+
+    PATH_PREFIX = "hid"
+    ENABLED = HID_IMPORTED
+    CHUNK_SIZE = 64
+
+    def __init__(self, device: HidDevice, probe_hid_version: bool = False) -> None:
+        self.device = device
+        self.device_path = device["path"]
+        self.device_serial_number = device["serial_number"]
         self.handle: HidDeviceHandle = None
         self.hid_version = None if probe_hid_version else 2
 
-    def open(self) -> None:
+    def get_path(self) -> str:
+        return f"{self.PATH_PREFIX}:{self.device['path'].decode()}"
+
+    @classmethod
+    def enumerate(
+        cls, models: t.Iterable[TrezorModel] | None = None, debug: bool = False
+    ) -> t.Iterable[HidTransport]:
+        if models is None:
+            models = {TREZOR_ONE}
+        usb_ids = [id for model in models for id in model.usb_ids]
+
+        devices: list[HidTransport] = []
+        for dev in hid.enumerate(0, 0):
+            usb_id = (dev["vendor_id"], dev["product_id"])
+            if usb_id not in usb_ids:
+                continue
+            if debug:
+                if not is_debuglink(dev):
+                    continue
+            else:
+                if not is_wirelink(dev):
+                    continue
+            devices.append(HidTransport(dev))
+        return devices
+
+    def find_debug(self) -> HidTransport:
+        # For v1 protocol, find debug USB interface for the same serial number
+        for debug in HidTransport.enumerate(debug=True):
+            if debug.device["serial_number"] == self.device["serial_number"]:
+                return debug
+        raise TransportException("Debug HID device not found")
+
+    def _open(self) -> None:
         self.handle = hid.device()
         try:
-            self.handle.open_path(self.path)
+            self.handle.open_path(self.device_path)
         except (IOError, OSError) as e:
             if sys.platform.startswith("linux"):
                 e.args = e.args + (UDEV_RULES_STR,)
@@ -62,11 +102,11 @@ class HidHandle:
         # and we wouldn't even know.
         # So we check that the serial matches what we expect.
         serial = self.handle.get_serial_number_string()
-        if serial != self.serial:
+        if serial != self.device_serial_number:
             self.handle.close()
             self.handle = None
             raise TransportException(
-                f"Unexpected device {serial} on path {self.path.decode()}"
+                f"Unexpected device {serial} on path {self.device_path.decode()}"
             )
 
         self.handle.set_nonblocking(True)
@@ -74,14 +114,14 @@ class HidHandle:
         if self.hid_version is None:
             self.hid_version = self.probe_hid_version()
 
-    def close(self) -> None:
+    def _close(self) -> None:
         if self.handle is not None:
             # reload serial, because device.wipe() can reset it
-            self.serial = self.handle.get_serial_number_string()
+            self.device_serial_number = self.handle.get_serial_number_string()
             self.handle.close()
         self.handle = None
 
-    def write_chunk(self, chunk: bytes) -> None:
+    def write_chunk(self, chunk: bytes, /) -> None:
         if len(chunk) != 64:
             raise TransportException(f"Unexpected chunk size: {len(chunk)}")
 
@@ -91,13 +131,16 @@ class HidHandle:
         LOG.log(DUMP_PACKETS, f"writing packet: {chunk.hex()}")
         self.handle.write(chunk)
 
-    def read_chunk(self) -> bytes:
+    def read_chunk(self, *, timeout: float | None = None) -> bytes:
+        start = time.time()
         while True:
             # hidapi seems to return lists of ints instead of bytes
             chunk = bytes(self.handle.read(64))
             if chunk:
                 break
             else:
+                if timeout is not None and time.time() - start > timeout:
+                    raise Timeout(f"Timeout reading HID packet ({timeout}s)")
                 time.sleep(0.001)
 
         LOG.log(DUMP_PACKETS, f"read packet: {chunk.hex()}")
@@ -114,52 +157,8 @@ class HidHandle:
             return 1
         raise TransportException("Unknown HID version")
 
-
-class HidTransport(ProtocolBasedTransport):
-    """
-    HidTransport implements transport over USB HID interface.
-    """
-
-    PATH_PREFIX = "hid"
-    ENABLED = HID_IMPORTED
-
-    def __init__(self, device: HidDevice) -> None:
-        self.device = device
-        self.handle = HidHandle(device["path"], device["serial_number"])
-
-        super().__init__(protocol=ProtocolV1(self.handle))
-
-    def get_path(self) -> str:
-        return f"{self.PATH_PREFIX}:{self.device['path'].decode()}"
-
-    @classmethod
-    def enumerate(
-        cls, models: Optional[Iterable["TrezorModel"]] = None, debug: bool = False
-    ) -> Iterable["HidTransport"]:
-        if models is None:
-            models = {TREZOR_ONE}
-        usb_ids = [id for model in models for id in model.usb_ids]
-
-        devices: List["HidTransport"] = []
-        for dev in hid.enumerate(0, 0):
-            usb_id = (dev["vendor_id"], dev["product_id"])
-            if usb_id not in usb_ids:
-                continue
-            if debug:
-                if not is_debuglink(dev):
-                    continue
-            else:
-                if not is_wirelink(dev):
-                    continue
-            devices.append(HidTransport(dev))
-        return devices
-
-    def find_debug(self) -> "HidTransport":
-        # For v1 protocol, find debug USB interface for the same serial number
-        for debug in HidTransport.enumerate(debug=True):
-            if debug.device["serial_number"] == self.device["serial_number"]:
-                return debug
-        raise TransportException("Debug HID device not found")
+    def is_open(self) -> bool:
+        return self.handle is not None
 
 
 def is_wirelink(dev: HidDevice) -> bool:

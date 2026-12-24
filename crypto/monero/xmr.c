@@ -30,20 +30,6 @@ void xmr_fast_hash(uint8_t *hash, const void *data, size_t length) {
   hasher_Raw(HASHER_SHA3K, data, length, hash);
 }
 
-void xmr_hasher_init(Hasher *hasher) { hasher_Init(hasher, HASHER_SHA3K); }
-
-void xmr_hasher_update(Hasher *hasher, const void *data, size_t length) {
-  hasher_Update(hasher, data, length);
-}
-
-void xmr_hasher_final(Hasher *hasher, uint8_t *hash) {
-  hasher_Final(hasher, hash);
-}
-
-void xmr_hasher_copy(Hasher *dst, const Hasher *src) {
-  memcpy(dst, src, sizeof(Hasher));
-}
-
 void xmr_hash_to_scalar(bignum256modm r, const void *data, size_t length) {
   uint8_t hash[HASHER_DIGEST_LENGTH] = {0};
   hasher_Raw(HASHER_SHA3K, data, length, hash);
@@ -86,7 +72,7 @@ void xmr_derive_public_key(ge25519 *r, const ge25519 *deriv, uint32_t idx,
   ge25519 p2 = {0};
 
   xmr_derivation_to_scalar(s, deriv, idx);
-  ge25519_scalarmult_base_niels(&p2, ge25519_niels_base_multiples, s);
+  ge25519_scalarmult_base_wrapper(&p2, s);
   ge25519_add(r, base, &p2, 0);
 }
 
@@ -94,7 +80,7 @@ void xmr_add_keys2(ge25519 *r, const bignum256modm a, const bignum256modm b,
                    const ge25519 *B) {
   // aG + bB, G is basepoint
   ge25519 aG = {0}, bB = {0};
-  ge25519_scalarmult_base_niels(&aG, ge25519_niels_base_multiples, a);
+  ge25519_scalarmult_base_wrapper(&aG, a);
   ge25519_scalarmult(&bB, B, b);
   ge25519_add(r, &aG, &bB, 0);
 }

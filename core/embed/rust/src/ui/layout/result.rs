@@ -1,38 +1,14 @@
-use crate::micropython::{
-    obj::{Obj, ObjBase},
-    qstr::Qstr,
-    typ::Type,
-};
+use crate::micropython::macros::obj_type;
+use crate::micropython::qstr::Qstr;
+use crate::micropython::simple_type::SimpleTypeObj;
+use crate::micropython::typ::FullType;
 
-#[repr(C)]
-pub struct ResultObj {
-    base: ObjBase,
-}
+static CONFIRMED_TYPE: FullType = obj_type! { name: Qstr::MP_QSTR_CONFIRMED, };
+static CANCELLED_TYPE: FullType = obj_type! { name: Qstr::MP_QSTR_CANCELLED, };
+static BACK_TYPE: FullType = obj_type! { name: Qstr::MP_QSTR_BACK, };
+static INFO_TYPE: FullType = obj_type! { name: Qstr::MP_QSTR_INFO, };
 
-impl ResultObj {
-    /// Convert ResultObj to a MicroPython object.
-    pub const fn as_obj(&'static self) -> Obj {
-        // SAFETY:
-        //  - We are an object struct with a base and a type.
-        //  - 'static lifetime holds us in place.
-        //  - There's nothing to mutate.
-        unsafe { Obj::from_ptr(self as *const _ as *mut _) }
-    }
-}
-
-// SAFETY: We are in a single-threaded environment.
-unsafe impl Sync for ResultObj {}
-
-static CONFIRMED_TYPE: Type = obj_type! { name: Qstr::MP_QSTR_CONFIRMED, };
-static CANCELLED_TYPE: Type = obj_type! { name: Qstr::MP_QSTR_CANCELLED, };
-static INFO_TYPE: Type = obj_type! { name: Qstr::MP_QSTR_INFO, };
-
-pub static CONFIRMED: ResultObj = ResultObj {
-    base: CONFIRMED_TYPE.as_base(),
-};
-pub static CANCELLED: ResultObj = ResultObj {
-    base: CANCELLED_TYPE.as_base(),
-};
-pub static INFO: ResultObj = ResultObj {
-    base: INFO_TYPE.as_base(),
-};
+pub static CONFIRMED: SimpleTypeObj = SimpleTypeObj::new(&CONFIRMED_TYPE);
+pub static CANCELLED: SimpleTypeObj = SimpleTypeObj::new(&CANCELLED_TYPE);
+pub static BACK: SimpleTypeObj = SimpleTypeObj::new(&BACK_TYPE);
+pub static INFO: SimpleTypeObj = SimpleTypeObj::new(&INFO_TYPE);

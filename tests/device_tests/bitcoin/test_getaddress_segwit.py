@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -17,15 +17,18 @@
 import pytest
 
 from trezorlib import btc, messages
-from trezorlib.debuglink import TrezorClientDebugLink as Client
+from trezorlib.debuglink import DebugSession as Session
 from trezorlib.exceptions import TrezorFailure
 from trezorlib.tools import parse_path
 
+from ...common import is_core
+from ...input_flows import InputFlowConfirmAllWarnings
 
-def test_show_segwit(client: Client):
+
+def test_show_segwit(session: Session):
     assert (
         btc.get_address(
-            client,
+            session,
             "Testnet",
             parse_path("m/49h/1h/0h/1/0"),
             True,
@@ -36,7 +39,7 @@ def test_show_segwit(client: Client):
     )
     assert (
         btc.get_address(
-            client,
+            session,
             "Testnet",
             parse_path("m/49h/1h/0h/0/0"),
             False,
@@ -47,7 +50,7 @@ def test_show_segwit(client: Client):
     )
     assert (
         btc.get_address(
-            client,
+            session,
             "Testnet",
             parse_path("m/44h/1h/0h/0/0"),
             False,
@@ -58,7 +61,7 @@ def test_show_segwit(client: Client):
     )
     assert (
         btc.get_address(
-            client,
+            session,
             "Testnet",
             parse_path("m/44h/1h/0h/0/0"),
             False,
@@ -70,69 +73,29 @@ def test_show_segwit(client: Client):
 
 
 @pytest.mark.altcoin
-def test_show_segwit_altcoin(client: Client):
-    assert (
-        btc.get_address(
-            client,
-            "Groestlcoin Testnet",
-            parse_path("m/49h/1h/0h/1/0"),
-            True,
-            None,
-            script_type=messages.InputScriptType.SPENDP2SHWITNESS,
+def test_show_segwit_altcoin(session: Session):
+    with session.test_ctx as client:
+        if is_core(session):
+            IF = InputFlowConfirmAllWarnings(session)
+            client.set_input_flow(IF.get())
+        assert (
+            btc.get_address(
+                session,
+                "Elements",
+                parse_path("m/49h/1h/0h/0/0"),
+                True,
+                None,
+                script_type=messages.InputScriptType.SPENDP2SHWITNESS,
+            )
+            == "XNW67ZQA9K3AuXPBWvJH4zN2y5QBDTwy2Z"
         )
-        == "2N1LGaGg836mqSQqiuUBLfcyGBhyZYBtBZ7"
-    )
-    assert (
-        btc.get_address(
-            client,
-            "Groestlcoin Testnet",
-            parse_path("m/49h/1h/0h/0/0"),
-            True,
-            None,
-            script_type=messages.InputScriptType.SPENDP2SHWITNESS,
-        )
-        == "2N4Q5FhU2497BryFfUgbqkAJE87aKDv3V3e"
-    )
-    assert (
-        btc.get_address(
-            client,
-            "Groestlcoin Testnet",
-            parse_path("m/44h/1h/0h/0/0"),
-            True,
-            None,
-            script_type=messages.InputScriptType.SPENDP2SHWITNESS,
-        )
-        == "2N6UeBoqYEEnybg4cReFYDammpsyDzLXvCT"
-    )
-    assert (
-        btc.get_address(
-            client,
-            "Groestlcoin Testnet",
-            parse_path("m/44h/1h/0h/0/0"),
-            True,
-            None,
-            script_type=messages.InputScriptType.SPENDADDRESS,
-        )
-        == "mvbu1Gdy8SUjTenqerxUaZyYjmvedc787y"
-    )
-    assert (
-        btc.get_address(
-            client,
-            "Elements",
-            parse_path("m/49h/1h/0h/0/0"),
-            True,
-            None,
-            script_type=messages.InputScriptType.SPENDP2SHWITNESS,
-        )
-        == "XNW67ZQA9K3AuXPBWvJH4zN2y5QBDTwy2Z"
-    )
 
 
 @pytest.mark.multisig
-def test_show_multisig_3(client: Client):
+def test_show_multisig_3(session: Session):
     nodes = [
         btc.get_public_node(
-            client, parse_path(f"m/49h/1h/{i}h"), coin_name="Testnet"
+            session, parse_path(f"m/49h/1h/{i}h"), coin_name="Testnet"
         ).node
         for i in range(1, 4)
     ]
@@ -148,7 +111,7 @@ def test_show_multisig_3(client: Client):
     for i in [1, 2, 3]:
         assert (
             btc.get_address(
-                client,
+                session,
                 "Testnet",
                 parse_path(f"m/49h/1h/{i}h/0/7"),
                 False,
@@ -161,27 +124,23 @@ def test_show_multisig_3(client: Client):
 
 @pytest.mark.multisig
 @pytest.mark.parametrize("show_display", (True, False))
-def test_multisig_missing(client: Client, show_display):
-    # Multisig with global suffix specification.
+def test_multisig_missing(session: Session, show_display):
     # Use account numbers 1, 2 and 3 to create a valid multisig,
     # but not containing the keys from account 0 used below.
     nodes = [
-        btc.get_public_node(client, parse_path(f"m/49h/0h/{i}h")).node
+        btc.get_public_node(session, parse_path(f"m/49h/0h/{i}h")).node
         for i in range(1, 4)
     ]
+
+    # Multisig with global suffix specification.
     multisig1 = messages.MultisigRedeemScriptType(
         nodes=nodes, address_n=[0, 0], signatures=[b"", b"", b""], m=2
     )
 
     # Multisig with per-node suffix specification.
-    node = btc.get_public_node(
-        client, parse_path("m/49h/0h/0h/0"), coin_name="Bitcoin"
-    ).node
     multisig2 = messages.MultisigRedeemScriptType(
         pubkeys=[
-            messages.HDNodePathType(node=node, address_n=[1]),
-            messages.HDNodePathType(node=node, address_n=[2]),
-            messages.HDNodePathType(node=node, address_n=[3]),
+            messages.HDNodePathType(node=node, address_n=[0, 0]) for node in nodes
         ],
         signatures=[b"", b"", b""],
         m=2,
@@ -190,7 +149,7 @@ def test_multisig_missing(client: Client, show_display):
     for multisig in (multisig1, multisig2):
         with pytest.raises(TrezorFailure):
             btc.get_address(
-                client,
+                session,
                 "Bitcoin",
                 parse_path("m/49h/0h/0h/0/0"),
                 show_display=show_display,

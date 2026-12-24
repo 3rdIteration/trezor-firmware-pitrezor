@@ -1,24 +1,31 @@
-from trezor import wire
-from trezor.messages import (
-    WebAuthnCredential,
-    WebAuthnCredentials,
-    WebAuthnListResidentCredentials,
-)
-from trezor.ui.layouts import confirm_action
+from typing import TYPE_CHECKING
 
-from . import resident_credentials
+if TYPE_CHECKING:
+    from trezor.messages import WebAuthnCredentials, WebAuthnListResidentCredentials
 
 
 async def list_resident_credentials(
-    ctx: wire.Context, msg: WebAuthnListResidentCredentials
+    msg: WebAuthnListResidentCredentials,
 ) -> WebAuthnCredentials:
-    await confirm_action(
-        ctx,
-        "credentials_list",
-        title="List credentials",
-        description="Do you want to export information about the resident credentials stored on this device?",
+    from trezor import TR
+    from trezor.messages import (
+        WebAuthnCredential,
+        WebAuthnCredentials,
+        WebAuthnCredentialsAck,
     )
-    creds = [
+    from trezor.ui.layouts import confirm_action
+    from trezor.wire import DataError, context
+
+    from . import resident_credentials
+
+    await confirm_action(
+        "credentials_list",
+        TR.fido__title_list_credentials,
+        description=TR.fido__export_credentials,
+        verb=TR.buttons__export,
+        prompt_screen=True,
+    )
+    creds_iter = (
         WebAuthnCredential(
             index=cred.index,
             id=cred.id,
@@ -34,5 +41,17 @@ async def list_resident_credentials(
             curve=cred.curve,
         )
         for cred in resident_credentials.find_all()
-    ]
-    return WebAuthnCredentials(credentials=creds)
+    )
+    if msg.batch_size is None:
+        return WebAuthnCredentials(credentials=list(creds_iter))
+
+    if msg.batch_size <= 0:
+        raise DataError("Invalid batch size")
+
+    while True:
+        creds = [cred for _, cred in zip(range(msg.batch_size), creds_iter)]
+        if not creds:
+            return WebAuthnCredentials(is_done=True)
+
+        resp = WebAuthnCredentials(credentials=creds, is_done=False)
+        await context.call(resp, expected_type=WebAuthnCredentialsAck)

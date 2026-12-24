@@ -1,20 +1,45 @@
 import utime
 from typing import TYPE_CHECKING
 
-import storage.cache
-from trezor import log, loop
+import storage.cache as storage_cache
+from trezor import log, loop, utils
+from trezor.enums import MessageType
 
 if TYPE_CHECKING:
-    from typing import Callable
+    from collections.abc import Callable
+    from typing import TypeVar
 
     IdleCallback = Callable[[], None]
+    T = TypeVar("T")
 
 if __debug__:
     # Used in `on_close` below for memory statistics.
 
     import micropython
 
-    from trezor import utils
+if utils.USE_THP:
+    ALLOW_WHILE_LOCKED = (
+        MessageType.EndSession,
+        MessageType.GetFeatures,
+        MessageType.Cancel,
+        MessageType.LockDevice,
+        MessageType.DoPreauthorized,
+        MessageType.WipeDevice,
+        MessageType.SetBusy,
+        MessageType.Ping,
+    )
+else:
+    ALLOW_WHILE_LOCKED = (
+        MessageType.Initialize,
+        MessageType.EndSession,
+        MessageType.GetFeatures,
+        MessageType.Cancel,
+        MessageType.LockDevice,
+        MessageType.DoPreauthorized,
+        MessageType.WipeDevice,
+        MessageType.SetBusy,
+        MessageType.Ping,
+    )
 
 
 # Set of workflow tasks.  Multiple workflows can be running at the same time.
@@ -25,7 +50,10 @@ tasks: set[loop.spawn] = set()
 default_task: loop.spawn | None = None
 
 # Constructor for the default workflow.  Returns a workflow task.
-default_constructor: Callable[[], loop.Task] | None = None
+default_constructor: Callable[[], loop.Task[None]] | None = None
+
+# Determines whether idle timer firing closes currently running workflow. Storage is locked always.
+autolock_interrupts_workflow: bool = True
 
 
 def _on_start(workflow: loop.spawn) -> None:
@@ -35,7 +63,6 @@ def _on_start(workflow: loop.spawn) -> None:
     # Take note that this workflow task is running.
     if __debug__:
         log.debug(__name__, "start: %s", workflow.task)
-    idle_timer.touch()
     tasks.add(workflow)
 
 
@@ -56,7 +83,7 @@ def _on_close(workflow: loop.spawn) -> None:
             micropython.mem_info()
 
 
-def spawn(workflow: loop.Task) -> loop.spawn:
+def spawn(workflow: loop.Task[T]) -> loop.spawn[T]:
     """Spawn a workflow task.
 
     Creates an instance of loop.spawn for the workflow and registers it into the
@@ -68,6 +95,16 @@ def spawn(workflow: loop.Task) -> loop.spawn:
     return task
 
 
+async def join_all() -> None:
+    """Block until all workflows are over."""
+    if __debug__:
+        log.debug(__name__, "joining %d workflows", len(tasks))
+
+    # Don't iterate over `tasks` since it will be modified by its finalizers
+    while tasks:
+        await next(iter(tasks))
+
+
 def start_default() -> None:
     """Start a default workflow.
 
@@ -75,7 +112,7 @@ def start_default() -> None:
     If a default task is already running, nothing will happen.
     """
     global default_task
-    global default_constructor
+    global autolock_interrupts_workflow
 
     assert default_constructor is not None
 
@@ -88,23 +125,32 @@ def start_default() -> None:
         if __debug__:
             log.debug(__name__, "default already started")
 
+    autolock_interrupts_workflow = True
 
-def set_default(constructor: Callable[[], loop.Task]) -> None:
+
+def set_default(
+    constructor: Callable[[], loop.Task[None]],
+    restart: bool = False,
+) -> None:
     """Configure a default workflow, which will be started next time it is needed."""
     global default_constructor
     if __debug__:
         log.debug(__name__, "setting a new default: %s", constructor)
     default_constructor = constructor
+    if restart:
+        # XXX should this be the default (or only) behavior?
+        kill_default()
 
 
 def kill_default() -> None:
     """Forcefully shut down default task.
 
-    The purpose of the call is to prevent the default task from interfering with
-    a synchronous layout-less workflow (e.g., the progress bar in `mnemonic.get_seed`).
+    If called while a workflow is running, the default task is stopped. This can be used
+    to prevent the default task from interfering with a synchronous layout-less workflow
+    (e.g., the progress bar in `mnemonic.get_seed`).
 
-    This function should only be called from a workflow registered with `on_start`.
-    Otherwise the default will be restarted immediately.
+    If called when no workflow is running, the default task will automatically be
+    restarted. This can be used to replace the default with a different workflow.
     """
     if default_task:
         if __debug__:
@@ -130,7 +176,7 @@ def close_others() -> None:
         if not task.is_running():
             task.close()
 
-    storage.cache.homescreen_shown = None
+    storage_cache.homescreen_shown = None
 
     # if tasks were running, closing the last of them will run start_default
 
@@ -159,12 +205,12 @@ class IdleTimer:
 
     A global instance `workflow.idle_timer` is available to create events that fire
     after a specified time of no user or host activity. This instance is kept awake
-    by UI taps, swipes, and USB message handling.
+    by UI taps, swipes, and DebugLinkDecision message.
     """
 
     def __init__(self) -> None:
         self.timeouts: dict[IdleCallback, int] = {}
-        self.tasks: dict[IdleCallback, loop.Task] = {}
+        self.tasks: dict[IdleCallback, loop.Task[None]] = {}
 
     async def _timeout_task(self, callback: IdleCallback) -> None:
         # This function is async, so the result of self._timeout_task() is an awaitable,
@@ -176,16 +222,27 @@ class IdleTimer:
         self.tasks[callback] = self._timeout_task(callback)
         callback()
 
-    def touch(self) -> None:
+    def touch(self, _restore_from_cache: bool = False) -> None:
         """Wake up the idle timer.
 
-        Events that represent some form of activity (USB messages, touches, etc.) should
-        call `touch()` to notify the timer of the activity. All pending callback timers
-        will reset.
+        Events that represent some form of activity (touches, etc.) should call `touch()`
+        to notify the timer of the activity. All pending callback timers will reset.
+
+        If `_restore_from_cache` is True the function attempts to use previous
+        timestamp stored in storage.cache. If the parameter is False or no
+        deadline is saved, the function computes new deadline based on current
+        time and saves it to storage.cache. This is done to avoid losing an
+        active timer when workflow restart happens and tasks are lost.
         """
+        if _restore_from_cache and storage_cache.autolock_last_touch is not None:
+            now = storage_cache.autolock_last_touch
+        else:
+            now = utime.ticks_ms()
+        storage_cache.autolock_last_touch = now
+
         for callback, task in self.tasks.items():
             timeout_us = self.timeouts[callback]
-            deadline = utime.ticks_add(utime.ticks_ms(), timeout_us)
+            deadline = utime.ticks_add(now, timeout_us)
             loop.schedule(task, None, deadline, reschedule=True)
 
     def set(self, timeout_ms: int, callback: IdleCallback) -> None:
@@ -199,21 +256,16 @@ class IdleTimer:
 
         If `callback` was previously registered, it is updated with a new timeout value.
 
-        `idle_timer.set()` also counts as an activity, so all running idle timers are
-        reset.
+        If there is last activity timestamp saved in `storage.cache` then
+        `idle_timer.set()` uses it to calculate timer deadlines. Otherwise current
+        timestamp is used, resetting any idle timers.
         """
-        # The reason for counting set() as an activity is to clear up an ambiguity that
-        # would arise otherwise. This does not matter now, as callbacks are only
-        # scheduled during periods of activity.
-        # If we ever need to add a callback without touching, we will need to know
-        # when this callback should execute (10 mins from now? from last activity? if
-        # the latter, what if 10 minutes have already elapsed?)
         if callback in self.tasks:
             loop.close(self.tasks[callback])
 
         self.timeouts[callback] = timeout_ms
         self.tasks[callback] = self._timeout_task(callback)
-        self.touch()
+        self.touch(_restore_from_cache=True)
 
     def remove(self, callback: IdleCallback) -> None:
         """Remove an idle callback."""
@@ -221,6 +273,13 @@ class IdleTimer:
         task = self.tasks.pop(callback, None)
         if task is not None:
             loop.close(task)
+
+    def clear(self) -> None:
+        """Clear all idle callbacks."""
+        for _, task in self.tasks.items():
+            loop.close(task)
+        self.timeouts.clear()
+        self.tasks.clear()
 
 
 idle_timer = IdleTimer()

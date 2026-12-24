@@ -1,45 +1,108 @@
-from typing import Any
+from typing import TYPE_CHECKING
 
-import storage.cache
+import storage
 import storage.device
-from trezor import res, ui
+import trezorui_api
+from trezor import config, utils, wire
+from trezor.enums import MessageType
+from trezor.ui.layouts.homescreen import run_busyscreen, run_homescreen, run_lockscreen
+from trezorui_api import NotificationLevel
+
+from apps.base import busy_expiry_ms
+from apps.common.authorization import is_set_any_session
+from apps.common.lock_manager import can_lock_device, lock_device
+
+if TYPE_CHECKING:
+    from collections.abc import Coroutine
 
 
-class HomescreenBase(ui.Layout):
-    RENDER_INDICATOR: object | None = None
+async def busyscreen() -> None:
+    await run_busyscreen(busy_expiry_ms())
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.label = storage.device.get_label() or "My Trezor"
-        self.repaint = storage.cache.homescreen_shown is not self.RENDER_INDICATOR
 
-    def get_image(self) -> bytes:
-        return storage.device.get_homescreen() or res.load(
-            "apps/homescreen/res/bg.toif"
+async def homescreen() -> None:
+    from trezor import TR
+
+    if storage.device.is_initialized():
+        label = storage.device.get_label()
+    else:
+        label = None
+
+    # TODO: add notification that translations are out of date
+
+    notification = None
+    if is_set_any_session(MessageType.AuthorizeCoinJoin):
+        notification = (
+            TR.homescreen__title_coinjoin_authorized,
+            NotificationLevel.SUCCESS,
+            False,
+        )
+    elif storage.device.is_initialized() and storage.device.no_backup():
+        notification = (
+            TR.homescreen__title_seedless,
+            NotificationLevel.ALERT,
+            False,
+        )
+    elif storage.device.is_initialized() and storage.device.unfinished_backup():
+        notification = (
+            TR.homescreen__title_backup_failed,
+            NotificationLevel.ALERT,
+            True,
+        )
+    elif storage.device.is_initialized() and storage.device.needs_backup():
+        notification = (
+            TR.homescreen__title_backup_needed,
+            NotificationLevel.WARNING,
+            True,
+        )
+    elif storage.device.is_initialized() and not config.has_pin():
+        notification = (
+            TR.homescreen__title_pin_not_set,
+            NotificationLevel.WARNING,
+            True,
+        )
+    elif storage.device.get_experimental_features():
+        notification = (
+            TR.homescreen__title_experimental_mode,
+            NotificationLevel.INFO,
+            False,
         )
 
-    async def __iter__(self) -> Any:
-        # We need to catch the ui.Cancelled exception that kills us, because that means
-        # that we will need to draw on screen again after restart.
-        try:
-            return await super().__iter__()
-        except ui.Cancelled:
-            storage.cache.homescreen_shown = None
-            raise
+    res = await run_homescreen(
+        label=label, notification=notification, lockable=can_lock_device()
+    )
 
-    def on_render(self) -> None:
-        if not self.repaint:
-            return
-        self.do_render()
-        self.set_repaint(False)
+    if utils.INTERNAL_MODEL == "T3W1":
+        if res is trezorui_api.INFO:
+            from .device_menu import handle_device_menu
 
-    def do_render(self) -> None:
-        raise NotImplementedError
+            return await handle_device_menu()
+    lock_device()
 
-    def set_repaint(self, value: bool) -> None:
-        self.repaint = value
-        storage.cache.homescreen_shown = None if value else self.RENDER_INDICATOR
 
-    def _before_render(self) -> None:
-        if storage.cache.homescreen_shown is not self.RENDER_INDICATOR:
-            super()._before_render()
+async def _lockscreen(screensaver: bool = False) -> None:
+    from apps.common.lock_manager import unlock_device
+
+    # Only show the lockscreen UI if the device can in fact be locked, or if it is
+    # and OLED device (in which case the lockscreen is a screensaver).
+    if can_lock_device() or screensaver:
+        await run_lockscreen(
+            label=storage.device.get_label(),
+            coinjoin_authorized=is_set_any_session(MessageType.AuthorizeCoinJoin),
+        )
+
+    # Otherwise proceed directly to unlock() call. If the device is already unlocked,
+    # it should be a no-op storage-wise, but it resets the internal configuration
+    # to an unlocked state.
+    try:
+        await unlock_device()
+    except wire.PinCancelled:
+        pass
+
+
+def lockscreen() -> Coroutine[None, None, None]:
+    return _lockscreen()
+
+
+def screensaver() -> Coroutine[None, None, None]:
+    return _lockscreen(screensaver=True)

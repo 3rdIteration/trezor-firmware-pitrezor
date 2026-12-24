@@ -56,12 +56,12 @@ static bool enforce_wordlist;
 /* For scrambled recovery Trezor may ask for faked words if
  * seed is short.  This contains the fake word.
  */
-static char fake_word[12];
+static CONFIDENTIAL char fake_word[12];
 
 /* Word position in the seed that we are currently asking for.
  * This is 0 if we ask for a fake word.  Only for scrambled recovery.
  */
-static uint32_t word_pos;
+static CONFIDENTIAL uint32_t word_pos;
 
 /* Scrambled recovery:  How many words has the user already entered.
  * Matrix recovery: How many digits has the user already entered.
@@ -71,11 +71,11 @@ static uint32_t word_index;
 /* Order in which we ask for the words.  It holds that
  * word_order[word_index] == word_pos.  Only for scrambled recovery.
  */
-static char word_order[24];
+static CONFIDENTIAL char word_order[24];
 
 /* The recovered seed.  This is filled during the recovery process.
  */
-static char words[24][12];
+static CONFIDENTIAL char words[24][12];
 
 /* The "pincode" of the current word.  This is basically the "pin"
  * that the user would have entered for the current word if the words
@@ -87,7 +87,7 @@ static uint16_t word_pincode;
 /* The pinmatrix currently displayed on screen.
  * Only for matrix recovery.
  */
-static uint8_t word_matrix[9];
+static CONFIDENTIAL uint8_t word_matrix[9];
 
 /* The words are stored in two tables.
  *
@@ -112,7 +112,7 @@ static uint8_t word_matrix[9];
  * prefix length or table for the very first level, as the prefix length
  * is always one and there are always nine choices on the second level.
  */
-#define MASK_IDX(x) ((x)&0xfff)
+#define MASK_IDX(x) ((x) & 0xfff)
 #define TABLE1(x) MASK_IDX(word_table1[x])
 #define TABLE2(x) MASK_IDX(word_table2[x])
 
@@ -474,9 +474,19 @@ void next_word(void) {
 
 void recovery_init(uint32_t _word_count, bool passphrase_protection,
                    bool pin_protection, const char *language, const char *label,
-                   bool _enforce_wordlist, uint32_t type, uint32_t u2f_counter,
-                   bool _dry_run) {
+                   bool _enforce_wordlist, uint32_t input_method,
+                   uint32_t u2f_counter, bool _dry_run) {
   if (_word_count != 12 && _word_count != 18 && _word_count != 24) return;
+
+  const bool use_advanced =
+      (input_method & RecoveryDeviceInputMethod_Matrix) != 0;
+  if (_word_count < 24 && !use_advanced &&
+      config_getSafetyCheckLevel() == SafetyCheckLevel_Strict) {
+    fsm_sendFailure(FailureType_Failure_DataError,
+                    _("Advanced recovery must be used."));
+    layoutHome();
+    return;
+  }
 
   recovery_mode = RECOVERY_NONE;
   word_pincode = 0;
@@ -510,7 +520,7 @@ void recovery_init(uint32_t _word_count, bool passphrase_protection,
   }
 
   // Prefer matrix recovery if the host supports it.
-  if ((type & RecoveryDeviceType_RecoveryDeviceType_Matrix) != 0) {
+  if (use_advanced) {
     recovery_mode = RECOVERY_MATRIX;
     next_matrix();
   } else {
@@ -529,7 +539,14 @@ void recovery_init(uint32_t _word_count, bool passphrase_protection,
 static void recovery_scrambledword(const char *word) {
   int index = -1;
   if (enforce_wordlist) {  // check if word is valid
-    index = mnemonic_find_word(word);
+    // mnemonic_find_word requires a buffer of at least 9 bytes
+    char buffer[BIP39_MAX_WORD_LEN + 1] = {0};
+    int word_len = strlen(word);
+    if (word_len <= BIP39_MAX_WORD_LEN) {
+      memcpy(buffer, word, strlen(word));
+      index = mnemonic_find_word(buffer).index;
+      memzero(buffer, sizeof(buffer));
+    }
     if (index < 0) {  // not found
       if (!dry_run) {
         session_clear(true);

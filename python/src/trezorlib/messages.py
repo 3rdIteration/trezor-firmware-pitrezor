@@ -2,258 +2,12 @@
 # fmt: off
 # isort:skip_file
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from enum import IntEnum
-from typing import Sequence, Optional
 
 from . import protobuf
-
-
-class BinanceOrderType(IntEnum):
-    OT_UNKNOWN = 0
-    MARKET = 1
-    LIMIT = 2
-    OT_RESERVED = 3
-
-
-class BinanceOrderSide(IntEnum):
-    SIDE_UNKNOWN = 0
-    BUY = 1
-    SELL = 2
-
-
-class BinanceTimeInForce(IntEnum):
-    TIF_UNKNOWN = 0
-    GTE = 1
-    TIF_RESERVED = 2
-    IOC = 3
-
-
-class MessageType(IntEnum):
-    Initialize = 0
-    Ping = 1
-    Success = 2
-    Failure = 3
-    ChangePin = 4
-    WipeDevice = 5
-    GetEntropy = 9
-    Entropy = 10
-    LoadDevice = 13
-    ResetDevice = 14
-    Features = 17
-    PinMatrixRequest = 18
-    PinMatrixAck = 19
-    Cancel = 20
-    LockDevice = 24
-    ApplySettings = 25
-    ButtonRequest = 26
-    ButtonAck = 27
-    ApplyFlags = 28
-    GetNonce = 31
-    Nonce = 33
-    BackupDevice = 34
-    EntropyRequest = 35
-    EntropyAck = 36
-    PassphraseRequest = 41
-    PassphraseAck = 42
-    RecoveryDevice = 45
-    WordRequest = 46
-    WordAck = 47
-    GetFeatures = 55
-    SdProtect = 79
-    ChangeWipeCode = 82
-    EndSession = 83
-    DoPreauthorized = 84
-    PreauthorizedRequest = 85
-    CancelAuthorization = 86
-    RebootToBootloader = 87
-    GetFirmwareHash = 88
-    FirmwareHash = 89
-    SetU2FCounter = 63
-    GetNextU2FCounter = 80
-    NextU2FCounter = 81
-    Deprecated_PassphraseStateRequest = 77
-    Deprecated_PassphraseStateAck = 78
-    FirmwareErase = 6
-    FirmwareUpload = 7
-    FirmwareRequest = 8
-    SelfTest = 32
-    GetPublicKey = 11
-    PublicKey = 12
-    SignTx = 15
-    TxRequest = 21
-    TxAck = 22
-    GetAddress = 29
-    Address = 30
-    TxAckPaymentRequest = 37
-    SignMessage = 38
-    VerifyMessage = 39
-    MessageSignature = 40
-    GetOwnershipId = 43
-    OwnershipId = 44
-    GetOwnershipProof = 49
-    OwnershipProof = 50
-    AuthorizeCoinJoin = 51
-    CipherKeyValue = 23
-    CipheredKeyValue = 48
-    SignIdentity = 53
-    SignedIdentity = 54
-    GetECDHSessionKey = 61
-    ECDHSessionKey = 62
-    CosiCommit = 71
-    CosiCommitment = 72
-    CosiSign = 73
-    CosiSignature = 74
-    DebugLinkDecision = 100
-    DebugLinkGetState = 101
-    DebugLinkState = 102
-    DebugLinkStop = 103
-    DebugLinkLog = 104
-    DebugLinkMemoryRead = 110
-    DebugLinkMemory = 111
-    DebugLinkMemoryWrite = 112
-    DebugLinkFlashErase = 113
-    DebugLinkLayout = 9001
-    DebugLinkReseedRandom = 9002
-    DebugLinkRecordScreen = 9003
-    DebugLinkEraseSdCard = 9005
-    DebugLinkWatchLayout = 9006
-    EthereumGetPublicKey = 450
-    EthereumPublicKey = 451
-    EthereumGetAddress = 56
-    EthereumAddress = 57
-    EthereumSignTx = 58
-    EthereumSignTxEIP1559 = 452
-    EthereumTxRequest = 59
-    EthereumTxAck = 60
-    EthereumSignMessage = 64
-    EthereumVerifyMessage = 65
-    EthereumMessageSignature = 66
-    EthereumSignTypedData = 464
-    EthereumTypedDataStructRequest = 465
-    EthereumTypedDataStructAck = 466
-    EthereumTypedDataValueRequest = 467
-    EthereumTypedDataValueAck = 468
-    EthereumTypedDataSignature = 469
-    EthereumSignTypedHash = 470
-    NEMGetAddress = 67
-    NEMAddress = 68
-    NEMSignTx = 69
-    NEMSignedTx = 70
-    NEMDecryptMessage = 75
-    NEMDecryptedMessage = 76
-    TezosGetAddress = 150
-    TezosAddress = 151
-    TezosSignTx = 152
-    TezosSignedTx = 153
-    TezosGetPublicKey = 154
-    TezosPublicKey = 155
-    StellarSignTx = 202
-    StellarTxOpRequest = 203
-    StellarGetAddress = 207
-    StellarAddress = 208
-    StellarCreateAccountOp = 210
-    StellarPaymentOp = 211
-    StellarPathPaymentStrictReceiveOp = 212
-    StellarManageSellOfferOp = 213
-    StellarCreatePassiveSellOfferOp = 214
-    StellarSetOptionsOp = 215
-    StellarChangeTrustOp = 216
-    StellarAllowTrustOp = 217
-    StellarAccountMergeOp = 218
-    StellarManageDataOp = 220
-    StellarBumpSequenceOp = 221
-    StellarManageBuyOfferOp = 222
-    StellarPathPaymentStrictSendOp = 223
-    StellarSignedTx = 230
-    CardanoGetPublicKey = 305
-    CardanoPublicKey = 306
-    CardanoGetAddress = 307
-    CardanoAddress = 308
-    CardanoTxItemAck = 313
-    CardanoTxAuxiliaryDataSupplement = 314
-    CardanoTxWitnessRequest = 315
-    CardanoTxWitnessResponse = 316
-    CardanoTxHostAck = 317
-    CardanoTxBodyHash = 318
-    CardanoSignTxFinished = 319
-    CardanoSignTxInit = 320
-    CardanoTxInput = 321
-    CardanoTxOutput = 322
-    CardanoAssetGroup = 323
-    CardanoToken = 324
-    CardanoTxCertificate = 325
-    CardanoTxWithdrawal = 326
-    CardanoTxAuxiliaryData = 327
-    CardanoPoolOwner = 328
-    CardanoPoolRelayParameters = 329
-    CardanoGetNativeScriptHash = 330
-    CardanoNativeScriptHash = 331
-    CardanoTxMint = 332
-    CardanoTxCollateralInput = 333
-    CardanoTxRequiredSigner = 334
-    CardanoTxInlineDatumChunk = 335
-    CardanoTxReferenceScriptChunk = 336
-    CardanoTxReferenceInput = 337
-    RippleGetAddress = 400
-    RippleAddress = 401
-    RippleSignTx = 402
-    RippleSignedTx = 403
-    MoneroTransactionInitRequest = 501
-    MoneroTransactionInitAck = 502
-    MoneroTransactionSetInputRequest = 503
-    MoneroTransactionSetInputAck = 504
-    MoneroTransactionInputViniRequest = 507
-    MoneroTransactionInputViniAck = 508
-    MoneroTransactionAllInputsSetRequest = 509
-    MoneroTransactionAllInputsSetAck = 510
-    MoneroTransactionSetOutputRequest = 511
-    MoneroTransactionSetOutputAck = 512
-    MoneroTransactionAllOutSetRequest = 513
-    MoneroTransactionAllOutSetAck = 514
-    MoneroTransactionSignInputRequest = 515
-    MoneroTransactionSignInputAck = 516
-    MoneroTransactionFinalRequest = 517
-    MoneroTransactionFinalAck = 518
-    MoneroKeyImageExportInitRequest = 530
-    MoneroKeyImageExportInitAck = 531
-    MoneroKeyImageSyncStepRequest = 532
-    MoneroKeyImageSyncStepAck = 533
-    MoneroKeyImageSyncFinalRequest = 534
-    MoneroKeyImageSyncFinalAck = 535
-    MoneroGetAddress = 540
-    MoneroAddress = 541
-    MoneroGetWatchKey = 542
-    MoneroWatchKey = 543
-    DebugMoneroDiagRequest = 546
-    DebugMoneroDiagAck = 547
-    MoneroGetTxKeyRequest = 550
-    MoneroGetTxKeyAck = 551
-    MoneroLiveRefreshStartRequest = 552
-    MoneroLiveRefreshStartAck = 553
-    MoneroLiveRefreshStepRequest = 554
-    MoneroLiveRefreshStepAck = 555
-    MoneroLiveRefreshFinalRequest = 556
-    MoneroLiveRefreshFinalAck = 557
-    EosGetPublicKey = 600
-    EosPublicKey = 601
-    EosSignTx = 602
-    EosTxActionRequest = 603
-    EosTxActionAck = 604
-    EosSignedTx = 605
-    BinanceGetAddress = 700
-    BinanceAddress = 701
-    BinanceGetPublicKey = 702
-    BinancePublicKey = 703
-    BinanceSignTx = 704
-    BinanceTxRequest = 705
-    BinanceTransferMsg = 706
-    BinanceOrderMsg = 707
-    BinanceCancelMsg = 708
-    BinanceSignedTx = 709
-    WebAuthnListResidentCredentials = 800
-    WebAuthnCredentials = 801
-    WebAuthnAddResidentCredential = 802
-    WebAuthnRemoveResidentCredential = 803
 
 
 class FailureType(IntEnum):
@@ -271,6 +25,10 @@ class FailureType(IntEnum):
     PinMismatch = 12
     WipeCodeMismatch = 13
     InvalidSession = 14
+    Busy = 15
+    ThpUnallocatedSession = 16
+    InvalidProtocol = 17
+    InProgress = 19
     FirmwareError = 99
 
 
@@ -336,6 +94,11 @@ class AmountUnit(IntEnum):
     SATOSHI = 3
 
 
+class MultisigPubkeysOrder(IntEnum):
+    PRESERVED = 0
+    LEXICOGRAPHIC = 1
+
+
 class RequestType(IntEnum):
     TXINPUT = 0
     TXOUTPUT = 1
@@ -392,6 +155,16 @@ class CardanoCertificateType(IntEnum):
     STAKE_DEREGISTRATION = 1
     STAKE_DELEGATION = 2
     STAKE_POOL_REGISTRATION = 3
+    STAKE_REGISTRATION_CONWAY = 7
+    STAKE_DEREGISTRATION_CONWAY = 8
+    VOTE_DELEGATION = 9
+
+
+class CardanoDRepType(IntEnum):
+    KEY_HASH = 0
+    SCRIPT_HASH = 1
+    ABSTAIN = 2
+    NO_CONFIDENCE = 3
 
 
 class CardanoPoolRelayType(IntEnum):
@@ -402,7 +175,12 @@ class CardanoPoolRelayType(IntEnum):
 
 class CardanoTxAuxiliaryDataSupplementType(IntEnum):
     NONE = 0
-    CATALYST_REGISTRATION_SIGNATURE = 1
+    CVOTE_REGISTRATION_SIGNATURE = 1
+
+
+class CardanoCVoteRegistrationFormat(IntEnum):
+    CIP15 = 0
+    CIP36 = 1
 
 
 class CardanoTxSigningMode(IntEnum):
@@ -421,12 +199,51 @@ class BackupType(IntEnum):
     Bip39 = 0
     Slip39_Basic = 1
     Slip39_Advanced = 2
+    Slip39_Single_Extendable = 3
+    Slip39_Basic_Extendable = 4
+    Slip39_Advanced_Extendable = 5
+
+
+class BackupMethod(IntEnum):
+    Display = 0
+    K1N1 = 1
 
 
 class SafetyCheckLevel(IntEnum):
     Strict = 0
     PromptAlways = 1
     PromptTemporarily = 2
+
+
+class DisplayRotation(IntEnum):
+    North = 0
+    East = 90
+    South = 180
+    West = 270
+
+
+class HomescreenFormat(IntEnum):
+    Toif = 1
+    Jpeg = 2
+    ToiG = 3
+
+
+class RecoveryType(IntEnum):
+    NormalRecovery = 0
+    DryRun = 1
+    UnlockRepeatedBackup = 2
+
+
+class BackupAvailability(IntEnum):
+    NotAvailable = 0
+    Required = 1
+    Available = 2
+
+
+class RecoveryStatus(IntEnum):
+    Nothing = 0
+    Recovery = 1
+    Backup = 2
 
 
 class Capability(IntEnum):
@@ -447,6 +264,17 @@ class Capability(IntEnum):
     Shamir = 15
     ShamirGroups = 16
     PassphraseEntry = 17
+    Solana = 18
+    Translations = 19
+    Brightness = 20
+    Haptic = 21
+    BLE = 22
+    NFC = 23
+    Tron = 24
+    K1N1 = 25
+    TouchWakeup = 26
+    Ethereum_EIP7702 = 28
+    Miniscript = 29
 
 
 class SdProtectOperationType(IntEnum):
@@ -455,7 +283,13 @@ class SdProtectOperationType(IntEnum):
     REFRESH = 2
 
 
-class RecoveryDeviceType(IntEnum):
+class AuthenticityProofType(IntEnum):
+    OPTIGA = 0
+    TROPIC = 1
+    MCU = 2
+
+
+class RecoveryDeviceInputMethod(IntEnum):
     ScrambledWords = 0
     Matrix = 1
 
@@ -464,6 +298,11 @@ class WordRequestType(IntEnum):
     Plain = 0
     Matrix9 = 1
     Matrix6 = 2
+
+
+class BootCommand(IntEnum):
+    STOP_AND_WAIT = 0
+    INSTALL_UPGRADE = 1
 
 
 class DebugSwipeDirection(IntEnum):
@@ -477,6 +316,85 @@ class DebugButton(IntEnum):
     NO = 0
     YES = 1
     INFO = 2
+
+
+class DebugPhysicalButton(IntEnum):
+    LEFT_BTN = 0
+    MIDDLE_BTN = 1
+    RIGHT_BTN = 2
+
+
+class DebugTouchEventType(IntEnum):
+    TOUCH_FULL_CLICK = 0
+    TOUCH_START = 1
+    TOUCH_END = 2
+
+
+class DebugWaitType(IntEnum):
+    IMMEDIATE = 0
+    NEXT_LAYOUT = 1
+    CURRENT_LAYOUT = 2
+
+
+class DefinitionType(IntEnum):
+    ETHEREUM_NETWORK = 0
+    ETHEREUM_TOKEN = 1
+    SOLANA_TOKEN = 2
+    ETHEREUM_DISPLAY_FORMAT = 3
+
+
+class EthereumABIType(IntEnum):
+    ABI_ADDRESS = 0
+    ABI_UINT256 = 1
+    ABI_UINT248 = 2
+    ABI_UINT216 = 50
+    ABI_UINT160 = 3
+    ABI_UINT128 = 4
+    ABI_UINT120 = 5
+    ABI_UINT112 = 6
+    ABI_UINT96 = 7
+    ABI_UINT72 = 8
+    ABI_UINT64 = 9
+    ABI_UINT48 = 10
+    ABI_UINT40 = 11
+    ABI_UINT32 = 12
+    ABI_UINT24 = 13
+    ABI_UINT16 = 14
+    ABI_UINT8 = 15
+    ABI_BOOL = 16
+    ABI_INT160 = 17
+    ABI_INT128 = 18
+    ABI_INT64 = 19
+    ABI_INT32 = 40
+    ABI_INT24 = 41
+    ABI_INT256 = 42
+    ABI_BYTES32 = 20
+    ABI_BYTES16 = 21
+    ABI_BYTES8 = 22
+    ABI_BYTES4 = 23
+    ABI_BYTES20 = 24
+    ABI_BYTES = 30
+    ABI_STRING = 31
+
+
+class EthereumERC7730FieldFormatterType(IntEnum):
+    FORMATTER_ADDRESS_NAME = 0
+    FORMATTER_AMOUNT = 1
+    FORMATTER_TOKEN_AMOUNT = 2
+    FORMATTER_UNIT = 3
+    FORMATTER_RAW = 4
+    FORMATTER_DATE = 5
+    FORMATTER_CALLDATA = 6
+    FORMATTER_ENUM = 7
+    FORMATTER_DURATION = 8
+    FORMATTER_NFT_NAME = 9
+
+
+class EthereumERC7730ContainerPath(IntEnum):
+    FROM = 1
+    VALUE = 2
+    TO = 3
+    CHAIN_ID = 4
 
 
 class EthereumDataType(IntEnum):
@@ -495,26 +413,6 @@ class MoneroNetworkType(IntEnum):
     TESTNET = 1
     STAGENET = 2
     FAKECHAIN = 3
-
-
-class NEMMosaicLevy(IntEnum):
-    MosaicLevy_Absolute = 1
-    MosaicLevy_Percentile = 2
-
-
-class NEMSupplyChangeType(IntEnum):
-    SupplyChange_Increase = 1
-    SupplyChange_Decrease = 2
-
-
-class NEMModificationType(IntEnum):
-    CosignatoryModification_Add = 1
-    CosignatoryModification_Delete = 2
-
-
-class NEMImportanceTransferMode(IntEnum):
-    ImportanceTransfer_Activate = 1
-    ImportanceTransfer_Deactivate = 2
 
 
 class StellarAssetType(IntEnum):
@@ -537,248 +435,454 @@ class StellarSignerType(IntEnum):
     HASH = 2
 
 
-class TezosContractType(IntEnum):
-    Implicit = 0
-    Originated = 1
+class StellarSCValType(IntEnum):
+    SCV_BOOL = 0
+    SCV_VOID = 1
+    SCV_U32 = 3
+    SCV_I32 = 4
+    SCV_U64 = 5
+    SCV_I64 = 6
+    SCV_TIMEPOINT = 7
+    SCV_DURATION = 8
+    SCV_U128 = 9
+    SCV_I128 = 10
+    SCV_U256 = 11
+    SCV_I256 = 12
+    SCV_BYTES = 13
+    SCV_STRING = 14
+    SCV_SYMBOL = 15
+    SCV_VEC = 16
+    SCV_MAP = 17
+    SCV_ADDRESS = 18
 
 
-class TezosBallotType(IntEnum):
-    Yay = 0
-    Nay = 1
-    Pass = 2
+class StellarContractIDPreimageType(IntEnum):
+    CONTRACT_ID_PREIMAGE_FROM_ADDRESS = 0
 
 
-class BinanceGetAddress(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 700
+class StellarContractExecutableType(IntEnum):
+    CONTRACT_EXECUTABLE_WASM = 0
+
+
+class StellarSorobanAuthorizedFunctionType(IntEnum):
+    SOROBAN_AUTHORIZED_FUNCTION_TYPE_CONTRACT_FN = 0
+    SOROBAN_AUTHORIZED_FUNCTION_TYPE_CREATE_CONTRACT_V2_HOST_FN = 2
+
+
+class StellarHostFunctionType(IntEnum):
+    HOST_FUNCTION_TYPE_INVOKE_CONTRACT = 0
+    HOST_FUNCTION_TYPE_CREATE_CONTRACT_V2 = 3
+
+
+class StellarSorobanCredentialsType(IntEnum):
+    SOROBAN_CREDENTIALS_SOURCE_ACCOUNT = 0
+    SOROBAN_CREDENTIALS_ADDRESS_V2 = 2
+    SOROBAN_CREDENTIALS_ADDRESS_WITH_DELEGATES = 3
+
+
+class StellarSorobanAuthorizationEnvelopeType(IntEnum):
+    ENVELOPE_TYPE_SOROBAN_AUTHORIZATION_WITH_ADDRESS = 10
+
+
+class ThpMessageType(IntEnum):
+    Cancel = 20
+    ButtonRequest = 26
+    ButtonAck = 27
+    ThpPairingRequest = 1008
+    ThpPairingRequestApproved = 1009
+    ThpSelectMethod = 1010
+    ThpPairingPreparationsFinished = 1011
+    ThpCredentialRequest = 1016
+    ThpCredentialResponse = 1017
+    ThpEndRequest = 1018
+    ThpEndResponse = 1019
+    ThpCodeEntryCommitment = 1024
+    ThpCodeEntryChallenge = 1025
+    ThpCodeEntryCpaceTrezor = 1026
+    ThpCodeEntryCpaceHostTag = 1027
+    ThpCodeEntrySecret = 1028
+    ThpQrCodeTag = 1032
+    ThpQrCodeSecret = 1033
+    ThpNfcTagHost = 1040
+    ThpNfcTagTrezor = 1041
+
+
+class ThpPairingMethod(IntEnum):
+    SkipPairing = 1
+    CodeEntry = 2
+    QrCode = 3
+    NFC = 4
+
+
+class TronResourceCode(IntEnum):
+    BANDWIDTH = 0
+    ENERGY = 1
+
+
+class TronRawContractType(IntEnum):
+    TransferContract = 1
+    VoteWitnessContract = 4
+    WithdrawBalanceContract = 13
+    TriggerSmartContract = 31
+    FreezeBalanceV2Contract = 54
+    UnfreezeBalanceV2Contract = 55
+    WithdrawExpireUnfreezeContract = 56
+    DelegateResourceContract = 57
+    UnDelegateResourceContract = 58
+
+
+class MessageType(IntEnum):
+    Initialize = 0
+    Ping = 1
+    Success = 2
+    Failure = 3
+    ChangePin = 4
+    WipeDevice = 5
+    GetEntropy = 9
+    Entropy = 10
+    LoadDevice = 13
+    ResetDevice = 14
+    SetBusy = 16
+    Features = 17
+    PinMatrixRequest = 18
+    PinMatrixAck = 19
+    Cancel = 20
+    LockDevice = 24
+    ApplySettings = 25
+    ButtonRequest = 26
+    ButtonAck = 27
+    ApplyFlags = 28
+    GetNonce = 31
+    Nonce = 33
+    BackupDevice = 34
+    EntropyRequest = 35
+    EntropyAck = 36
+    PaymentRequest = 37
+    EntropyCheckReady = 994
+    EntropyCheckContinue = 995
+    PassphraseRequest = 41
+    PassphraseAck = 42
+    RecoveryDevice = 45
+    WordRequest = 46
+    WordAck = 47
+    GetFeatures = 55
+    SdProtect = 79
+    ChangeWipeCode = 82
+    EndSession = 83
+    DoPreauthorized = 84
+    PreauthorizedRequest = 85
+    CancelAuthorization = 86
+    RebootToBootloader = 87
+    GetFirmwareHash = 88
+    FirmwareHash = 89
+    UnlockPath = 93
+    UnlockedPathRequest = 94
+    ShowDeviceTutorial = 95
+    UnlockBootloader = 96
+    AuthenticateDevice = 97
+    AuthenticityProof = 98
+    AuthenticityProofSizes = 99
+    ChangeLanguage = 990
+    DataChunkRequest = 991
+    DataChunkAck = 992
+    SetBrightness = 993
+    GetSerialNumber = 996
+    SerialNumber = 997
+    GetAuthenticityProofChunk = 998
+    AuthenticityProofChunk = 999
+    SetU2FCounter = 63
+    GetNextU2FCounter = 80
+    NextU2FCounter = 81
+    FirmwareErase = 6
+    FirmwareUpload = 7
+    FirmwareRequest = 8
+    ProdTestT1 = 32
+    BleUnpair = 8001
+    GetPublicKey = 11
+    PublicKey = 12
+    SignTx = 15
+    TxRequest = 21
+    TxAck = 22
+    GetAddress = 29
+    Address = 30
+    SignMessage = 38
+    VerifyMessage = 39
+    MessageSignature = 40
+    GetOwnershipId = 43
+    OwnershipId = 44
+    GetOwnershipProof = 49
+    OwnershipProof = 50
+    AuthorizeCoinJoin = 51
+    CipherKeyValue = 23
+    CipheredKeyValue = 48
+    SignIdentity = 53
+    SignedIdentity = 54
+    GetECDHSessionKey = 61
+    ECDHSessionKey = 62
+    PaymentNotification = 52
+    DebugLinkDecision = 100
+    DebugLinkGetState = 101
+    DebugLinkState = 102
+    DebugLinkStop = 103
+    DebugLinkLog = 104
+    DebugLinkMemoryRead = 110
+    DebugLinkMemory = 111
+    DebugLinkMemoryWrite = 112
+    DebugLinkFlashErase = 113
+    DebugLinkLayout = 9001
+    DebugLinkReseedRandom = 9002
+    DebugLinkRecordScreen = 9003
+    DebugLinkEraseSdCard = 9005
+    DebugLinkWatchLayout = 9006
+    DebugLinkResetDebugEvents = 9007
+    DebugLinkOptigaSetSecMax = 9008
+    DebugLinkGetGcInfo = 9009
+    DebugLinkGcInfo = 9010
+    DebugLinkGetPairingInfo = 9011
+    DebugLinkPairingInfo = 9012
+    DebugLinkSetLogFilter = 9013
+    DebugLinkK1N1Connected = 9014
+    DebugLinkK1N1Write = 9015
+    DebugLinkK1N1Read = 9016
+    DebugLinkK1N1Response = 9017
+    DebugLinkSetBatteryState = 9018
+    EthereumGetPublicKey = 450
+    EthereumPublicKey = 451
+    EthereumGetAddress = 56
+    EthereumAddress = 57
+    EthereumSignTx = 58
+    EthereumSignTxEIP1559 = 452
+    EthereumTxRequest = 59
+    EthereumTxAck = 60
+    EthereumSignMessage = 64
+    EthereumVerifyMessage = 65
+    EthereumMessageSignature = 66
+    EthereumSignTypedData = 464
+    EthereumTypedDataStructRequest = 465
+    EthereumTypedDataStructAck = 466
+    EthereumTypedDataValueRequest = 467
+    EthereumTypedDataValueAck = 468
+    EthereumTypedDataSignature = 469
+    EthereumSignTypedHash = 470
+    EthereumDefinitionRequest = 471
+    EthereumDefinitionAck = 472
+    StellarSignTx = 202
+    StellarTxOpRequest = 203
+    StellarGetAddress = 207
+    StellarAddress = 208
+    StellarCreateAccountOp = 210
+    StellarPaymentOp = 211
+    StellarPathPaymentStrictReceiveOp = 212
+    StellarManageSellOfferOp = 213
+    StellarCreatePassiveSellOfferOp = 214
+    StellarSetOptionsOp = 215
+    StellarChangeTrustOp = 216
+    StellarAllowTrustOp = 217
+    StellarAccountMergeOp = 218
+    StellarManageDataOp = 220
+    StellarBumpSequenceOp = 221
+    StellarManageBuyOfferOp = 222
+    StellarPathPaymentStrictSendOp = 223
+    StellarClaimClaimableBalanceOp = 225
+    StellarSignedTx = 230
+    StellarInvokeHostFunctionOp = 235
+    StellarTxExtRequest = 238
+    StellarTxExt = 239
+    StellarSignSorobanAuthorization = 240
+    StellarSorobanAuthorizationSignature = 241
+    CardanoGetPublicKey = 305
+    CardanoPublicKey = 306
+    CardanoGetAddress = 307
+    CardanoAddress = 308
+    CardanoTxItemAck = 313
+    CardanoTxAuxiliaryDataSupplement = 314
+    CardanoTxWitnessRequest = 315
+    CardanoTxWitnessResponse = 316
+    CardanoTxHostAck = 317
+    CardanoTxBodyHash = 318
+    CardanoSignTxFinished = 319
+    CardanoSignTxInit = 320
+    CardanoTxInput = 321
+    CardanoTxOutput = 322
+    CardanoAssetGroup = 323
+    CardanoToken = 324
+    CardanoTxCertificate = 325
+    CardanoTxWithdrawal = 326
+    CardanoTxAuxiliaryData = 327
+    CardanoPoolOwner = 328
+    CardanoPoolRelayParameters = 329
+    CardanoGetNativeScriptHash = 330
+    CardanoNativeScriptHash = 331
+    CardanoTxMint = 332
+    CardanoTxCollateralInput = 333
+    CardanoTxRequiredSigner = 334
+    CardanoTxInlineDatumChunk = 335
+    CardanoTxReferenceScriptChunk = 336
+    CardanoTxReferenceInput = 337
+    CardanoSignMessageInit = 338
+    CardanoMessageDataRequest = 339
+    CardanoMessageDataResponse = 340
+    CardanoMessageSignature = 341
+    RippleGetAddress = 400
+    RippleAddress = 401
+    RippleSignTx = 402
+    RippleSignedTx = 403
+    MoneroTransactionInitRequest = 501
+    MoneroTransactionInitAck = 502
+    MoneroTransactionSetInputRequest = 503
+    MoneroTransactionSetInputAck = 504
+    MoneroTransactionInputViniRequest = 507
+    MoneroTransactionInputViniAck = 508
+    MoneroTransactionAllInputsSetRequest = 509
+    MoneroTransactionAllInputsSetAck = 510
+    MoneroTransactionSetOutputRequest = 511
+    MoneroTransactionSetOutputAck = 512
+    MoneroTransactionAllOutSetRequest = 513
+    MoneroTransactionAllOutSetAck = 514
+    MoneroTransactionSignInputRequest = 515
+    MoneroTransactionSignInputAck = 516
+    MoneroTransactionFinalRequest = 517
+    MoneroTransactionFinalAck = 518
+    MoneroKeyImageExportInitRequest = 530
+    MoneroKeyImageExportInitAck = 531
+    MoneroKeyImageSyncStepRequest = 532
+    MoneroKeyImageSyncStepAck = 533
+    MoneroKeyImageSyncFinalRequest = 534
+    MoneroKeyImageSyncFinalAck = 535
+    MoneroGetAddress = 540
+    MoneroAddress = 541
+    MoneroGetWatchKey = 542
+    MoneroWatchKey = 543
+    DebugMoneroDiagRequest = 546
+    DebugMoneroDiagAck = 547
+    MoneroGetTxKeyRequest = 550
+    MoneroGetTxKeyAck = 551
+    MoneroLiveRefreshStartRequest = 552
+    MoneroLiveRefreshStartAck = 553
+    MoneroLiveRefreshStepRequest = 554
+    MoneroLiveRefreshStepAck = 555
+    MoneroLiveRefreshFinalRequest = 556
+    MoneroLiveRefreshFinalAck = 557
+    WebAuthnListResidentCredentials = 800
+    WebAuthnCredentials = 801
+    WebAuthnAddResidentCredential = 802
+    WebAuthnRemoveResidentCredential = 803
+    WebAuthnCredentialsAck = 804
+    SolanaGetPublicKey = 900
+    SolanaPublicKey = 901
+    SolanaGetAddress = 902
+    SolanaAddress = 903
+    SolanaSignTx = 904
+    SolanaTxSignature = 905
+    SolanaSignMessage = 906
+    SolanaMessageSignature = 907
+    SolanaVerifyMessage = 908
+    ThpCreateNewSession = 1000
+    ThpCredentialRequest = 1016
+    ThpCredentialResponse = 1017
+    NostrGetPubkey = 2001
+    NostrPubkey = 2002
+    NostrSignEvent = 2003
+    NostrEventSignature = 2004
+    EvoluGetNode = 2100
+    EvoluNode = 2101
+    EvoluSignRegistrationRequest = 2102
+    EvoluRegistrationRequest = 2103
+    EvoluGetDelegatedIdentityKey = 2104
+    EvoluDelegatedIdentityKey = 2105
+    EvoluIndexManagement = 2106
+    EvoluIndexManagementResponse = 2107
+    TronGetAddress = 2200
+    TronAddress = 2201
+    TronSignTx = 2202
+    TronSignature = 2203
+    TronContractRequest = 2204
+    TronTransferContract = 2205
+    TronTriggerSmartContract = 2206
+    TronFreezeBalanceV2Contract = 2207
+    TronUnfreezeBalanceV2Contract = 2208
+    TronWithdrawUnfreeze = 2209
+    TronVoteWitnessContract = 2210
+    TronDelegateResourceContract = 2211
+    TronUnDelegateResourceContract = 2212
+    TronWithdrawBalance = 2213
+    BenchmarkListNames = 9100
+    BenchmarkNames = 9101
+    BenchmarkRun = 9102
+    BenchmarkResult = 9103
+    TelemetryGet = 1100
+    Telemetry = 1101
+    ExtAppLoad = 9200
+    ExtAppLoaded = 9201
+    ExtAppHeaderRequest = 9202
+    ExtAppHeaderAck = 9203
+    ExtAppRootPacketRequest = 9204
+    ExtAppRootPacketAck = 9205
+    ExtAppDataChunkRequest = 9206
+    ExtAppDataChunkAck = 9207
+    ExtAppMessage = 9208
+    ExtAppResponse = 9209
+
+
+class BenchmarkListNames(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9100
+
+
+class BenchmarkNames(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9101
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
+        1: protobuf.Field("names", "string", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        show_display: Optional["bool"] = None,
+        names: Sequence[str] | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.show_display = show_display
+        self.names: Sequence[str] = names if names is not None else []
 
 
-class BinanceAddress(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 701
+class BenchmarkRun(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9102
     FIELDS = {
-        1: protobuf.Field("address", "string", repeated=False, required=True),
+        1: protobuf.Field("name", "string", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address: "str",
+        name: str | None = None,
     ) -> None:
-        self.address = address
+        self.name = name
 
 
-class BinanceGetPublicKey(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 702
+class BenchmarkResult(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9103
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
+        1: protobuf.Field("value", "string", repeated=False, required=False, default=None),
+        3: protobuf.Field("unit", "string", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        show_display: Optional["bool"] = None,
+        value: str | None = None,
+        unit: str | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.show_display = show_display
-
-
-class BinancePublicKey(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 703
-    FIELDS = {
-        1: protobuf.Field("public_key", "bytes", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        public_key: "bytes",
-    ) -> None:
-        self.public_key = public_key
-
-
-class BinanceSignTx(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 704
-    FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("msg_count", "uint32", repeated=False, required=True),
-        3: protobuf.Field("account_number", "sint64", repeated=False, required=True),
-        4: protobuf.Field("chain_id", "string", repeated=False, required=False),
-        5: protobuf.Field("memo", "string", repeated=False, required=False),
-        6: protobuf.Field("sequence", "sint64", repeated=False, required=True),
-        7: protobuf.Field("source", "sint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        msg_count: "int",
-        account_number: "int",
-        sequence: "int",
-        source: "int",
-        address_n: Optional[Sequence["int"]] = None,
-        chain_id: Optional["str"] = None,
-        memo: Optional["str"] = None,
-    ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.msg_count = msg_count
-        self.account_number = account_number
-        self.sequence = sequence
-        self.source = source
-        self.chain_id = chain_id
-        self.memo = memo
-
-
-class BinanceTxRequest(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 705
-
-
-class BinanceTransferMsg(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 706
-    FIELDS = {
-        1: protobuf.Field("inputs", "BinanceInputOutput", repeated=True, required=False),
-        2: protobuf.Field("outputs", "BinanceInputOutput", repeated=True, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        inputs: Optional[Sequence["BinanceInputOutput"]] = None,
-        outputs: Optional[Sequence["BinanceInputOutput"]] = None,
-    ) -> None:
-        self.inputs: Sequence["BinanceInputOutput"] = inputs if inputs is not None else []
-        self.outputs: Sequence["BinanceInputOutput"] = outputs if outputs is not None else []
-
-
-class BinanceOrderMsg(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 707
-    FIELDS = {
-        1: protobuf.Field("id", "string", repeated=False, required=False),
-        2: protobuf.Field("ordertype", "BinanceOrderType", repeated=False, required=True),
-        3: protobuf.Field("price", "sint64", repeated=False, required=True),
-        4: protobuf.Field("quantity", "sint64", repeated=False, required=True),
-        5: protobuf.Field("sender", "string", repeated=False, required=False),
-        6: protobuf.Field("side", "BinanceOrderSide", repeated=False, required=True),
-        7: protobuf.Field("symbol", "string", repeated=False, required=False),
-        8: protobuf.Field("timeinforce", "BinanceTimeInForce", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        ordertype: "BinanceOrderType",
-        price: "int",
-        quantity: "int",
-        side: "BinanceOrderSide",
-        timeinforce: "BinanceTimeInForce",
-        id: Optional["str"] = None,
-        sender: Optional["str"] = None,
-        symbol: Optional["str"] = None,
-    ) -> None:
-        self.ordertype = ordertype
-        self.price = price
-        self.quantity = quantity
-        self.side = side
-        self.timeinforce = timeinforce
-        self.id = id
-        self.sender = sender
-        self.symbol = symbol
-
-
-class BinanceCancelMsg(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 708
-    FIELDS = {
-        1: protobuf.Field("refid", "string", repeated=False, required=False),
-        2: protobuf.Field("sender", "string", repeated=False, required=False),
-        3: protobuf.Field("symbol", "string", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        refid: Optional["str"] = None,
-        sender: Optional["str"] = None,
-        symbol: Optional["str"] = None,
-    ) -> None:
-        self.refid = refid
-        self.sender = sender
-        self.symbol = symbol
-
-
-class BinanceSignedTx(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 709
-    FIELDS = {
-        1: protobuf.Field("signature", "bytes", repeated=False, required=True),
-        2: protobuf.Field("public_key", "bytes", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        signature: "bytes",
-        public_key: "bytes",
-    ) -> None:
-        self.signature = signature
-        self.public_key = public_key
-
-
-class BinanceInputOutput(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("address", "string", repeated=False, required=True),
-        2: protobuf.Field("coins", "BinanceCoin", repeated=True, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        address: "str",
-        coins: Optional[Sequence["BinanceCoin"]] = None,
-    ) -> None:
-        self.coins: Sequence["BinanceCoin"] = coins if coins is not None else []
-        self.address = address
-
-
-class BinanceCoin(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("amount", "sint64", repeated=False, required=True),
-        2: protobuf.Field("denom", "string", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        amount: "int",
-        denom: "str",
-    ) -> None:
-        self.amount = amount
-        self.denom = denom
+        self.value = value
+        self.unit = unit
 
 
 class Success(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 2
     FIELDS = {
-        1: protobuf.Field("message", "string", repeated=False, required=False),
+        1: protobuf.Field("message", "string", repeated=False, required=False, default=''),
     }
 
     def __init__(
         self,
         *,
-        message: Optional["str"] = '',
+        message: str | None = '',
     ) -> None:
         self.message = message
 
@@ -786,15 +890,15 @@ class Success(protobuf.MessageType):
 class Failure(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 3
     FIELDS = {
-        1: protobuf.Field("code", "FailureType", repeated=False, required=False),
-        2: protobuf.Field("message", "string", repeated=False, required=False),
+        1: protobuf.Field("code", "FailureType", repeated=False, required=False, default=None),
+        2: protobuf.Field("message", "string", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        code: Optional["FailureType"] = None,
-        message: Optional["str"] = None,
+        code: FailureType | None = None,
+        message: str | None = None,
     ) -> None:
         self.code = code
         self.message = message
@@ -803,18 +907,21 @@ class Failure(protobuf.MessageType):
 class ButtonRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 26
     FIELDS = {
-        1: protobuf.Field("code", "ButtonRequestType", repeated=False, required=False),
-        2: protobuf.Field("pages", "uint32", repeated=False, required=False),
+        1: protobuf.Field("code", "ButtonRequestType", repeated=False, required=False, default=None),
+        2: protobuf.Field("pages", "uint32", repeated=False, required=False, default=None),
+        4: protobuf.Field("name", "string", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        code: Optional["ButtonRequestType"] = None,
-        pages: Optional["int"] = None,
+        code: ButtonRequestType | None = None,
+        pages: int | None = None,
+        name: str | None = None,
     ) -> None:
         self.code = code
         self.pages = pages
+        self.name = name
 
 
 class ButtonAck(protobuf.MessageType):
@@ -824,13 +931,13 @@ class ButtonAck(protobuf.MessageType):
 class PinMatrixRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 18
     FIELDS = {
-        1: protobuf.Field("type", "PinMatrixRequestType", repeated=False, required=False),
+        1: protobuf.Field("type", "PinMatrixRequestType", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        type: Optional["PinMatrixRequestType"] = None,
+        type: PinMatrixRequestType | None = None,
     ) -> None:
         self.type = type
 
@@ -844,61 +951,30 @@ class PinMatrixAck(protobuf.MessageType):
     def __init__(
         self,
         *,
-        pin: "str",
+        pin: str,
     ) -> None:
         self.pin = pin
 
 
 class PassphraseRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 41
-    FIELDS = {
-        1: protobuf.Field("_on_device", "bool", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        _on_device: Optional["bool"] = None,
-    ) -> None:
-        self._on_device = _on_device
 
 
 class PassphraseAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 42
     FIELDS = {
-        1: protobuf.Field("passphrase", "string", repeated=False, required=False),
-        2: protobuf.Field("_state", "bytes", repeated=False, required=False),
-        3: protobuf.Field("on_device", "bool", repeated=False, required=False),
+        1: protobuf.Field("passphrase", "string", repeated=False, required=False, default=None),
+        3: protobuf.Field("on_device", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        passphrase: Optional["str"] = None,
-        _state: Optional["bytes"] = None,
-        on_device: Optional["bool"] = None,
+        passphrase: str | None = None,
+        on_device: bool | None = None,
     ) -> None:
         self.passphrase = passphrase
-        self._state = _state
         self.on_device = on_device
-
-
-class Deprecated_PassphraseStateRequest(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 77
-    FIELDS = {
-        1: protobuf.Field("state", "bytes", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        state: Optional["bytes"] = None,
-    ) -> None:
-        self.state = state
-
-
-class Deprecated_PassphraseStateAck(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 78
 
 
 class HDNodeType(protobuf.MessageType):
@@ -908,19 +984,19 @@ class HDNodeType(protobuf.MessageType):
         2: protobuf.Field("fingerprint", "uint32", repeated=False, required=True),
         3: protobuf.Field("child_num", "uint32", repeated=False, required=True),
         4: protobuf.Field("chain_code", "bytes", repeated=False, required=True),
-        5: protobuf.Field("private_key", "bytes", repeated=False, required=False),
+        5: protobuf.Field("private_key", "bytes", repeated=False, required=False, default=None),
         6: protobuf.Field("public_key", "bytes", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        depth: "int",
-        fingerprint: "int",
-        child_num: "int",
-        chain_code: "bytes",
-        public_key: "bytes",
-        private_key: Optional["bytes"] = None,
+        depth: int,
+        fingerprint: int,
+        child_num: int,
+        chain_code: bytes,
+        public_key: bytes,
+        private_key: bytes | None = None,
     ) -> None:
         self.depth = depth
         self.fingerprint = fingerprint
@@ -930,54 +1006,206 @@ class HDNodeType(protobuf.MessageType):
         self.private_key = private_key
 
 
-class MultisigRedeemScriptType(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
+class PaymentRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 37
     FIELDS = {
-        1: protobuf.Field("pubkeys", "HDNodePathType", repeated=True, required=False),
-        2: protobuf.Field("signatures", "bytes", repeated=True, required=False),
-        3: protobuf.Field("m", "uint32", repeated=False, required=True),
-        4: protobuf.Field("nodes", "HDNodeType", repeated=True, required=False),
-        5: protobuf.Field("address_n", "uint32", repeated=True, required=False),
+        1: protobuf.Field("nonce", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("recipient_name", "string", repeated=False, required=True),
+        3: protobuf.Field("memos", "PaymentRequestMemo", repeated=True, required=False, default=None),
+        6: protobuf.Field("amount", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("signature", "bytes", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        m: "int",
-        pubkeys: Optional[Sequence["HDNodePathType"]] = None,
-        signatures: Optional[Sequence["bytes"]] = None,
-        nodes: Optional[Sequence["HDNodeType"]] = None,
-        address_n: Optional[Sequence["int"]] = None,
+        recipient_name: str,
+        signature: bytes,
+        memos: Sequence[PaymentRequestMemo] | None = None,
+        nonce: bytes | None = None,
+        amount: bytes | None = None,
     ) -> None:
-        self.pubkeys: Sequence["HDNodePathType"] = pubkeys if pubkeys is not None else []
-        self.signatures: Sequence["bytes"] = signatures if signatures is not None else []
-        self.nodes: Sequence["HDNodeType"] = nodes if nodes is not None else []
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.memos: Sequence[PaymentRequestMemo] = memos if memos is not None else []
+        self.recipient_name = recipient_name
+        self.signature = signature
+        self.nonce = nonce
+        self.amount = amount
+
+
+class Version(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("major", "uint32", repeated=False, required=True),
+        2: protobuf.Field("minor", "uint32", repeated=False, required=True),
+        3: protobuf.Field("patch", "uint32", repeated=False, required=False, default=0),
+        4: protobuf.Field("build", "uint32", repeated=False, required=False, default=0),
+    }
+
+    def __init__(
+        self,
+        *,
+        major: int,
+        minor: int,
+        patch: int | None = 0,
+        build: int | None = 0,
+    ) -> None:
+        self.major = major
+        self.minor = minor
+        self.patch = patch
+        self.build = build
+
+
+class PaymentRequestMemo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("text_memo", "TextMemo", repeated=False, required=False, default=None),
+        2: protobuf.Field("refund_memo", "RefundMemo", repeated=False, required=False, default=None),
+        3: protobuf.Field("coin_purchase_memo", "CoinPurchaseMemo", repeated=False, required=False, default=None),
+        4: protobuf.Field("text_details_memo", "TextDetailsMemo", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        text_memo: TextMemo | None = None,
+        refund_memo: RefundMemo | None = None,
+        coin_purchase_memo: CoinPurchaseMemo | None = None,
+        text_details_memo: TextDetailsMemo | None = None,
+    ) -> None:
+        self.text_memo = text_memo
+        self.refund_memo = refund_memo
+        self.coin_purchase_memo = coin_purchase_memo
+        self.text_details_memo = text_details_memo
+
+
+class TextMemo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("text", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        text: str,
+    ) -> None:
+        self.text = text
+
+
+class TextDetailsMemo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("title", "string", repeated=False, required=True),
+        2: protobuf.Field("text", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        title: str,
+        text: str,
+    ) -> None:
+        self.title = title
+        self.text = text
+
+
+class RefundMemo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("address", "string", repeated=False, required=True),
+        2: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        3: protobuf.Field("mac", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        address: str,
+        mac: bytes,
+        address_n: Sequence[int] | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.address = address
+        self.mac = mac
+
+
+class CoinPurchaseMemo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("coin_type", "uint32", repeated=False, required=True),
+        2: protobuf.Field("amount", "string", repeated=False, required=True),
+        3: protobuf.Field("address", "string", repeated=False, required=True),
+        4: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        5: protobuf.Field("mac", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        coin_type: int,
+        amount: str,
+        address: str,
+        mac: bytes,
+        address_n: Sequence[int] | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.coin_type = coin_type
+        self.amount = amount
+        self.address = address
+        self.mac = mac
+
+
+class MultisigRedeemScriptType(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("pubkeys", "HDNodePathType", repeated=True, required=False, default=None),
+        2: protobuf.Field("signatures", "bytes", repeated=True, required=False, default=None),
+        3: protobuf.Field("m", "uint32", repeated=False, required=True),
+        4: protobuf.Field("nodes", "HDNodeType", repeated=True, required=False, default=None),
+        5: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        6: protobuf.Field("pubkeys_order", "MultisigPubkeysOrder", repeated=False, required=False, default=MultisigPubkeysOrder.PRESERVED),
+    }
+
+    def __init__(
+        self,
+        *,
+        m: int,
+        pubkeys: Sequence[HDNodePathType] | None = None,
+        signatures: Sequence[bytes] | None = None,
+        nodes: Sequence[HDNodeType] | None = None,
+        address_n: Sequence[int] | None = None,
+        pubkeys_order: MultisigPubkeysOrder | None = MultisigPubkeysOrder.PRESERVED,
+    ) -> None:
+        self.pubkeys: Sequence[HDNodePathType] = pubkeys if pubkeys is not None else []
+        self.signatures: Sequence[bytes] = signatures if signatures is not None else []
+        self.nodes: Sequence[HDNodeType] = nodes if nodes is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.m = m
+        self.pubkeys_order = pubkeys_order
 
 
 class GetPublicKey(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 11
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("ecdsa_curve_name", "string", repeated=False, required=False),
-        3: protobuf.Field("show_display", "bool", repeated=False, required=False),
-        4: protobuf.Field("coin_name", "string", repeated=False, required=False),
-        5: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False),
-        6: protobuf.Field("ignore_xpub_magic", "bool", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("ecdsa_curve_name", "string", repeated=False, required=False, default=None),
+        3: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
+        4: protobuf.Field("coin_name", "string", repeated=False, required=False, default='Bitcoin'),
+        5: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False, default=InputScriptType.SPENDADDRESS),
+        6: protobuf.Field("ignore_xpub_magic", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        ecdsa_curve_name: Optional["str"] = None,
-        show_display: Optional["bool"] = None,
-        coin_name: Optional["str"] = 'Bitcoin',
-        script_type: Optional["InputScriptType"] = InputScriptType.SPENDADDRESS,
-        ignore_xpub_magic: Optional["bool"] = None,
+        address_n: Sequence[int] | None = None,
+        ecdsa_curve_name: str | None = None,
+        show_display: bool | None = None,
+        coin_name: str | None = 'Bitcoin',
+        script_type: InputScriptType | None = InputScriptType.SPENDADDRESS,
+        ignore_xpub_magic: bool | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.ecdsa_curve_name = ecdsa_curve_name
         self.show_display = show_display
         self.coin_name = coin_name
@@ -990,62 +1218,68 @@ class PublicKey(protobuf.MessageType):
     FIELDS = {
         1: protobuf.Field("node", "HDNodeType", repeated=False, required=True),
         2: protobuf.Field("xpub", "string", repeated=False, required=True),
-        3: protobuf.Field("root_fingerprint", "uint32", repeated=False, required=False),
+        3: protobuf.Field("root_fingerprint", "uint32", repeated=False, required=False, default=None),
+        4: protobuf.Field("descriptor", "string", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        node: "HDNodeType",
-        xpub: "str",
-        root_fingerprint: Optional["int"] = None,
+        node: HDNodeType,
+        xpub: str,
+        root_fingerprint: int | None = None,
+        descriptor: str | None = None,
     ) -> None:
         self.node = node
         self.xpub = xpub
         self.root_fingerprint = root_fingerprint
+        self.descriptor = descriptor
 
 
 class GetAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 29
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("coin_name", "string", repeated=False, required=False),
-        3: protobuf.Field("show_display", "bool", repeated=False, required=False),
-        4: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False),
-        5: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False),
-        6: protobuf.Field("ignore_xpub_magic", "bool", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("coin_name", "string", repeated=False, required=False, default='Bitcoin'),
+        3: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
+        4: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False, default=None),
+        5: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False, default=InputScriptType.SPENDADDRESS),
+        6: protobuf.Field("ignore_xpub_magic", "bool", repeated=False, required=False, default=None),
+        7: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        coin_name: Optional["str"] = 'Bitcoin',
-        show_display: Optional["bool"] = None,
-        multisig: Optional["MultisigRedeemScriptType"] = None,
-        script_type: Optional["InputScriptType"] = InputScriptType.SPENDADDRESS,
-        ignore_xpub_magic: Optional["bool"] = None,
+        address_n: Sequence[int] | None = None,
+        coin_name: str | None = 'Bitcoin',
+        show_display: bool | None = None,
+        multisig: MultisigRedeemScriptType | None = None,
+        script_type: InputScriptType | None = InputScriptType.SPENDADDRESS,
+        ignore_xpub_magic: bool | None = None,
+        chunkify: bool | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.coin_name = coin_name
         self.show_display = show_display
         self.multisig = multisig
         self.script_type = script_type
         self.ignore_xpub_magic = ignore_xpub_magic
+        self.chunkify = chunkify
 
 
 class Address(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 30
     FIELDS = {
         1: protobuf.Field("address", "string", repeated=False, required=True),
-        2: protobuf.Field("mac", "bytes", repeated=False, required=False),
+        2: protobuf.Field("mac", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address: "str",
-        mac: Optional["bytes"] = None,
+        address: str,
+        mac: bytes | None = None,
     ) -> None:
         self.address = address
         self.mac = mac
@@ -1054,21 +1288,21 @@ class Address(protobuf.MessageType):
 class GetOwnershipId(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 43
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("coin_name", "string", repeated=False, required=False),
-        3: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False),
-        4: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("coin_name", "string", repeated=False, required=False, default='Bitcoin'),
+        3: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False, default=None),
+        4: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False, default=InputScriptType.SPENDADDRESS),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        coin_name: Optional["str"] = 'Bitcoin',
-        multisig: Optional["MultisigRedeemScriptType"] = None,
-        script_type: Optional["InputScriptType"] = InputScriptType.SPENDADDRESS,
+        address_n: Sequence[int] | None = None,
+        coin_name: str | None = 'Bitcoin',
+        multisig: MultisigRedeemScriptType | None = None,
+        script_type: InputScriptType | None = InputScriptType.SPENDADDRESS,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.coin_name = coin_name
         self.multisig = multisig
         self.script_type = script_type
@@ -1083,7 +1317,7 @@ class OwnershipId(protobuf.MessageType):
     def __init__(
         self,
         *,
-        ownership_id: "bytes",
+        ownership_id: bytes,
     ) -> None:
         self.ownership_id = ownership_id
 
@@ -1091,27 +1325,30 @@ class OwnershipId(protobuf.MessageType):
 class SignMessage(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 38
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
         2: protobuf.Field("message", "bytes", repeated=False, required=True),
-        3: protobuf.Field("coin_name", "string", repeated=False, required=False),
-        4: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False),
-        5: protobuf.Field("no_script_type", "bool", repeated=False, required=False),
+        3: protobuf.Field("coin_name", "string", repeated=False, required=False, default='Bitcoin'),
+        4: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False, default=InputScriptType.SPENDADDRESS),
+        5: protobuf.Field("no_script_type", "bool", repeated=False, required=False, default=None),
+        6: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        message: "bytes",
-        address_n: Optional[Sequence["int"]] = None,
-        coin_name: Optional["str"] = 'Bitcoin',
-        script_type: Optional["InputScriptType"] = InputScriptType.SPENDADDRESS,
-        no_script_type: Optional["bool"] = None,
+        message: bytes,
+        address_n: Sequence[int] | None = None,
+        coin_name: str | None = 'Bitcoin',
+        script_type: InputScriptType | None = InputScriptType.SPENDADDRESS,
+        no_script_type: bool | None = None,
+        chunkify: bool | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.message = message
         self.coin_name = coin_name
         self.script_type = script_type
         self.no_script_type = no_script_type
+        self.chunkify = chunkify
 
 
 class MessageSignature(protobuf.MessageType):
@@ -1124,8 +1361,8 @@ class MessageSignature(protobuf.MessageType):
     def __init__(
         self,
         *,
-        address: "str",
-        signature: "bytes",
+        address: str,
+        signature: bytes,
     ) -> None:
         self.address = address
         self.signature = signature
@@ -1137,21 +1374,24 @@ class VerifyMessage(protobuf.MessageType):
         1: protobuf.Field("address", "string", repeated=False, required=True),
         2: protobuf.Field("signature", "bytes", repeated=False, required=True),
         3: protobuf.Field("message", "bytes", repeated=False, required=True),
-        4: protobuf.Field("coin_name", "string", repeated=False, required=False),
+        4: protobuf.Field("coin_name", "string", repeated=False, required=False, default='Bitcoin'),
+        5: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address: "str",
-        signature: "bytes",
-        message: "bytes",
-        coin_name: Optional["str"] = 'Bitcoin',
+        address: str,
+        signature: bytes,
+        message: bytes,
+        coin_name: str | None = 'Bitcoin',
+        chunkify: bool | None = None,
     ) -> None:
         self.address = address
         self.signature = signature
         self.message = message
         self.coin_name = coin_name
+        self.chunkify = chunkify
 
 
 class SignTx(protobuf.MessageType):
@@ -1159,33 +1399,39 @@ class SignTx(protobuf.MessageType):
     FIELDS = {
         1: protobuf.Field("outputs_count", "uint32", repeated=False, required=True),
         2: protobuf.Field("inputs_count", "uint32", repeated=False, required=True),
-        3: protobuf.Field("coin_name", "string", repeated=False, required=False),
-        4: protobuf.Field("version", "uint32", repeated=False, required=False),
-        5: protobuf.Field("lock_time", "uint32", repeated=False, required=False),
-        6: protobuf.Field("expiry", "uint32", repeated=False, required=False),
-        7: protobuf.Field("overwintered", "bool", repeated=False, required=False),
-        8: protobuf.Field("version_group_id", "uint32", repeated=False, required=False),
-        9: protobuf.Field("timestamp", "uint32", repeated=False, required=False),
-        10: protobuf.Field("branch_id", "uint32", repeated=False, required=False),
-        11: protobuf.Field("amount_unit", "AmountUnit", repeated=False, required=False),
-        12: protobuf.Field("decred_staking_ticket", "bool", repeated=False, required=False),
+        3: protobuf.Field("coin_name", "string", repeated=False, required=False, default='Bitcoin'),
+        4: protobuf.Field("version", "uint32", repeated=False, required=False, default=1),
+        5: protobuf.Field("lock_time", "uint32", repeated=False, required=False, default=0),
+        6: protobuf.Field("expiry", "uint32", repeated=False, required=False, default=None),
+        7: protobuf.Field("overwintered", "bool", repeated=False, required=False, default=None),
+        8: protobuf.Field("version_group_id", "uint32", repeated=False, required=False, default=None),
+        9: protobuf.Field("timestamp", "uint32", repeated=False, required=False, default=None),
+        10: protobuf.Field("branch_id", "uint32", repeated=False, required=False, default=None),
+        11: protobuf.Field("amount_unit", "AmountUnit", repeated=False, required=False, default=AmountUnit.BITCOIN),
+        12: protobuf.Field("decred_staking_ticket", "bool", repeated=False, required=False, default=False),
+        13: protobuf.Field("serialize", "bool", repeated=False, required=False, default=True),
+        14: protobuf.Field("coinjoin_request", "CoinJoinRequest", repeated=False, required=False, default=None),
+        15: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        outputs_count: "int",
-        inputs_count: "int",
-        coin_name: Optional["str"] = 'Bitcoin',
-        version: Optional["int"] = 1,
-        lock_time: Optional["int"] = 0,
-        expiry: Optional["int"] = None,
-        overwintered: Optional["bool"] = None,
-        version_group_id: Optional["int"] = None,
-        timestamp: Optional["int"] = None,
-        branch_id: Optional["int"] = None,
-        amount_unit: Optional["AmountUnit"] = AmountUnit.BITCOIN,
-        decred_staking_ticket: Optional["bool"] = False,
+        outputs_count: int,
+        inputs_count: int,
+        coin_name: str | None = 'Bitcoin',
+        version: int | None = 1,
+        lock_time: int | None = 0,
+        expiry: int | None = None,
+        overwintered: bool | None = None,
+        version_group_id: int | None = None,
+        timestamp: int | None = None,
+        branch_id: int | None = None,
+        amount_unit: AmountUnit | None = AmountUnit.BITCOIN,
+        decred_staking_ticket: bool | None = False,
+        serialize: bool | None = True,
+        coinjoin_request: CoinJoinRequest | None = None,
+        chunkify: bool | None = None,
     ) -> None:
         self.outputs_count = outputs_count
         self.inputs_count = inputs_count
@@ -1199,22 +1445,25 @@ class SignTx(protobuf.MessageType):
         self.branch_id = branch_id
         self.amount_unit = amount_unit
         self.decred_staking_ticket = decred_staking_ticket
+        self.serialize = serialize
+        self.coinjoin_request = coinjoin_request
+        self.chunkify = chunkify
 
 
 class TxRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 21
     FIELDS = {
-        1: protobuf.Field("request_type", "RequestType", repeated=False, required=False),
-        2: protobuf.Field("details", "TxRequestDetailsType", repeated=False, required=False),
-        3: protobuf.Field("serialized", "TxRequestSerializedType", repeated=False, required=False),
+        1: protobuf.Field("request_type", "RequestType", repeated=False, required=False, default=None),
+        2: protobuf.Field("details", "TxRequestDetailsType", repeated=False, required=False, default=None),
+        3: protobuf.Field("serialized", "TxRequestSerializedType", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        request_type: Optional["RequestType"] = None,
-        details: Optional["TxRequestDetailsType"] = None,
-        serialized: Optional["TxRequestSerializedType"] = None,
+        request_type: RequestType | None = None,
+        details: TxRequestDetailsType | None = None,
+        serialized: TxRequestSerializedType | None = None,
     ) -> None:
         self.request_type = request_type
         self.details = details
@@ -1224,13 +1473,13 @@ class TxRequest(protobuf.MessageType):
 class TxAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 22
     FIELDS = {
-        1: protobuf.Field("tx", "TransactionType", repeated=False, required=False),
+        1: protobuf.Field("tx", "TransactionType", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        tx: Optional["TransactionType"] = None,
+        tx: TransactionType | None = None,
     ) -> None:
         self.tx = tx
 
@@ -1238,45 +1487,47 @@ class TxAck(protobuf.MessageType):
 class TxInput(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
         2: protobuf.Field("prev_hash", "bytes", repeated=False, required=True),
         3: protobuf.Field("prev_index", "uint32", repeated=False, required=True),
-        4: protobuf.Field("script_sig", "bytes", repeated=False, required=False),
-        5: protobuf.Field("sequence", "uint32", repeated=False, required=False),
-        6: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False),
-        7: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False),
+        4: protobuf.Field("script_sig", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("sequence", "uint32", repeated=False, required=False, default=4294967295),
+        6: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False, default=InputScriptType.SPENDADDRESS),
+        7: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False, default=None),
         8: protobuf.Field("amount", "uint64", repeated=False, required=True),
-        9: protobuf.Field("decred_tree", "uint32", repeated=False, required=False),
-        13: protobuf.Field("witness", "bytes", repeated=False, required=False),
-        14: protobuf.Field("ownership_proof", "bytes", repeated=False, required=False),
-        15: protobuf.Field("commitment_data", "bytes", repeated=False, required=False),
-        16: protobuf.Field("orig_hash", "bytes", repeated=False, required=False),
-        17: protobuf.Field("orig_index", "uint32", repeated=False, required=False),
-        18: protobuf.Field("decred_staking_spend", "DecredStakingSpendType", repeated=False, required=False),
-        19: protobuf.Field("script_pubkey", "bytes", repeated=False, required=False),
+        9: protobuf.Field("decred_tree", "uint32", repeated=False, required=False, default=None),
+        13: protobuf.Field("witness", "bytes", repeated=False, required=False, default=None),
+        14: protobuf.Field("ownership_proof", "bytes", repeated=False, required=False, default=None),
+        15: protobuf.Field("commitment_data", "bytes", repeated=False, required=False, default=None),
+        16: protobuf.Field("orig_hash", "bytes", repeated=False, required=False, default=None),
+        17: protobuf.Field("orig_index", "uint32", repeated=False, required=False, default=None),
+        18: protobuf.Field("decred_staking_spend", "DecredStakingSpendType", repeated=False, required=False, default=None),
+        19: protobuf.Field("script_pubkey", "bytes", repeated=False, required=False, default=None),
+        20: protobuf.Field("coinjoin_flags", "uint32", repeated=False, required=False, default=0),
     }
 
     def __init__(
         self,
         *,
-        prev_hash: "bytes",
-        prev_index: "int",
-        amount: "int",
-        address_n: Optional[Sequence["int"]] = None,
-        script_sig: Optional["bytes"] = None,
-        sequence: Optional["int"] = 4294967295,
-        script_type: Optional["InputScriptType"] = InputScriptType.SPENDADDRESS,
-        multisig: Optional["MultisigRedeemScriptType"] = None,
-        decred_tree: Optional["int"] = None,
-        witness: Optional["bytes"] = None,
-        ownership_proof: Optional["bytes"] = None,
-        commitment_data: Optional["bytes"] = None,
-        orig_hash: Optional["bytes"] = None,
-        orig_index: Optional["int"] = None,
-        decred_staking_spend: Optional["DecredStakingSpendType"] = None,
-        script_pubkey: Optional["bytes"] = None,
+        prev_hash: bytes,
+        prev_index: int,
+        amount: int,
+        address_n: Sequence[int] | None = None,
+        script_sig: bytes | None = None,
+        sequence: int | None = 4294967295,
+        script_type: InputScriptType | None = InputScriptType.SPENDADDRESS,
+        multisig: MultisigRedeemScriptType | None = None,
+        decred_tree: int | None = None,
+        witness: bytes | None = None,
+        ownership_proof: bytes | None = None,
+        commitment_data: bytes | None = None,
+        orig_hash: bytes | None = None,
+        orig_index: int | None = None,
+        decred_staking_spend: DecredStakingSpendType | None = None,
+        script_pubkey: bytes | None = None,
+        coinjoin_flags: int | None = 0,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.prev_hash = prev_hash
         self.prev_index = prev_index
         self.amount = amount
@@ -1292,36 +1543,37 @@ class TxInput(protobuf.MessageType):
         self.orig_index = orig_index
         self.decred_staking_spend = decred_staking_spend
         self.script_pubkey = script_pubkey
+        self.coinjoin_flags = coinjoin_flags
 
 
 class TxOutput(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("address", "string", repeated=False, required=False),
-        2: protobuf.Field("address_n", "uint32", repeated=True, required=False),
+        1: protobuf.Field("address", "string", repeated=False, required=False, default=None),
+        2: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
         3: protobuf.Field("amount", "uint64", repeated=False, required=True),
-        4: protobuf.Field("script_type", "OutputScriptType", repeated=False, required=False),
-        5: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False),
-        6: protobuf.Field("op_return_data", "bytes", repeated=False, required=False),
-        10: protobuf.Field("orig_hash", "bytes", repeated=False, required=False),
-        11: protobuf.Field("orig_index", "uint32", repeated=False, required=False),
-        12: protobuf.Field("payment_req_index", "uint32", repeated=False, required=False),
+        4: protobuf.Field("script_type", "OutputScriptType", repeated=False, required=False, default=OutputScriptType.PAYTOADDRESS),
+        5: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False, default=None),
+        6: protobuf.Field("op_return_data", "bytes", repeated=False, required=False, default=None),
+        10: protobuf.Field("orig_hash", "bytes", repeated=False, required=False, default=None),
+        11: protobuf.Field("orig_index", "uint32", repeated=False, required=False, default=None),
+        12: protobuf.Field("payment_req_index", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        amount: "int",
-        address_n: Optional[Sequence["int"]] = None,
-        address: Optional["str"] = None,
-        script_type: Optional["OutputScriptType"] = OutputScriptType.PAYTOADDRESS,
-        multisig: Optional["MultisigRedeemScriptType"] = None,
-        op_return_data: Optional["bytes"] = None,
-        orig_hash: Optional["bytes"] = None,
-        orig_index: Optional["int"] = None,
-        payment_req_index: Optional["int"] = None,
+        amount: int,
+        address_n: Sequence[int] | None = None,
+        address: str | None = None,
+        script_type: OutputScriptType | None = OutputScriptType.PAYTOADDRESS,
+        multisig: MultisigRedeemScriptType | None = None,
+        op_return_data: bytes | None = None,
+        orig_hash: bytes | None = None,
+        orig_index: int | None = None,
+        payment_req_index: int | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.amount = amount
         self.address = address
         self.script_type = script_type
@@ -1339,25 +1591,25 @@ class PrevTx(protobuf.MessageType):
         4: protobuf.Field("lock_time", "uint32", repeated=False, required=True),
         6: protobuf.Field("inputs_count", "uint32", repeated=False, required=True),
         7: protobuf.Field("outputs_count", "uint32", repeated=False, required=True),
-        9: protobuf.Field("extra_data_len", "uint32", repeated=False, required=False),
-        10: protobuf.Field("expiry", "uint32", repeated=False, required=False),
-        12: protobuf.Field("version_group_id", "uint32", repeated=False, required=False),
-        13: protobuf.Field("timestamp", "uint32", repeated=False, required=False),
-        14: protobuf.Field("branch_id", "uint32", repeated=False, required=False),
+        9: protobuf.Field("extra_data_len", "uint32", repeated=False, required=False, default=0),
+        10: protobuf.Field("expiry", "uint32", repeated=False, required=False, default=None),
+        12: protobuf.Field("version_group_id", "uint32", repeated=False, required=False, default=None),
+        13: protobuf.Field("timestamp", "uint32", repeated=False, required=False, default=None),
+        14: protobuf.Field("branch_id", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        version: "int",
-        lock_time: "int",
-        inputs_count: "int",
-        outputs_count: "int",
-        extra_data_len: Optional["int"] = 0,
-        expiry: Optional["int"] = None,
-        version_group_id: Optional["int"] = None,
-        timestamp: Optional["int"] = None,
-        branch_id: Optional["int"] = None,
+        version: int,
+        lock_time: int,
+        inputs_count: int,
+        outputs_count: int,
+        extra_data_len: int | None = 0,
+        expiry: int | None = None,
+        version_group_id: int | None = None,
+        timestamp: int | None = None,
+        branch_id: int | None = None,
     ) -> None:
         self.version = version
         self.lock_time = lock_time
@@ -1377,17 +1629,17 @@ class PrevInput(protobuf.MessageType):
         3: protobuf.Field("prev_index", "uint32", repeated=False, required=True),
         4: protobuf.Field("script_sig", "bytes", repeated=False, required=True),
         5: protobuf.Field("sequence", "uint32", repeated=False, required=True),
-        9: protobuf.Field("decred_tree", "uint32", repeated=False, required=False),
+        9: protobuf.Field("decred_tree", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        prev_hash: "bytes",
-        prev_index: "int",
-        script_sig: "bytes",
-        sequence: "int",
-        decred_tree: Optional["int"] = None,
+        prev_hash: bytes,
+        prev_index: int,
+        script_sig: bytes,
+        sequence: int,
+        decred_tree: int | None = None,
     ) -> None:
         self.prev_hash = prev_hash
         self.prev_index = prev_index
@@ -1401,45 +1653,19 @@ class PrevOutput(protobuf.MessageType):
     FIELDS = {
         1: protobuf.Field("amount", "uint64", repeated=False, required=True),
         2: protobuf.Field("script_pubkey", "bytes", repeated=False, required=True),
-        3: protobuf.Field("decred_script_version", "uint32", repeated=False, required=False),
+        3: protobuf.Field("decred_script_version", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        amount: "int",
-        script_pubkey: "bytes",
-        decred_script_version: Optional["int"] = None,
+        amount: int,
+        script_pubkey: bytes,
+        decred_script_version: int | None = None,
     ) -> None:
         self.amount = amount
         self.script_pubkey = script_pubkey
         self.decred_script_version = decred_script_version
-
-
-class TxAckPaymentRequest(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 37
-    FIELDS = {
-        1: protobuf.Field("nonce", "bytes", repeated=False, required=False),
-        2: protobuf.Field("recipient_name", "string", repeated=False, required=True),
-        3: protobuf.Field("memos", "PaymentRequestMemo", repeated=True, required=False),
-        4: protobuf.Field("amount", "uint64", repeated=False, required=False),
-        5: protobuf.Field("signature", "bytes", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        recipient_name: "str",
-        signature: "bytes",
-        memos: Optional[Sequence["PaymentRequestMemo"]] = None,
-        nonce: Optional["bytes"] = None,
-        amount: Optional["int"] = None,
-    ) -> None:
-        self.memos: Sequence["PaymentRequestMemo"] = memos if memos is not None else []
-        self.recipient_name = recipient_name
-        self.signature = signature
-        self.nonce = nonce
-        self.amount = amount
 
 
 class TxAckInput(protobuf.MessageType):
@@ -1451,7 +1677,7 @@ class TxAckInput(protobuf.MessageType):
     def __init__(
         self,
         *,
-        tx: "TxAckInputWrapper",
+        tx: TxAckInputWrapper,
     ) -> None:
         self.tx = tx
 
@@ -1465,7 +1691,7 @@ class TxAckOutput(protobuf.MessageType):
     def __init__(
         self,
         *,
-        tx: "TxAckOutputWrapper",
+        tx: TxAckOutputWrapper,
     ) -> None:
         self.tx = tx
 
@@ -1479,7 +1705,7 @@ class TxAckPrevMeta(protobuf.MessageType):
     def __init__(
         self,
         *,
-        tx: "PrevTx",
+        tx: PrevTx,
     ) -> None:
         self.tx = tx
 
@@ -1493,7 +1719,7 @@ class TxAckPrevInput(protobuf.MessageType):
     def __init__(
         self,
         *,
-        tx: "TxAckPrevInputWrapper",
+        tx: TxAckPrevInputWrapper,
     ) -> None:
         self.tx = tx
 
@@ -1507,7 +1733,7 @@ class TxAckPrevOutput(protobuf.MessageType):
     def __init__(
         self,
         *,
-        tx: "TxAckPrevOutputWrapper",
+        tx: TxAckPrevOutputWrapper,
     ) -> None:
         self.tx = tx
 
@@ -1521,7 +1747,7 @@ class TxAckPrevExtraData(protobuf.MessageType):
     def __init__(
         self,
         *,
-        tx: "TxAckPrevExtraDataWrapper",
+        tx: TxAckPrevExtraDataWrapper,
     ) -> None:
         self.tx = tx
 
@@ -1529,28 +1755,28 @@ class TxAckPrevExtraData(protobuf.MessageType):
 class GetOwnershipProof(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 49
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("coin_name", "string", repeated=False, required=False),
-        3: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False),
-        4: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False),
-        5: protobuf.Field("user_confirmation", "bool", repeated=False, required=False),
-        6: protobuf.Field("ownership_ids", "bytes", repeated=True, required=False),
-        7: protobuf.Field("commitment_data", "bytes", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("coin_name", "string", repeated=False, required=False, default='Bitcoin'),
+        3: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False, default=InputScriptType.SPENDWITNESS),
+        4: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False, default=None),
+        5: protobuf.Field("user_confirmation", "bool", repeated=False, required=False, default=False),
+        6: protobuf.Field("ownership_ids", "bytes", repeated=True, required=False, default=None),
+        7: protobuf.Field("commitment_data", "bytes", repeated=False, required=False, default=b''),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        ownership_ids: Optional[Sequence["bytes"]] = None,
-        coin_name: Optional["str"] = 'Bitcoin',
-        script_type: Optional["InputScriptType"] = InputScriptType.SPENDWITNESS,
-        multisig: Optional["MultisigRedeemScriptType"] = None,
-        user_confirmation: Optional["bool"] = False,
-        commitment_data: Optional["bytes"] = b'',
+        address_n: Sequence[int] | None = None,
+        ownership_ids: Sequence[bytes] | None = None,
+        coin_name: str | None = 'Bitcoin',
+        script_type: InputScriptType | None = InputScriptType.SPENDWITNESS,
+        multisig: MultisigRedeemScriptType | None = None,
+        user_confirmation: bool | None = False,
+        commitment_data: bytes | None = b'',
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.ownership_ids: Sequence["bytes"] = ownership_ids if ownership_ids is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.ownership_ids: Sequence[bytes] = ownership_ids if ownership_ids is not None else []
         self.coin_name = coin_name
         self.script_type = script_type
         self.multisig = multisig
@@ -1568,8 +1794,8 @@ class OwnershipProof(protobuf.MessageType):
     def __init__(
         self,
         *,
-        ownership_proof: "bytes",
-        signature: "bytes",
+        ownership_proof: bytes,
+        signature: bytes,
     ) -> None:
         self.ownership_proof = ownership_proof
         self.signature = signature
@@ -1582,25 +1808,25 @@ class AuthorizeCoinJoin(protobuf.MessageType):
         2: protobuf.Field("max_rounds", "uint64", repeated=False, required=True),
         3: protobuf.Field("max_coordinator_fee_rate", "uint32", repeated=False, required=True),
         4: protobuf.Field("max_fee_per_kvbyte", "uint32", repeated=False, required=True),
-        5: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        6: protobuf.Field("coin_name", "string", repeated=False, required=False),
-        7: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False),
-        8: protobuf.Field("amount_unit", "AmountUnit", repeated=False, required=False),
+        5: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        6: protobuf.Field("coin_name", "string", repeated=False, required=False, default='Bitcoin'),
+        7: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False, default=InputScriptType.SPENDADDRESS),
+        8: protobuf.Field("amount_unit", "AmountUnit", repeated=False, required=False, default=AmountUnit.BITCOIN),
     }
 
     def __init__(
         self,
         *,
-        coordinator: "str",
-        max_rounds: "int",
-        max_coordinator_fee_rate: "int",
-        max_fee_per_kvbyte: "int",
-        address_n: Optional[Sequence["int"]] = None,
-        coin_name: Optional["str"] = 'Bitcoin',
-        script_type: Optional["InputScriptType"] = InputScriptType.SPENDADDRESS,
-        amount_unit: Optional["AmountUnit"] = AmountUnit.BITCOIN,
+        coordinator: str,
+        max_rounds: int,
+        max_coordinator_fee_rate: int,
+        max_fee_per_kvbyte: int,
+        address_n: Sequence[int] | None = None,
+        coin_name: str | None = 'Bitcoin',
+        script_type: InputScriptType | None = InputScriptType.SPENDADDRESS,
+        amount_unit: AmountUnit | None = AmountUnit.BITCOIN,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.coordinator = coordinator
         self.max_rounds = max_rounds
         self.max_coordinator_fee_rate = max_coordinator_fee_rate
@@ -1614,35 +1840,61 @@ class HDNodePathType(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
         1: protobuf.Field("node", "HDNodeType", repeated=False, required=True),
-        2: protobuf.Field("address_n", "uint32", repeated=True, required=False),
+        2: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        node: "HDNodeType",
-        address_n: Optional[Sequence["int"]] = None,
+        node: HDNodeType,
+        address_n: Sequence[int] | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.node = node
+
+
+class CoinJoinRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("fee_rate", "uint32", repeated=False, required=True),
+        2: protobuf.Field("no_fee_threshold", "uint64", repeated=False, required=True),
+        3: protobuf.Field("min_registrable_amount", "uint64", repeated=False, required=True),
+        4: protobuf.Field("mask_public_key", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("signature", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        fee_rate: int,
+        no_fee_threshold: int,
+        min_registrable_amount: int,
+        mask_public_key: bytes | None = None,
+        signature: bytes | None = None,
+    ) -> None:
+        self.fee_rate = fee_rate
+        self.no_fee_threshold = no_fee_threshold
+        self.min_registrable_amount = min_registrable_amount
+        self.mask_public_key = mask_public_key
+        self.signature = signature
 
 
 class TxRequestDetailsType(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("request_index", "uint32", repeated=False, required=False),
-        2: protobuf.Field("tx_hash", "bytes", repeated=False, required=False),
-        3: protobuf.Field("extra_data_len", "uint32", repeated=False, required=False),
-        4: protobuf.Field("extra_data_offset", "uint32", repeated=False, required=False),
+        1: protobuf.Field("request_index", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("tx_hash", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("extra_data_len", "uint32", repeated=False, required=False, default=None),
+        4: protobuf.Field("extra_data_offset", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        request_index: Optional["int"] = None,
-        tx_hash: Optional["bytes"] = None,
-        extra_data_len: Optional["int"] = None,
-        extra_data_offset: Optional["int"] = None,
+        request_index: int | None = None,
+        tx_hash: bytes | None = None,
+        extra_data_len: int | None = None,
+        extra_data_offset: int | None = None,
     ) -> None:
         self.request_index = request_index
         self.tx_hash = tx_hash
@@ -1653,17 +1905,17 @@ class TxRequestDetailsType(protobuf.MessageType):
 class TxRequestSerializedType(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("signature_index", "uint32", repeated=False, required=False),
-        2: protobuf.Field("signature", "bytes", repeated=False, required=False),
-        3: protobuf.Field("serialized_tx", "bytes", repeated=False, required=False),
+        1: protobuf.Field("signature_index", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("signature", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("serialized_tx", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        signature_index: Optional["int"] = None,
-        signature: Optional["bytes"] = None,
-        serialized_tx: Optional["bytes"] = None,
+        signature_index: int | None = None,
+        signature: bytes | None = None,
+        serialized_tx: bytes | None = None,
     ) -> None:
         self.signature_index = signature_index
         self.signature = signature
@@ -1673,43 +1925,43 @@ class TxRequestSerializedType(protobuf.MessageType):
 class TransactionType(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("version", "uint32", repeated=False, required=False),
-        2: protobuf.Field("inputs", "TxInputType", repeated=True, required=False),
-        3: protobuf.Field("bin_outputs", "TxOutputBinType", repeated=True, required=False),
-        4: protobuf.Field("lock_time", "uint32", repeated=False, required=False),
-        5: protobuf.Field("outputs", "TxOutputType", repeated=True, required=False),
-        6: protobuf.Field("inputs_cnt", "uint32", repeated=False, required=False),
-        7: protobuf.Field("outputs_cnt", "uint32", repeated=False, required=False),
-        8: protobuf.Field("extra_data", "bytes", repeated=False, required=False),
-        9: protobuf.Field("extra_data_len", "uint32", repeated=False, required=False),
-        10: protobuf.Field("expiry", "uint32", repeated=False, required=False),
-        11: protobuf.Field("overwintered", "bool", repeated=False, required=False),
-        12: protobuf.Field("version_group_id", "uint32", repeated=False, required=False),
-        13: protobuf.Field("timestamp", "uint32", repeated=False, required=False),
-        14: protobuf.Field("branch_id", "uint32", repeated=False, required=False),
+        1: protobuf.Field("version", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("inputs", "TxInputType", repeated=True, required=False, default=None),
+        3: protobuf.Field("bin_outputs", "TxOutputBinType", repeated=True, required=False, default=None),
+        4: protobuf.Field("lock_time", "uint32", repeated=False, required=False, default=None),
+        5: protobuf.Field("outputs", "TxOutputType", repeated=True, required=False, default=None),
+        6: protobuf.Field("inputs_cnt", "uint32", repeated=False, required=False, default=None),
+        7: protobuf.Field("outputs_cnt", "uint32", repeated=False, required=False, default=None),
+        8: protobuf.Field("extra_data", "bytes", repeated=False, required=False, default=None),
+        9: protobuf.Field("extra_data_len", "uint32", repeated=False, required=False, default=None),
+        10: protobuf.Field("expiry", "uint32", repeated=False, required=False, default=None),
+        11: protobuf.Field("overwintered", "bool", repeated=False, required=False, default=None),
+        12: protobuf.Field("version_group_id", "uint32", repeated=False, required=False, default=None),
+        13: protobuf.Field("timestamp", "uint32", repeated=False, required=False, default=None),
+        14: protobuf.Field("branch_id", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        inputs: Optional[Sequence["TxInputType"]] = None,
-        bin_outputs: Optional[Sequence["TxOutputBinType"]] = None,
-        outputs: Optional[Sequence["TxOutputType"]] = None,
-        version: Optional["int"] = None,
-        lock_time: Optional["int"] = None,
-        inputs_cnt: Optional["int"] = None,
-        outputs_cnt: Optional["int"] = None,
-        extra_data: Optional["bytes"] = None,
-        extra_data_len: Optional["int"] = None,
-        expiry: Optional["int"] = None,
-        overwintered: Optional["bool"] = None,
-        version_group_id: Optional["int"] = None,
-        timestamp: Optional["int"] = None,
-        branch_id: Optional["int"] = None,
+        inputs: Sequence[TxInputType] | None = None,
+        bin_outputs: Sequence[TxOutputBinType] | None = None,
+        outputs: Sequence[TxOutputType] | None = None,
+        version: int | None = None,
+        lock_time: int | None = None,
+        inputs_cnt: int | None = None,
+        outputs_cnt: int | None = None,
+        extra_data: bytes | None = None,
+        extra_data_len: int | None = None,
+        expiry: int | None = None,
+        overwintered: bool | None = None,
+        version_group_id: int | None = None,
+        timestamp: int | None = None,
+        branch_id: int | None = None,
     ) -> None:
-        self.inputs: Sequence["TxInputType"] = inputs if inputs is not None else []
-        self.bin_outputs: Sequence["TxOutputBinType"] = bin_outputs if bin_outputs is not None else []
-        self.outputs: Sequence["TxOutputType"] = outputs if outputs is not None else []
+        self.inputs: Sequence[TxInputType] = inputs if inputs is not None else []
+        self.bin_outputs: Sequence[TxOutputBinType] = bin_outputs if bin_outputs is not None else []
+        self.outputs: Sequence[TxOutputType] = outputs if outputs is not None else []
         self.version = version
         self.lock_time = lock_time
         self.inputs_cnt = inputs_cnt
@@ -1726,45 +1978,47 @@ class TransactionType(protobuf.MessageType):
 class TxInputType(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
         2: protobuf.Field("prev_hash", "bytes", repeated=False, required=True),
         3: protobuf.Field("prev_index", "uint32", repeated=False, required=True),
-        4: protobuf.Field("script_sig", "bytes", repeated=False, required=False),
-        5: protobuf.Field("sequence", "uint32", repeated=False, required=False),
-        6: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False),
-        7: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False),
-        8: protobuf.Field("amount", "uint64", repeated=False, required=False),
-        9: protobuf.Field("decred_tree", "uint32", repeated=False, required=False),
-        13: protobuf.Field("witness", "bytes", repeated=False, required=False),
-        14: protobuf.Field("ownership_proof", "bytes", repeated=False, required=False),
-        15: protobuf.Field("commitment_data", "bytes", repeated=False, required=False),
-        16: protobuf.Field("orig_hash", "bytes", repeated=False, required=False),
-        17: protobuf.Field("orig_index", "uint32", repeated=False, required=False),
-        18: protobuf.Field("decred_staking_spend", "DecredStakingSpendType", repeated=False, required=False),
-        19: protobuf.Field("script_pubkey", "bytes", repeated=False, required=False),
+        4: protobuf.Field("script_sig", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("sequence", "uint32", repeated=False, required=False, default=4294967295),
+        6: protobuf.Field("script_type", "InputScriptType", repeated=False, required=False, default=InputScriptType.SPENDADDRESS),
+        7: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False, default=None),
+        8: protobuf.Field("amount", "uint64", repeated=False, required=False, default=None),
+        9: protobuf.Field("decred_tree", "uint32", repeated=False, required=False, default=None),
+        13: protobuf.Field("witness", "bytes", repeated=False, required=False, default=None),
+        14: protobuf.Field("ownership_proof", "bytes", repeated=False, required=False, default=None),
+        15: protobuf.Field("commitment_data", "bytes", repeated=False, required=False, default=None),
+        16: protobuf.Field("orig_hash", "bytes", repeated=False, required=False, default=None),
+        17: protobuf.Field("orig_index", "uint32", repeated=False, required=False, default=None),
+        18: protobuf.Field("decred_staking_spend", "DecredStakingSpendType", repeated=False, required=False, default=None),
+        19: protobuf.Field("script_pubkey", "bytes", repeated=False, required=False, default=None),
+        20: protobuf.Field("coinjoin_flags", "uint32", repeated=False, required=False, default=0),
     }
 
     def __init__(
         self,
         *,
-        prev_hash: "bytes",
-        prev_index: "int",
-        address_n: Optional[Sequence["int"]] = None,
-        script_sig: Optional["bytes"] = None,
-        sequence: Optional["int"] = 4294967295,
-        script_type: Optional["InputScriptType"] = InputScriptType.SPENDADDRESS,
-        multisig: Optional["MultisigRedeemScriptType"] = None,
-        amount: Optional["int"] = None,
-        decred_tree: Optional["int"] = None,
-        witness: Optional["bytes"] = None,
-        ownership_proof: Optional["bytes"] = None,
-        commitment_data: Optional["bytes"] = None,
-        orig_hash: Optional["bytes"] = None,
-        orig_index: Optional["int"] = None,
-        decred_staking_spend: Optional["DecredStakingSpendType"] = None,
-        script_pubkey: Optional["bytes"] = None,
+        prev_hash: bytes,
+        prev_index: int,
+        address_n: Sequence[int] | None = None,
+        script_sig: bytes | None = None,
+        sequence: int | None = 4294967295,
+        script_type: InputScriptType | None = InputScriptType.SPENDADDRESS,
+        multisig: MultisigRedeemScriptType | None = None,
+        amount: int | None = None,
+        decred_tree: int | None = None,
+        witness: bytes | None = None,
+        ownership_proof: bytes | None = None,
+        commitment_data: bytes | None = None,
+        orig_hash: bytes | None = None,
+        orig_index: int | None = None,
+        decred_staking_spend: DecredStakingSpendType | None = None,
+        script_pubkey: bytes | None = None,
+        coinjoin_flags: int | None = 0,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.prev_hash = prev_hash
         self.prev_index = prev_index
         self.script_sig = script_sig
@@ -1780,6 +2034,7 @@ class TxInputType(protobuf.MessageType):
         self.orig_index = orig_index
         self.decred_staking_spend = decred_staking_spend
         self.script_pubkey = script_pubkey
+        self.coinjoin_flags = coinjoin_flags
 
 
 class TxOutputBinType(protobuf.MessageType):
@@ -1787,15 +2042,15 @@ class TxOutputBinType(protobuf.MessageType):
     FIELDS = {
         1: protobuf.Field("amount", "uint64", repeated=False, required=True),
         2: protobuf.Field("script_pubkey", "bytes", repeated=False, required=True),
-        3: protobuf.Field("decred_script_version", "uint32", repeated=False, required=False),
+        3: protobuf.Field("decred_script_version", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        amount: "int",
-        script_pubkey: "bytes",
-        decred_script_version: Optional["int"] = None,
+        amount: int,
+        script_pubkey: bytes,
+        decred_script_version: int | None = None,
     ) -> None:
         self.amount = amount
         self.script_pubkey = script_pubkey
@@ -1805,31 +2060,31 @@ class TxOutputBinType(protobuf.MessageType):
 class TxOutputType(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("address", "string", repeated=False, required=False),
-        2: protobuf.Field("address_n", "uint32", repeated=True, required=False),
+        1: protobuf.Field("address", "string", repeated=False, required=False, default=None),
+        2: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
         3: protobuf.Field("amount", "uint64", repeated=False, required=True),
-        4: protobuf.Field("script_type", "OutputScriptType", repeated=False, required=False),
-        5: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False),
-        6: protobuf.Field("op_return_data", "bytes", repeated=False, required=False),
-        10: protobuf.Field("orig_hash", "bytes", repeated=False, required=False),
-        11: protobuf.Field("orig_index", "uint32", repeated=False, required=False),
-        12: protobuf.Field("payment_req_index", "uint32", repeated=False, required=False),
+        4: protobuf.Field("script_type", "OutputScriptType", repeated=False, required=False, default=OutputScriptType.PAYTOADDRESS),
+        5: protobuf.Field("multisig", "MultisigRedeemScriptType", repeated=False, required=False, default=None),
+        6: protobuf.Field("op_return_data", "bytes", repeated=False, required=False, default=None),
+        10: protobuf.Field("orig_hash", "bytes", repeated=False, required=False, default=None),
+        11: protobuf.Field("orig_index", "uint32", repeated=False, required=False, default=None),
+        12: protobuf.Field("payment_req_index", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        amount: "int",
-        address_n: Optional[Sequence["int"]] = None,
-        address: Optional["str"] = None,
-        script_type: Optional["OutputScriptType"] = OutputScriptType.PAYTOADDRESS,
-        multisig: Optional["MultisigRedeemScriptType"] = None,
-        op_return_data: Optional["bytes"] = None,
-        orig_hash: Optional["bytes"] = None,
-        orig_index: Optional["int"] = None,
-        payment_req_index: Optional["int"] = None,
+        amount: int,
+        address_n: Sequence[int] | None = None,
+        address: str | None = None,
+        script_type: OutputScriptType | None = OutputScriptType.PAYTOADDRESS,
+        multisig: MultisigRedeemScriptType | None = None,
+        op_return_data: bytes | None = None,
+        orig_hash: bytes | None = None,
+        orig_index: int | None = None,
+        payment_req_index: int | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.amount = amount
         self.address = address
         self.script_type = script_type
@@ -1838,80 +2093,6 @@ class TxOutputType(protobuf.MessageType):
         self.orig_hash = orig_hash
         self.orig_index = orig_index
         self.payment_req_index = payment_req_index
-
-
-class PaymentRequestMemo(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("text_memo", "TextMemo", repeated=False, required=False),
-        2: protobuf.Field("refund_memo", "RefundMemo", repeated=False, required=False),
-        3: protobuf.Field("coin_purchase_memo", "CoinPurchaseMemo", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        text_memo: Optional["TextMemo"] = None,
-        refund_memo: Optional["RefundMemo"] = None,
-        coin_purchase_memo: Optional["CoinPurchaseMemo"] = None,
-    ) -> None:
-        self.text_memo = text_memo
-        self.refund_memo = refund_memo
-        self.coin_purchase_memo = coin_purchase_memo
-
-
-class TextMemo(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("text", "string", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        text: "str",
-    ) -> None:
-        self.text = text
-
-
-class RefundMemo(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("address", "string", repeated=False, required=True),
-        2: protobuf.Field("mac", "bytes", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        address: "str",
-        mac: "bytes",
-    ) -> None:
-        self.address = address
-        self.mac = mac
-
-
-class CoinPurchaseMemo(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("coin_type", "uint32", repeated=False, required=True),
-        2: protobuf.Field("amount", "string", repeated=False, required=True),
-        3: protobuf.Field("address", "string", repeated=False, required=True),
-        4: protobuf.Field("mac", "bytes", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        coin_type: "int",
-        amount: "str",
-        address: "str",
-        mac: "bytes",
-    ) -> None:
-        self.coin_type = coin_type
-        self.amount = amount
-        self.address = address
-        self.mac = mac
 
 
 class TxAckInputWrapper(protobuf.MessageType):
@@ -1923,7 +2104,7 @@ class TxAckInputWrapper(protobuf.MessageType):
     def __init__(
         self,
         *,
-        input: "TxInput",
+        input: TxInput,
     ) -> None:
         self.input = input
 
@@ -1937,7 +2118,7 @@ class TxAckOutputWrapper(protobuf.MessageType):
     def __init__(
         self,
         *,
-        output: "TxOutput",
+        output: TxOutput,
     ) -> None:
         self.output = output
 
@@ -1951,7 +2132,7 @@ class TxAckPrevInputWrapper(protobuf.MessageType):
     def __init__(
         self,
         *,
-        input: "PrevInput",
+        input: PrevInput,
     ) -> None:
         self.input = input
 
@@ -1965,7 +2146,7 @@ class TxAckPrevOutputWrapper(protobuf.MessageType):
     def __init__(
         self,
         *,
-        output: "PrevOutput",
+        output: PrevOutput,
     ) -> None:
         self.output = output
 
@@ -1979,21 +2160,38 @@ class TxAckPrevExtraDataWrapper(protobuf.MessageType):
     def __init__(
         self,
         *,
-        extra_data_chunk: "bytes",
+        extra_data_chunk: bytes,
     ) -> None:
         self.extra_data_chunk = extra_data_chunk
 
 
-class FirmwareErase(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 6
+class BleUnpair(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 8001
     FIELDS = {
-        1: protobuf.Field("length", "uint32", repeated=False, required=False),
+        1: protobuf.Field("all", "bool", repeated=False, required=False, default=None),
+        2: protobuf.Field("addr", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        length: Optional["int"] = None,
+        all: bool | None = None,
+        addr: bytes | None = None,
+    ) -> None:
+        self.all = all
+        self.addr = addr
+
+
+class FirmwareErase(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 6
+    FIELDS = {
+        1: protobuf.Field("length", "uint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        length: int | None = None,
     ) -> None:
         self.length = length
 
@@ -2001,15 +2199,15 @@ class FirmwareErase(protobuf.MessageType):
 class FirmwareRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 8
     FIELDS = {
-        1: protobuf.Field("offset", "uint32", repeated=False, required=False),
-        2: protobuf.Field("length", "uint32", repeated=False, required=False),
+        1: protobuf.Field("offset", "uint32", repeated=False, required=True),
+        2: protobuf.Field("length", "uint32", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        offset: Optional["int"] = None,
-        length: Optional["int"] = None,
+        offset: int,
+        length: int,
     ) -> None:
         self.offset = offset
         self.length = length
@@ -2019,29 +2217,29 @@ class FirmwareUpload(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 7
     FIELDS = {
         1: protobuf.Field("payload", "bytes", repeated=False, required=True),
-        2: protobuf.Field("hash", "bytes", repeated=False, required=False),
+        2: protobuf.Field("hash", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        payload: "bytes",
-        hash: Optional["bytes"] = None,
+        payload: bytes,
+        hash: bytes | None = None,
     ) -> None:
         self.payload = payload
         self.hash = hash
 
 
-class SelfTest(protobuf.MessageType):
+class ProdTestT1(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 32
     FIELDS = {
-        1: protobuf.Field("payload", "bytes", repeated=False, required=False),
+        1: protobuf.Field("payload", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        payload: Optional["bytes"] = None,
+        payload: bytes | None = None,
     ) -> None:
         self.payload = payload
 
@@ -2057,9 +2255,9 @@ class CardanoBlockchainPointerType(protobuf.MessageType):
     def __init__(
         self,
         *,
-        block_index: "int",
-        tx_index: "int",
-        certificate_index: "int",
+        block_index: int,
+        tx_index: int,
+        certificate_index: int,
     ) -> None:
         self.block_index = block_index
         self.tx_index = tx_index
@@ -2070,27 +2268,27 @@ class CardanoNativeScript(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
         1: protobuf.Field("type", "CardanoNativeScriptType", repeated=False, required=True),
-        2: protobuf.Field("scripts", "CardanoNativeScript", repeated=True, required=False),
-        3: protobuf.Field("key_hash", "bytes", repeated=False, required=False),
-        4: protobuf.Field("key_path", "uint32", repeated=True, required=False),
-        5: protobuf.Field("required_signatures_count", "uint32", repeated=False, required=False),
-        6: protobuf.Field("invalid_before", "uint64", repeated=False, required=False),
-        7: protobuf.Field("invalid_hereafter", "uint64", repeated=False, required=False),
+        2: protobuf.Field("scripts", "CardanoNativeScript", repeated=True, required=False, default=None),
+        3: protobuf.Field("key_hash", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("key_path", "uint32", repeated=True, required=False, default=None),
+        5: protobuf.Field("required_signatures_count", "uint32", repeated=False, required=False, default=None),
+        6: protobuf.Field("invalid_before", "uint64", repeated=False, required=False, default=None),
+        7: protobuf.Field("invalid_hereafter", "uint64", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        type: "CardanoNativeScriptType",
-        scripts: Optional[Sequence["CardanoNativeScript"]] = None,
-        key_path: Optional[Sequence["int"]] = None,
-        key_hash: Optional["bytes"] = None,
-        required_signatures_count: Optional["int"] = None,
-        invalid_before: Optional["int"] = None,
-        invalid_hereafter: Optional["int"] = None,
+        type: CardanoNativeScriptType,
+        scripts: Sequence[CardanoNativeScript] | None = None,
+        key_path: Sequence[int] | None = None,
+        key_hash: bytes | None = None,
+        required_signatures_count: int | None = None,
+        invalid_before: int | None = None,
+        invalid_hereafter: int | None = None,
     ) -> None:
-        self.scripts: Sequence["CardanoNativeScript"] = scripts if scripts is not None else []
-        self.key_path: Sequence["int"] = key_path if key_path is not None else []
+        self.scripts: Sequence[CardanoNativeScript] = scripts if scripts is not None else []
+        self.key_path: Sequence[int] = key_path if key_path is not None else []
         self.type = type
         self.key_hash = key_hash
         self.required_signatures_count = required_signatures_count
@@ -2109,9 +2307,9 @@ class CardanoGetNativeScriptHash(protobuf.MessageType):
     def __init__(
         self,
         *,
-        script: "CardanoNativeScript",
-        display_format: "CardanoNativeScriptHashDisplayFormat",
-        derivation_type: "CardanoDerivationType",
+        script: CardanoNativeScript,
+        display_format: CardanoNativeScriptHashDisplayFormat,
+        derivation_type: CardanoDerivationType,
     ) -> None:
         self.script = script
         self.display_format = display_format
@@ -2127,7 +2325,7 @@ class CardanoNativeScriptHash(protobuf.MessageType):
     def __init__(
         self,
         *,
-        script_hash: "bytes",
+        script_hash: bytes,
     ) -> None:
         self.script_hash = script_hash
 
@@ -2136,27 +2334,27 @@ class CardanoAddressParametersType(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
         1: protobuf.Field("address_type", "CardanoAddressType", repeated=False, required=True),
-        2: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        3: protobuf.Field("address_n_staking", "uint32", repeated=True, required=False),
-        4: protobuf.Field("staking_key_hash", "bytes", repeated=False, required=False),
-        5: protobuf.Field("certificate_pointer", "CardanoBlockchainPointerType", repeated=False, required=False),
-        6: protobuf.Field("script_payment_hash", "bytes", repeated=False, required=False),
-        7: protobuf.Field("script_staking_hash", "bytes", repeated=False, required=False),
+        2: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        3: protobuf.Field("address_n_staking", "uint32", repeated=True, required=False, default=None),
+        4: protobuf.Field("staking_key_hash", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("certificate_pointer", "CardanoBlockchainPointerType", repeated=False, required=False, default=None),
+        6: protobuf.Field("script_payment_hash", "bytes", repeated=False, required=False, default=None),
+        7: protobuf.Field("script_staking_hash", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_type: "CardanoAddressType",
-        address_n: Optional[Sequence["int"]] = None,
-        address_n_staking: Optional[Sequence["int"]] = None,
-        staking_key_hash: Optional["bytes"] = None,
-        certificate_pointer: Optional["CardanoBlockchainPointerType"] = None,
-        script_payment_hash: Optional["bytes"] = None,
-        script_staking_hash: Optional["bytes"] = None,
+        address_type: CardanoAddressType,
+        address_n: Sequence[int] | None = None,
+        address_n_staking: Sequence[int] | None = None,
+        staking_key_hash: bytes | None = None,
+        certificate_pointer: CardanoBlockchainPointerType | None = None,
+        script_payment_hash: bytes | None = None,
+        script_staking_hash: bytes | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.address_n_staking: Sequence["int"] = address_n_staking if address_n_staking is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.address_n_staking: Sequence[int] = address_n_staking if address_n_staking is not None else []
         self.address_type = address_type
         self.staking_key_hash = staking_key_hash
         self.certificate_pointer = certificate_pointer
@@ -2167,59 +2365,65 @@ class CardanoAddressParametersType(protobuf.MessageType):
 class CardanoGetAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 307
     FIELDS = {
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
+        2: protobuf.Field("show_display", "bool", repeated=False, required=False, default=False),
         3: protobuf.Field("protocol_magic", "uint32", repeated=False, required=True),
         4: protobuf.Field("network_id", "uint32", repeated=False, required=True),
         5: protobuf.Field("address_parameters", "CardanoAddressParametersType", repeated=False, required=True),
         6: protobuf.Field("derivation_type", "CardanoDerivationType", repeated=False, required=True),
+        7: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        protocol_magic: "int",
-        network_id: "int",
-        address_parameters: "CardanoAddressParametersType",
-        derivation_type: "CardanoDerivationType",
-        show_display: Optional["bool"] = False,
+        protocol_magic: int,
+        network_id: int,
+        address_parameters: CardanoAddressParametersType,
+        derivation_type: CardanoDerivationType,
+        show_display: bool | None = False,
+        chunkify: bool | None = None,
     ) -> None:
         self.protocol_magic = protocol_magic
         self.network_id = network_id
         self.address_parameters = address_parameters
         self.derivation_type = derivation_type
         self.show_display = show_display
+        self.chunkify = chunkify
 
 
 class CardanoAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 308
     FIELDS = {
         1: protobuf.Field("address", "string", repeated=False, required=True),
+        2: protobuf.Field("mac", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address: "str",
+        address: str,
+        mac: bytes | None = None,
     ) -> None:
         self.address = address
+        self.mac = mac
 
 
 class CardanoGetPublicKey(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 305
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
         3: protobuf.Field("derivation_type", "CardanoDerivationType", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        derivation_type: "CardanoDerivationType",
-        address_n: Optional[Sequence["int"]] = None,
-        show_display: Optional["bool"] = None,
+        derivation_type: CardanoDerivationType,
+        address_n: Sequence[int] | None = None,
+        show_display: bool | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.derivation_type = derivation_type
         self.show_display = show_display
 
@@ -2234,8 +2438,8 @@ class CardanoPublicKey(protobuf.MessageType):
     def __init__(
         self,
         *,
-        xpub: "str",
-        node: "HDNodeType",
+        xpub: str,
+        node: HDNodeType,
     ) -> None:
         self.xpub = xpub
         self.node = node
@@ -2250,47 +2454,53 @@ class CardanoSignTxInit(protobuf.MessageType):
         4: protobuf.Field("inputs_count", "uint32", repeated=False, required=True),
         5: protobuf.Field("outputs_count", "uint32", repeated=False, required=True),
         6: protobuf.Field("fee", "uint64", repeated=False, required=True),
-        7: protobuf.Field("ttl", "uint64", repeated=False, required=False),
+        7: protobuf.Field("ttl", "uint64", repeated=False, required=False, default=None),
         8: protobuf.Field("certificates_count", "uint32", repeated=False, required=True),
         9: protobuf.Field("withdrawals_count", "uint32", repeated=False, required=True),
         10: protobuf.Field("has_auxiliary_data", "bool", repeated=False, required=True),
-        11: protobuf.Field("validity_interval_start", "uint64", repeated=False, required=False),
+        11: protobuf.Field("validity_interval_start", "uint64", repeated=False, required=False, default=None),
         12: protobuf.Field("witness_requests_count", "uint32", repeated=False, required=True),
         13: protobuf.Field("minting_asset_groups_count", "uint32", repeated=False, required=True),
         14: protobuf.Field("derivation_type", "CardanoDerivationType", repeated=False, required=True),
-        15: protobuf.Field("include_network_id", "bool", repeated=False, required=False),
-        16: protobuf.Field("script_data_hash", "bytes", repeated=False, required=False),
+        15: protobuf.Field("include_network_id", "bool", repeated=False, required=False, default=False),
+        16: protobuf.Field("script_data_hash", "bytes", repeated=False, required=False, default=None),
         17: protobuf.Field("collateral_inputs_count", "uint32", repeated=False, required=True),
         18: protobuf.Field("required_signers_count", "uint32", repeated=False, required=True),
-        19: protobuf.Field("has_collateral_return", "bool", repeated=False, required=False),
-        20: protobuf.Field("total_collateral", "uint64", repeated=False, required=False),
-        21: protobuf.Field("reference_inputs_count", "uint32", repeated=False, required=False),
+        19: protobuf.Field("has_collateral_return", "bool", repeated=False, required=False, default=False),
+        20: protobuf.Field("total_collateral", "uint64", repeated=False, required=False, default=None),
+        21: protobuf.Field("reference_inputs_count", "uint32", repeated=False, required=False, default=0),
+        22: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
+        23: protobuf.Field("tag_cbor_sets", "bool", repeated=False, required=False, default=False),
+        24: protobuf.Field("payment_req", "PaymentRequest", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        signing_mode: "CardanoTxSigningMode",
-        protocol_magic: "int",
-        network_id: "int",
-        inputs_count: "int",
-        outputs_count: "int",
-        fee: "int",
-        certificates_count: "int",
-        withdrawals_count: "int",
-        has_auxiliary_data: "bool",
-        witness_requests_count: "int",
-        minting_asset_groups_count: "int",
-        derivation_type: "CardanoDerivationType",
-        collateral_inputs_count: "int",
-        required_signers_count: "int",
-        ttl: Optional["int"] = None,
-        validity_interval_start: Optional["int"] = None,
-        include_network_id: Optional["bool"] = False,
-        script_data_hash: Optional["bytes"] = None,
-        has_collateral_return: Optional["bool"] = False,
-        total_collateral: Optional["int"] = None,
-        reference_inputs_count: Optional["int"] = 0,
+        signing_mode: CardanoTxSigningMode,
+        protocol_magic: int,
+        network_id: int,
+        inputs_count: int,
+        outputs_count: int,
+        fee: int,
+        certificates_count: int,
+        withdrawals_count: int,
+        has_auxiliary_data: bool,
+        witness_requests_count: int,
+        minting_asset_groups_count: int,
+        derivation_type: CardanoDerivationType,
+        collateral_inputs_count: int,
+        required_signers_count: int,
+        ttl: int | None = None,
+        validity_interval_start: int | None = None,
+        include_network_id: bool | None = False,
+        script_data_hash: bytes | None = None,
+        has_collateral_return: bool | None = False,
+        total_collateral: int | None = None,
+        reference_inputs_count: int | None = 0,
+        chunkify: bool | None = None,
+        tag_cbor_sets: bool | None = False,
+        payment_req: PaymentRequest | None = None,
     ) -> None:
         self.signing_mode = signing_mode
         self.protocol_magic = protocol_magic
@@ -2313,6 +2523,9 @@ class CardanoSignTxInit(protobuf.MessageType):
         self.has_collateral_return = has_collateral_return
         self.total_collateral = total_collateral
         self.reference_inputs_count = reference_inputs_count
+        self.chunkify = chunkify
+        self.tag_cbor_sets = tag_cbor_sets
+        self.payment_req = payment_req
 
 
 class CardanoTxInput(protobuf.MessageType):
@@ -2325,8 +2538,8 @@ class CardanoTxInput(protobuf.MessageType):
     def __init__(
         self,
         *,
-        prev_hash: "bytes",
-        prev_index: "int",
+        prev_hash: bytes,
+        prev_index: int,
     ) -> None:
         self.prev_hash = prev_hash
         self.prev_index = prev_index
@@ -2335,27 +2548,27 @@ class CardanoTxInput(protobuf.MessageType):
 class CardanoTxOutput(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 322
     FIELDS = {
-        1: protobuf.Field("address", "string", repeated=False, required=False),
-        2: protobuf.Field("address_parameters", "CardanoAddressParametersType", repeated=False, required=False),
+        1: protobuf.Field("address", "string", repeated=False, required=False, default=None),
+        2: protobuf.Field("address_parameters", "CardanoAddressParametersType", repeated=False, required=False, default=None),
         3: protobuf.Field("amount", "uint64", repeated=False, required=True),
         4: protobuf.Field("asset_groups_count", "uint32", repeated=False, required=True),
-        5: protobuf.Field("datum_hash", "bytes", repeated=False, required=False),
-        6: protobuf.Field("format", "CardanoTxOutputSerializationFormat", repeated=False, required=False),
-        7: protobuf.Field("inline_datum_size", "uint32", repeated=False, required=False),
-        8: protobuf.Field("reference_script_size", "uint32", repeated=False, required=False),
+        5: protobuf.Field("datum_hash", "bytes", repeated=False, required=False, default=None),
+        6: protobuf.Field("format", "CardanoTxOutputSerializationFormat", repeated=False, required=False, default=CardanoTxOutputSerializationFormat.ARRAY_LEGACY),
+        7: protobuf.Field("inline_datum_size", "uint32", repeated=False, required=False, default=0),
+        8: protobuf.Field("reference_script_size", "uint32", repeated=False, required=False, default=0),
     }
 
     def __init__(
         self,
         *,
-        amount: "int",
-        asset_groups_count: "int",
-        address: Optional["str"] = None,
-        address_parameters: Optional["CardanoAddressParametersType"] = None,
-        datum_hash: Optional["bytes"] = None,
-        format: Optional["CardanoTxOutputSerializationFormat"] = CardanoTxOutputSerializationFormat.ARRAY_LEGACY,
-        inline_datum_size: Optional["int"] = 0,
-        reference_script_size: Optional["int"] = 0,
+        amount: int,
+        asset_groups_count: int,
+        address: str | None = None,
+        address_parameters: CardanoAddressParametersType | None = None,
+        datum_hash: bytes | None = None,
+        format: CardanoTxOutputSerializationFormat | None = CardanoTxOutputSerializationFormat.ARRAY_LEGACY,
+        inline_datum_size: int | None = 0,
+        reference_script_size: int | None = 0,
     ) -> None:
         self.amount = amount
         self.asset_groups_count = asset_groups_count
@@ -2377,8 +2590,8 @@ class CardanoAssetGroup(protobuf.MessageType):
     def __init__(
         self,
         *,
-        policy_id: "bytes",
-        tokens_count: "int",
+        policy_id: bytes,
+        tokens_count: int,
     ) -> None:
         self.policy_id = policy_id
         self.tokens_count = tokens_count
@@ -2388,16 +2601,16 @@ class CardanoToken(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 324
     FIELDS = {
         1: protobuf.Field("asset_name_bytes", "bytes", repeated=False, required=True),
-        2: protobuf.Field("amount", "uint64", repeated=False, required=False),
-        3: protobuf.Field("mint_amount", "sint64", repeated=False, required=False),
+        2: protobuf.Field("amount", "uint64", repeated=False, required=False, default=None),
+        3: protobuf.Field("mint_amount", "sint64", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        asset_name_bytes: "bytes",
-        amount: Optional["int"] = None,
-        mint_amount: Optional["int"] = None,
+        asset_name_bytes: bytes,
+        amount: int | None = None,
+        mint_amount: int | None = None,
     ) -> None:
         self.asset_name_bytes = asset_name_bytes
         self.amount = amount
@@ -2413,7 +2626,7 @@ class CardanoTxInlineDatumChunk(protobuf.MessageType):
     def __init__(
         self,
         *,
-        data: "bytes",
+        data: bytes,
     ) -> None:
         self.data = data
 
@@ -2427,7 +2640,7 @@ class CardanoTxReferenceScriptChunk(protobuf.MessageType):
     def __init__(
         self,
         *,
-        data: "bytes",
+        data: bytes,
     ) -> None:
         self.data = data
 
@@ -2435,17 +2648,17 @@ class CardanoTxReferenceScriptChunk(protobuf.MessageType):
 class CardanoPoolOwner(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 328
     FIELDS = {
-        1: protobuf.Field("staking_key_path", "uint32", repeated=True, required=False),
-        2: protobuf.Field("staking_key_hash", "bytes", repeated=False, required=False),
+        1: protobuf.Field("staking_key_path", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("staking_key_hash", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        staking_key_path: Optional[Sequence["int"]] = None,
-        staking_key_hash: Optional["bytes"] = None,
+        staking_key_path: Sequence[int] | None = None,
+        staking_key_hash: bytes | None = None,
     ) -> None:
-        self.staking_key_path: Sequence["int"] = staking_key_path if staking_key_path is not None else []
+        self.staking_key_path: Sequence[int] = staking_key_path if staking_key_path is not None else []
         self.staking_key_hash = staking_key_hash
 
 
@@ -2453,20 +2666,20 @@ class CardanoPoolRelayParameters(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 329
     FIELDS = {
         1: protobuf.Field("type", "CardanoPoolRelayType", repeated=False, required=True),
-        2: protobuf.Field("ipv4_address", "bytes", repeated=False, required=False),
-        3: protobuf.Field("ipv6_address", "bytes", repeated=False, required=False),
-        4: protobuf.Field("host_name", "string", repeated=False, required=False),
-        5: protobuf.Field("port", "uint32", repeated=False, required=False),
+        2: protobuf.Field("ipv4_address", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("ipv6_address", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("host_name", "string", repeated=False, required=False, default=None),
+        5: protobuf.Field("port", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        type: "CardanoPoolRelayType",
-        ipv4_address: Optional["bytes"] = None,
-        ipv6_address: Optional["bytes"] = None,
-        host_name: Optional["str"] = None,
-        port: Optional["int"] = None,
+        type: CardanoPoolRelayType,
+        ipv4_address: bytes | None = None,
+        ipv6_address: bytes | None = None,
+        host_name: str | None = None,
+        port: int | None = None,
     ) -> None:
         self.type = type
         self.ipv4_address = ipv4_address
@@ -2485,8 +2698,8 @@ class CardanoPoolMetadataType(protobuf.MessageType):
     def __init__(
         self,
         *,
-        url: "str",
-        hash: "bytes",
+        url: str,
+        hash: bytes,
     ) -> None:
         self.url = url
         self.hash = hash
@@ -2502,7 +2715,7 @@ class CardanoPoolParametersType(protobuf.MessageType):
         5: protobuf.Field("margin_numerator", "uint64", repeated=False, required=True),
         6: protobuf.Field("margin_denominator", "uint64", repeated=False, required=True),
         7: protobuf.Field("reward_account", "string", repeated=False, required=True),
-        10: protobuf.Field("metadata", "CardanoPoolMetadataType", repeated=False, required=False),
+        10: protobuf.Field("metadata", "CardanoPoolMetadataType", repeated=False, required=False, default=None),
         11: protobuf.Field("owners_count", "uint32", repeated=False, required=True),
         12: protobuf.Field("relays_count", "uint32", repeated=False, required=True),
     }
@@ -2510,16 +2723,16 @@ class CardanoPoolParametersType(protobuf.MessageType):
     def __init__(
         self,
         *,
-        pool_id: "bytes",
-        vrf_key_hash: "bytes",
-        pledge: "int",
-        cost: "int",
-        margin_numerator: "int",
-        margin_denominator: "int",
-        reward_account: "str",
-        owners_count: "int",
-        relays_count: "int",
-        metadata: Optional["CardanoPoolMetadataType"] = None,
+        pool_id: bytes,
+        vrf_key_hash: bytes,
+        pledge: int,
+        cost: int,
+        margin_numerator: int,
+        margin_denominator: int,
+        reward_account: str,
+        owners_count: int,
+        relays_count: int,
+        metadata: CardanoPoolMetadataType | None = None,
     ) -> None:
         self.pool_id = pool_id
         self.vrf_key_hash = vrf_key_hash
@@ -2533,95 +2746,150 @@ class CardanoPoolParametersType(protobuf.MessageType):
         self.metadata = metadata
 
 
-class CardanoTxCertificate(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 325
+class CardanoDRep(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("type", "CardanoCertificateType", repeated=False, required=True),
-        2: protobuf.Field("path", "uint32", repeated=True, required=False),
-        3: protobuf.Field("pool", "bytes", repeated=False, required=False),
-        4: protobuf.Field("pool_parameters", "CardanoPoolParametersType", repeated=False, required=False),
-        5: protobuf.Field("script_hash", "bytes", repeated=False, required=False),
-        6: protobuf.Field("key_hash", "bytes", repeated=False, required=False),
+        1: protobuf.Field("type", "CardanoDRepType", repeated=False, required=True),
+        2: protobuf.Field("key_hash", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("script_hash", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        type: "CardanoCertificateType",
-        path: Optional[Sequence["int"]] = None,
-        pool: Optional["bytes"] = None,
-        pool_parameters: Optional["CardanoPoolParametersType"] = None,
-        script_hash: Optional["bytes"] = None,
-        key_hash: Optional["bytes"] = None,
+        type: CardanoDRepType,
+        key_hash: bytes | None = None,
+        script_hash: bytes | None = None,
     ) -> None:
-        self.path: Sequence["int"] = path if path is not None else []
+        self.type = type
+        self.key_hash = key_hash
+        self.script_hash = script_hash
+
+
+class CardanoTxCertificate(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 325
+    FIELDS = {
+        1: protobuf.Field("type", "CardanoCertificateType", repeated=False, required=True),
+        2: protobuf.Field("path", "uint32", repeated=True, required=False, default=None),
+        3: protobuf.Field("pool", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("pool_parameters", "CardanoPoolParametersType", repeated=False, required=False, default=None),
+        5: protobuf.Field("script_hash", "bytes", repeated=False, required=False, default=None),
+        6: protobuf.Field("key_hash", "bytes", repeated=False, required=False, default=None),
+        7: protobuf.Field("deposit", "uint64", repeated=False, required=False, default=None),
+        8: protobuf.Field("drep", "CardanoDRep", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        type: CardanoCertificateType,
+        path: Sequence[int] | None = None,
+        pool: bytes | None = None,
+        pool_parameters: CardanoPoolParametersType | None = None,
+        script_hash: bytes | None = None,
+        key_hash: bytes | None = None,
+        deposit: int | None = None,
+        drep: CardanoDRep | None = None,
+    ) -> None:
+        self.path: Sequence[int] = path if path is not None else []
         self.type = type
         self.pool = pool
         self.pool_parameters = pool_parameters
         self.script_hash = script_hash
         self.key_hash = key_hash
+        self.deposit = deposit
+        self.drep = drep
 
 
 class CardanoTxWithdrawal(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 326
     FIELDS = {
-        1: protobuf.Field("path", "uint32", repeated=True, required=False),
+        1: protobuf.Field("path", "uint32", repeated=True, required=False, default=None),
         2: protobuf.Field("amount", "uint64", repeated=False, required=True),
-        3: protobuf.Field("script_hash", "bytes", repeated=False, required=False),
-        4: protobuf.Field("key_hash", "bytes", repeated=False, required=False),
+        3: protobuf.Field("script_hash", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("key_hash", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        amount: "int",
-        path: Optional[Sequence["int"]] = None,
-        script_hash: Optional["bytes"] = None,
-        key_hash: Optional["bytes"] = None,
+        amount: int,
+        path: Sequence[int] | None = None,
+        script_hash: bytes | None = None,
+        key_hash: bytes | None = None,
     ) -> None:
-        self.path: Sequence["int"] = path if path is not None else []
+        self.path: Sequence[int] = path if path is not None else []
         self.amount = amount
         self.script_hash = script_hash
         self.key_hash = key_hash
 
 
-class CardanoCatalystRegistrationParametersType(protobuf.MessageType):
+class CardanoCVoteRegistrationDelegation(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("voting_public_key", "bytes", repeated=False, required=True),
-        2: protobuf.Field("staking_path", "uint32", repeated=True, required=False),
-        3: protobuf.Field("reward_address_parameters", "CardanoAddressParametersType", repeated=False, required=True),
-        4: protobuf.Field("nonce", "uint64", repeated=False, required=True),
+        1: protobuf.Field("vote_public_key", "bytes", repeated=False, required=True),
+        2: protobuf.Field("weight", "uint32", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        voting_public_key: "bytes",
-        reward_address_parameters: "CardanoAddressParametersType",
-        nonce: "int",
-        staking_path: Optional[Sequence["int"]] = None,
+        vote_public_key: bytes,
+        weight: int,
     ) -> None:
-        self.staking_path: Sequence["int"] = staking_path if staking_path is not None else []
-        self.voting_public_key = voting_public_key
-        self.reward_address_parameters = reward_address_parameters
+        self.vote_public_key = vote_public_key
+        self.weight = weight
+
+
+class CardanoCVoteRegistrationParametersType(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("vote_public_key", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("staking_path", "uint32", repeated=True, required=False, default=None),
+        3: protobuf.Field("payment_address_parameters", "CardanoAddressParametersType", repeated=False, required=False, default=None),
+        4: protobuf.Field("nonce", "uint64", repeated=False, required=True),
+        5: protobuf.Field("format", "CardanoCVoteRegistrationFormat", repeated=False, required=False, default=CardanoCVoteRegistrationFormat.CIP15),
+        6: protobuf.Field("delegations", "CardanoCVoteRegistrationDelegation", repeated=True, required=False, default=None),
+        7: protobuf.Field("voting_purpose", "uint64", repeated=False, required=False, default=None),
+        8: protobuf.Field("payment_address", "string", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        nonce: int,
+        staking_path: Sequence[int] | None = None,
+        delegations: Sequence[CardanoCVoteRegistrationDelegation] | None = None,
+        vote_public_key: bytes | None = None,
+        payment_address_parameters: CardanoAddressParametersType | None = None,
+        format: CardanoCVoteRegistrationFormat | None = CardanoCVoteRegistrationFormat.CIP15,
+        voting_purpose: int | None = None,
+        payment_address: str | None = None,
+    ) -> None:
+        self.staking_path: Sequence[int] = staking_path if staking_path is not None else []
+        self.delegations: Sequence[CardanoCVoteRegistrationDelegation] = delegations if delegations is not None else []
         self.nonce = nonce
+        self.vote_public_key = vote_public_key
+        self.payment_address_parameters = payment_address_parameters
+        self.format = format
+        self.voting_purpose = voting_purpose
+        self.payment_address = payment_address
 
 
 class CardanoTxAuxiliaryData(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 327
     FIELDS = {
-        1: protobuf.Field("catalyst_registration_parameters", "CardanoCatalystRegistrationParametersType", repeated=False, required=False),
-        2: protobuf.Field("hash", "bytes", repeated=False, required=False),
+        1: protobuf.Field("cvote_registration_parameters", "CardanoCVoteRegistrationParametersType", repeated=False, required=False, default=None),
+        2: protobuf.Field("hash", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        catalyst_registration_parameters: Optional["CardanoCatalystRegistrationParametersType"] = None,
-        hash: Optional["bytes"] = None,
+        cvote_registration_parameters: CardanoCVoteRegistrationParametersType | None = None,
+        hash: bytes | None = None,
     ) -> None:
-        self.catalyst_registration_parameters = catalyst_registration_parameters
+        self.cvote_registration_parameters = cvote_registration_parameters
         self.hash = hash
 
 
@@ -2634,7 +2902,7 @@ class CardanoTxMint(protobuf.MessageType):
     def __init__(
         self,
         *,
-        asset_groups_count: "int",
+        asset_groups_count: int,
     ) -> None:
         self.asset_groups_count = asset_groups_count
 
@@ -2649,8 +2917,8 @@ class CardanoTxCollateralInput(protobuf.MessageType):
     def __init__(
         self,
         *,
-        prev_hash: "bytes",
-        prev_index: "int",
+        prev_hash: bytes,
+        prev_index: int,
     ) -> None:
         self.prev_hash = prev_hash
         self.prev_index = prev_index
@@ -2659,17 +2927,17 @@ class CardanoTxCollateralInput(protobuf.MessageType):
 class CardanoTxRequiredSigner(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 334
     FIELDS = {
-        1: protobuf.Field("key_hash", "bytes", repeated=False, required=False),
-        2: protobuf.Field("key_path", "uint32", repeated=True, required=False),
+        1: protobuf.Field("key_hash", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("key_path", "uint32", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        key_path: Optional[Sequence["int"]] = None,
-        key_hash: Optional["bytes"] = None,
+        key_path: Sequence[int] | None = None,
+        key_hash: bytes | None = None,
     ) -> None:
-        self.key_path: Sequence["int"] = key_path if key_path is not None else []
+        self.key_path: Sequence[int] = key_path if key_path is not None else []
         self.key_hash = key_hash
 
 
@@ -2683,8 +2951,8 @@ class CardanoTxReferenceInput(protobuf.MessageType):
     def __init__(
         self,
         *,
-        prev_hash: "bytes",
-        prev_index: "int",
+        prev_hash: bytes,
+        prev_index: int,
     ) -> None:
         self.prev_hash = prev_hash
         self.prev_index = prev_index
@@ -2698,34 +2966,34 @@ class CardanoTxAuxiliaryDataSupplement(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 314
     FIELDS = {
         1: protobuf.Field("type", "CardanoTxAuxiliaryDataSupplementType", repeated=False, required=True),
-        2: protobuf.Field("auxiliary_data_hash", "bytes", repeated=False, required=False),
-        3: protobuf.Field("catalyst_signature", "bytes", repeated=False, required=False),
+        2: protobuf.Field("auxiliary_data_hash", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("cvote_registration_signature", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        type: "CardanoTxAuxiliaryDataSupplementType",
-        auxiliary_data_hash: Optional["bytes"] = None,
-        catalyst_signature: Optional["bytes"] = None,
+        type: CardanoTxAuxiliaryDataSupplementType,
+        auxiliary_data_hash: bytes | None = None,
+        cvote_registration_signature: bytes | None = None,
     ) -> None:
         self.type = type
         self.auxiliary_data_hash = auxiliary_data_hash
-        self.catalyst_signature = catalyst_signature
+        self.cvote_registration_signature = cvote_registration_signature
 
 
 class CardanoTxWitnessRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 315
     FIELDS = {
-        1: protobuf.Field("path", "uint32", repeated=True, required=False),
+        1: protobuf.Field("path", "uint32", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        path: Optional[Sequence["int"]] = None,
+        path: Sequence[int] | None = None,
     ) -> None:
-        self.path: Sequence["int"] = path if path is not None else []
+        self.path: Sequence[int] = path if path is not None else []
 
 
 class CardanoTxWitnessResponse(protobuf.MessageType):
@@ -2734,16 +3002,16 @@ class CardanoTxWitnessResponse(protobuf.MessageType):
         1: protobuf.Field("type", "CardanoTxWitnessType", repeated=False, required=True),
         2: protobuf.Field("pub_key", "bytes", repeated=False, required=True),
         3: protobuf.Field("signature", "bytes", repeated=False, required=True),
-        4: protobuf.Field("chain_code", "bytes", repeated=False, required=False),
+        4: protobuf.Field("chain_code", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        type: "CardanoTxWitnessType",
-        pub_key: "bytes",
-        signature: "bytes",
-        chain_code: Optional["bytes"] = None,
+        type: CardanoTxWitnessType,
+        pub_key: bytes,
+        signature: bytes,
+        chain_code: bytes | None = None,
     ) -> None:
         self.type = type
         self.pub_key = pub_key
@@ -2764,7 +3032,7 @@ class CardanoTxBodyHash(protobuf.MessageType):
     def __init__(
         self,
         *,
-        tx_hash: "bytes",
+        tx_hash: bytes,
     ) -> None:
         self.tx_hash = tx_hash
 
@@ -2773,30 +3041,113 @@ class CardanoSignTxFinished(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 319
 
 
-class CipherKeyValue(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 23
+class CardanoSignMessageInit(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 338
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("key", "string", repeated=False, required=True),
-        3: protobuf.Field("value", "bytes", repeated=False, required=True),
-        4: protobuf.Field("encrypt", "bool", repeated=False, required=False),
-        5: protobuf.Field("ask_on_encrypt", "bool", repeated=False, required=False),
-        6: protobuf.Field("ask_on_decrypt", "bool", repeated=False, required=False),
-        7: protobuf.Field("iv", "bytes", repeated=False, required=False),
+        1: protobuf.Field("protocol_magic", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("network_id", "uint32", repeated=False, required=False, default=None),
+        3: protobuf.Field("signing_path", "uint32", repeated=True, required=False, default=None),
+        4: protobuf.Field("payload_size", "uint32", repeated=False, required=True),
+        5: protobuf.Field("prefer_hex_display", "bool", repeated=False, required=True),
+        6: protobuf.Field("address_parameters", "CardanoAddressParametersType", repeated=False, required=False, default=None),
+        7: protobuf.Field("derivation_type", "CardanoDerivationType", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        key: "str",
-        value: "bytes",
-        address_n: Optional[Sequence["int"]] = None,
-        encrypt: Optional["bool"] = None,
-        ask_on_encrypt: Optional["bool"] = None,
-        ask_on_decrypt: Optional["bool"] = None,
-        iv: Optional["bytes"] = None,
+        payload_size: int,
+        prefer_hex_display: bool,
+        derivation_type: CardanoDerivationType,
+        signing_path: Sequence[int] | None = None,
+        protocol_magic: int | None = None,
+        network_id: int | None = None,
+        address_parameters: CardanoAddressParametersType | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.signing_path: Sequence[int] = signing_path if signing_path is not None else []
+        self.payload_size = payload_size
+        self.prefer_hex_display = prefer_hex_display
+        self.derivation_type = derivation_type
+        self.protocol_magic = protocol_magic
+        self.network_id = network_id
+        self.address_parameters = address_parameters
+
+
+class CardanoMessageDataRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 339
+    FIELDS = {
+        1: protobuf.Field("length", "uint32", repeated=False, required=True),
+        2: protobuf.Field("offset", "uint32", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        length: int,
+        offset: int,
+    ) -> None:
+        self.length = length
+        self.offset = offset
+
+
+class CardanoMessageDataResponse(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 340
+    FIELDS = {
+        1: protobuf.Field("data", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        data: bytes,
+    ) -> None:
+        self.data = data
+
+
+class CardanoMessageSignature(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 341
+    FIELDS = {
+        1: protobuf.Field("signature", "bytes", repeated=False, required=True),
+        2: protobuf.Field("address", "bytes", repeated=False, required=True),
+        3: protobuf.Field("pub_key", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        signature: bytes,
+        address: bytes,
+        pub_key: bytes,
+    ) -> None:
+        self.signature = signature
+        self.address = address
+        self.pub_key = pub_key
+
+
+class CipherKeyValue(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 23
+    FIELDS = {
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("key", "string", repeated=False, required=True),
+        3: protobuf.Field("value", "bytes", repeated=False, required=True),
+        4: protobuf.Field("encrypt", "bool", repeated=False, required=False, default=None),
+        5: protobuf.Field("ask_on_encrypt", "bool", repeated=False, required=False, default=None),
+        6: protobuf.Field("ask_on_decrypt", "bool", repeated=False, required=False, default=None),
+        7: protobuf.Field("iv", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        key: str,
+        value: bytes,
+        address_n: Sequence[int] | None = None,
+        encrypt: bool | None = None,
+        ask_on_encrypt: bool | None = None,
+        ask_on_decrypt: bool | None = None,
+        iv: bytes | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.key = key
         self.value = value
         self.encrypt = encrypt
@@ -2814,7 +3165,7 @@ class CipheredKeyValue(protobuf.MessageType):
     def __init__(
         self,
         *,
-        value: "bytes",
+        value: bytes,
     ) -> None:
         self.value = value
 
@@ -2822,23 +3173,23 @@ class CipheredKeyValue(protobuf.MessageType):
 class IdentityType(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("proto", "string", repeated=False, required=False),
-        2: protobuf.Field("user", "string", repeated=False, required=False),
-        3: protobuf.Field("host", "string", repeated=False, required=False),
-        4: protobuf.Field("port", "string", repeated=False, required=False),
-        5: protobuf.Field("path", "string", repeated=False, required=False),
-        6: protobuf.Field("index", "uint32", repeated=False, required=False),
+        1: protobuf.Field("proto", "string", repeated=False, required=False, default=None),
+        2: protobuf.Field("user", "string", repeated=False, required=False, default=None),
+        3: protobuf.Field("host", "string", repeated=False, required=False, default=None),
+        4: protobuf.Field("port", "string", repeated=False, required=False, default=None),
+        5: protobuf.Field("path", "string", repeated=False, required=False, default=None),
+        6: protobuf.Field("index", "uint32", repeated=False, required=False, default=0),
     }
 
     def __init__(
         self,
         *,
-        proto: Optional["str"] = None,
-        user: Optional["str"] = None,
-        host: Optional["str"] = None,
-        port: Optional["str"] = None,
-        path: Optional["str"] = None,
-        index: Optional["int"] = 0,
+        proto: str | None = None,
+        user: str | None = None,
+        host: str | None = None,
+        port: str | None = None,
+        path: str | None = None,
+        index: int | None = 0,
     ) -> None:
         self.proto = proto
         self.user = user
@@ -2852,18 +3203,18 @@ class SignIdentity(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 53
     FIELDS = {
         1: protobuf.Field("identity", "IdentityType", repeated=False, required=True),
-        2: protobuf.Field("challenge_hidden", "bytes", repeated=False, required=False),
-        3: protobuf.Field("challenge_visual", "string", repeated=False, required=False),
-        4: protobuf.Field("ecdsa_curve_name", "string", repeated=False, required=False),
+        2: protobuf.Field("challenge_hidden", "bytes", repeated=False, required=False, default=b''),
+        3: protobuf.Field("challenge_visual", "string", repeated=False, required=False, default=''),
+        4: protobuf.Field("ecdsa_curve_name", "string", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        identity: "IdentityType",
-        challenge_hidden: Optional["bytes"] = b'',
-        challenge_visual: Optional["str"] = '',
-        ecdsa_curve_name: Optional["str"] = None,
+        identity: IdentityType,
+        challenge_hidden: bytes | None = b'',
+        challenge_visual: str | None = '',
+        ecdsa_curve_name: str | None = None,
     ) -> None:
         self.identity = identity
         self.challenge_hidden = challenge_hidden
@@ -2874,7 +3225,7 @@ class SignIdentity(protobuf.MessageType):
 class SignedIdentity(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 54
     FIELDS = {
-        1: protobuf.Field("address", "string", repeated=False, required=False),
+        1: protobuf.Field("address", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("public_key", "bytes", repeated=False, required=True),
         3: protobuf.Field("signature", "bytes", repeated=False, required=True),
     }
@@ -2882,9 +3233,9 @@ class SignedIdentity(protobuf.MessageType):
     def __init__(
         self,
         *,
-        public_key: "bytes",
-        signature: "bytes",
-        address: Optional["str"] = None,
+        public_key: bytes,
+        signature: bytes,
+        address: str | None = None,
     ) -> None:
         self.public_key = public_key
         self.signature = signature
@@ -2896,15 +3247,15 @@ class GetECDHSessionKey(protobuf.MessageType):
     FIELDS = {
         1: protobuf.Field("identity", "IdentityType", repeated=False, required=True),
         2: protobuf.Field("peer_public_key", "bytes", repeated=False, required=True),
-        3: protobuf.Field("ecdsa_curve_name", "string", repeated=False, required=False),
+        3: protobuf.Field("ecdsa_curve_name", "string", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        identity: "IdentityType",
-        peer_public_key: "bytes",
-        ecdsa_curve_name: Optional["str"] = None,
+        identity: IdentityType,
+        peer_public_key: bytes,
+        ecdsa_curve_name: str | None = None,
     ) -> None:
         self.identity = identity
         self.peer_public_key = peer_public_key
@@ -2915,104 +3266,47 @@ class ECDHSessionKey(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 62
     FIELDS = {
         1: protobuf.Field("session_key", "bytes", repeated=False, required=True),
-        2: protobuf.Field("public_key", "bytes", repeated=False, required=False),
+        2: protobuf.Field("public_key", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        session_key: "bytes",
-        public_key: Optional["bytes"] = None,
+        session_key: bytes,
+        public_key: bytes | None = None,
     ) -> None:
         self.session_key = session_key
         self.public_key = public_key
 
 
-class CosiCommit(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 71
+class PaymentNotification(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 52
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("data", "bytes", repeated=False, required=False),
+        1: protobuf.Field("payment_req", "PaymentRequest", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        data: Optional["bytes"] = None,
+        payment_req: PaymentRequest | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.data = data
-
-
-class CosiCommitment(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 72
-    FIELDS = {
-        1: protobuf.Field("commitment", "bytes", repeated=False, required=False),
-        2: protobuf.Field("pubkey", "bytes", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        commitment: Optional["bytes"] = None,
-        pubkey: Optional["bytes"] = None,
-    ) -> None:
-        self.commitment = commitment
-        self.pubkey = pubkey
-
-
-class CosiSign(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 73
-    FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("data", "bytes", repeated=False, required=False),
-        3: protobuf.Field("global_commitment", "bytes", repeated=False, required=False),
-        4: protobuf.Field("global_pubkey", "bytes", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        address_n: Optional[Sequence["int"]] = None,
-        data: Optional["bytes"] = None,
-        global_commitment: Optional["bytes"] = None,
-        global_pubkey: Optional["bytes"] = None,
-    ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.data = data
-        self.global_commitment = global_commitment
-        self.global_pubkey = global_pubkey
-
-
-class CosiSignature(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 74
-    FIELDS = {
-        1: protobuf.Field("signature", "bytes", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        signature: "bytes",
-    ) -> None:
-        self.signature = signature
+        self.payment_req = payment_req
 
 
 class Initialize(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 0
     FIELDS = {
-        1: protobuf.Field("session_id", "bytes", repeated=False, required=False),
-        2: protobuf.Field("_skip_passphrase", "bool", repeated=False, required=False),
-        3: protobuf.Field("derive_cardano", "bool", repeated=False, required=False),
+        1: protobuf.Field("session_id", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("_skip_passphrase", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("derive_cardano", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        session_id: Optional["bytes"] = None,
-        _skip_passphrase: Optional["bool"] = None,
-        derive_cardano: Optional["bool"] = None,
+        session_id: bytes | None = None,
+        _skip_passphrase: bool | None = None,
+        derive_cardano: bool | None = None,
     ) -> None:
         self.session_id = session_id
         self._skip_passphrase = _skip_passphrase
@@ -3026,93 +3320,142 @@ class GetFeatures(protobuf.MessageType):
 class Features(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 17
     FIELDS = {
-        1: protobuf.Field("vendor", "string", repeated=False, required=False),
+        1: protobuf.Field("vendor", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("major_version", "uint32", repeated=False, required=True),
         3: protobuf.Field("minor_version", "uint32", repeated=False, required=True),
         4: protobuf.Field("patch_version", "uint32", repeated=False, required=True),
-        5: protobuf.Field("bootloader_mode", "bool", repeated=False, required=False),
-        6: protobuf.Field("device_id", "string", repeated=False, required=False),
-        7: protobuf.Field("pin_protection", "bool", repeated=False, required=False),
-        8: protobuf.Field("passphrase_protection", "bool", repeated=False, required=False),
-        9: protobuf.Field("language", "string", repeated=False, required=False),
-        10: protobuf.Field("label", "string", repeated=False, required=False),
-        12: protobuf.Field("initialized", "bool", repeated=False, required=False),
-        13: protobuf.Field("revision", "bytes", repeated=False, required=False),
-        14: protobuf.Field("bootloader_hash", "bytes", repeated=False, required=False),
-        15: protobuf.Field("imported", "bool", repeated=False, required=False),
-        16: protobuf.Field("unlocked", "bool", repeated=False, required=False),
-        17: protobuf.Field("_passphrase_cached", "bool", repeated=False, required=False),
-        18: protobuf.Field("firmware_present", "bool", repeated=False, required=False),
-        19: protobuf.Field("needs_backup", "bool", repeated=False, required=False),
-        20: protobuf.Field("flags", "uint32", repeated=False, required=False),
-        21: protobuf.Field("model", "string", repeated=False, required=False),
-        22: protobuf.Field("fw_major", "uint32", repeated=False, required=False),
-        23: protobuf.Field("fw_minor", "uint32", repeated=False, required=False),
-        24: protobuf.Field("fw_patch", "uint32", repeated=False, required=False),
-        25: protobuf.Field("fw_vendor", "string", repeated=False, required=False),
-        27: protobuf.Field("unfinished_backup", "bool", repeated=False, required=False),
-        28: protobuf.Field("no_backup", "bool", repeated=False, required=False),
-        29: protobuf.Field("recovery_mode", "bool", repeated=False, required=False),
-        30: protobuf.Field("capabilities", "Capability", repeated=True, required=False),
-        31: protobuf.Field("backup_type", "BackupType", repeated=False, required=False),
-        32: protobuf.Field("sd_card_present", "bool", repeated=False, required=False),
-        33: protobuf.Field("sd_protection", "bool", repeated=False, required=False),
-        34: protobuf.Field("wipe_code_protection", "bool", repeated=False, required=False),
-        35: protobuf.Field("session_id", "bytes", repeated=False, required=False),
-        36: protobuf.Field("passphrase_always_on_device", "bool", repeated=False, required=False),
-        37: protobuf.Field("safety_checks", "SafetyCheckLevel", repeated=False, required=False),
-        38: protobuf.Field("auto_lock_delay_ms", "uint32", repeated=False, required=False),
-        39: protobuf.Field("display_rotation", "uint32", repeated=False, required=False),
-        40: protobuf.Field("experimental_features", "bool", repeated=False, required=False),
+        61: protobuf.Field("build_version", "uint32", repeated=False, required=False, default=None),
+        5: protobuf.Field("bootloader_mode", "bool", repeated=False, required=False, default=None),
+        6: protobuf.Field("device_id", "string", repeated=False, required=False, default=None),
+        7: protobuf.Field("pin_protection", "bool", repeated=False, required=False, default=None),
+        8: protobuf.Field("passphrase_protection", "bool", repeated=False, required=False, default=None),
+        9: protobuf.Field("language", "string", repeated=False, required=False, default=None),
+        10: protobuf.Field("label", "string", repeated=False, required=False, default=None),
+        12: protobuf.Field("initialized", "bool", repeated=False, required=False, default=None),
+        13: protobuf.Field("revision", "bytes", repeated=False, required=False, default=None),
+        14: protobuf.Field("bootloader_hash", "bytes", repeated=False, required=False, default=None),
+        15: protobuf.Field("imported", "bool", repeated=False, required=False, default=None),
+        16: protobuf.Field("unlocked", "bool", repeated=False, required=False, default=None),
+        17: protobuf.Field("_passphrase_cached", "bool", repeated=False, required=False, default=None),
+        18: protobuf.Field("firmware_present", "bool", repeated=False, required=False, default=None),
+        19: protobuf.Field("backup_availability", "BackupAvailability", repeated=False, required=False, default=None),
+        20: protobuf.Field("flags", "uint32", repeated=False, required=False, default=None),
+        21: protobuf.Field("model", "string", repeated=False, required=False, default=None),
+        22: protobuf.Field("fw_major", "uint32", repeated=False, required=False, default=None),
+        23: protobuf.Field("fw_minor", "uint32", repeated=False, required=False, default=None),
+        24: protobuf.Field("fw_patch", "uint32", repeated=False, required=False, default=None),
+        62: protobuf.Field("fw_build", "uint32", repeated=False, required=False, default=None),
+        25: protobuf.Field("fw_vendor", "string", repeated=False, required=False, default=None),
+        27: protobuf.Field("unfinished_backup", "bool", repeated=False, required=False, default=None),
+        28: protobuf.Field("no_backup", "bool", repeated=False, required=False, default=None),
+        29: protobuf.Field("recovery_status", "RecoveryStatus", repeated=False, required=False, default=None),
+        30: protobuf.Field("capabilities", "Capability", repeated=True, required=False, default=None),
+        31: protobuf.Field("backup_type", "BackupType", repeated=False, required=False, default=None),
+        32: protobuf.Field("sd_card_present", "bool", repeated=False, required=False, default=None),
+        33: protobuf.Field("sd_protection", "bool", repeated=False, required=False, default=None),
+        34: protobuf.Field("wipe_code_protection", "bool", repeated=False, required=False, default=None),
+        35: protobuf.Field("session_id", "bytes", repeated=False, required=False, default=None),
+        36: protobuf.Field("passphrase_always_on_device", "bool", repeated=False, required=False, default=None),
+        37: protobuf.Field("safety_checks", "SafetyCheckLevel", repeated=False, required=False, default=None),
+        38: protobuf.Field("auto_lock_delay_ms", "uint32", repeated=False, required=False, default=None),
+        39: protobuf.Field("display_rotation", "DisplayRotation", repeated=False, required=False, default=None),
+        40: protobuf.Field("experimental_features", "bool", repeated=False, required=False, default=None),
+        41: protobuf.Field("busy", "bool", repeated=False, required=False, default=None),
+        42: protobuf.Field("homescreen_format", "HomescreenFormat", repeated=False, required=False, default=None),
+        43: protobuf.Field("hide_passphrase_from_host", "bool", repeated=False, required=False, default=None),
+        44: protobuf.Field("internal_model", "string", repeated=False, required=False, default=None),
+        45: protobuf.Field("unit_color", "uint32", repeated=False, required=False, default=None),
+        46: protobuf.Field("unit_btconly", "bool", repeated=False, required=False, default=None),
+        47: protobuf.Field("homescreen_width", "uint32", repeated=False, required=False, default=None),
+        48: protobuf.Field("homescreen_height", "uint32", repeated=False, required=False, default=None),
+        49: protobuf.Field("bootloader_locked", "bool", repeated=False, required=False, default=None),
+        50: protobuf.Field("language_version_matches", "bool", repeated=False, required=False, default=True),
+        51: protobuf.Field("unit_packaging", "uint32", repeated=False, required=False, default=None),
+        52: protobuf.Field("haptic_feedback", "bool", repeated=False, required=False, default=None),
+        53: protobuf.Field("recovery_type", "RecoveryType", repeated=False, required=False, default=None),
+        54: protobuf.Field("optiga_sec", "uint32", repeated=False, required=False, default=None),
+        55: protobuf.Field("soc", "uint32", repeated=False, required=False, default=None),
+        56: protobuf.Field("firmware_corrupted", "bool", repeated=False, required=False, default=None),
+        57: protobuf.Field("auto_lock_delay_battery_ms", "uint32", repeated=False, required=False, default=None),
+        58: protobuf.Field("led", "bool", repeated=False, required=False, default=None),
+        59: protobuf.Field("usb_connected", "bool", repeated=False, required=False, default=None),
+        60: protobuf.Field("wireless_connected", "bool", repeated=False, required=False, default=None),
+        63: protobuf.Field("tap_to_wake", "bool", repeated=False, required=False, default=None),
+        64: protobuf.Field("max_passphrase_len", "uint32", repeated=False, required=False, default=50),
     }
 
     def __init__(
         self,
         *,
-        major_version: "int",
-        minor_version: "int",
-        patch_version: "int",
-        capabilities: Optional[Sequence["Capability"]] = None,
-        vendor: Optional["str"] = None,
-        bootloader_mode: Optional["bool"] = None,
-        device_id: Optional["str"] = None,
-        pin_protection: Optional["bool"] = None,
-        passphrase_protection: Optional["bool"] = None,
-        language: Optional["str"] = None,
-        label: Optional["str"] = None,
-        initialized: Optional["bool"] = None,
-        revision: Optional["bytes"] = None,
-        bootloader_hash: Optional["bytes"] = None,
-        imported: Optional["bool"] = None,
-        unlocked: Optional["bool"] = None,
-        _passphrase_cached: Optional["bool"] = None,
-        firmware_present: Optional["bool"] = None,
-        needs_backup: Optional["bool"] = None,
-        flags: Optional["int"] = None,
-        model: Optional["str"] = None,
-        fw_major: Optional["int"] = None,
-        fw_minor: Optional["int"] = None,
-        fw_patch: Optional["int"] = None,
-        fw_vendor: Optional["str"] = None,
-        unfinished_backup: Optional["bool"] = None,
-        no_backup: Optional["bool"] = None,
-        recovery_mode: Optional["bool"] = None,
-        backup_type: Optional["BackupType"] = None,
-        sd_card_present: Optional["bool"] = None,
-        sd_protection: Optional["bool"] = None,
-        wipe_code_protection: Optional["bool"] = None,
-        session_id: Optional["bytes"] = None,
-        passphrase_always_on_device: Optional["bool"] = None,
-        safety_checks: Optional["SafetyCheckLevel"] = None,
-        auto_lock_delay_ms: Optional["int"] = None,
-        display_rotation: Optional["int"] = None,
-        experimental_features: Optional["bool"] = None,
+        major_version: int,
+        minor_version: int,
+        patch_version: int,
+        capabilities: Sequence[Capability] | None = None,
+        vendor: str | None = None,
+        build_version: int | None = None,
+        bootloader_mode: bool | None = None,
+        device_id: str | None = None,
+        pin_protection: bool | None = None,
+        passphrase_protection: bool | None = None,
+        language: str | None = None,
+        label: str | None = None,
+        initialized: bool | None = None,
+        revision: bytes | None = None,
+        bootloader_hash: bytes | None = None,
+        imported: bool | None = None,
+        unlocked: bool | None = None,
+        _passphrase_cached: bool | None = None,
+        firmware_present: bool | None = None,
+        backup_availability: BackupAvailability | None = None,
+        flags: int | None = None,
+        model: str | None = None,
+        fw_major: int | None = None,
+        fw_minor: int | None = None,
+        fw_patch: int | None = None,
+        fw_build: int | None = None,
+        fw_vendor: str | None = None,
+        unfinished_backup: bool | None = None,
+        no_backup: bool | None = None,
+        recovery_status: RecoveryStatus | None = None,
+        backup_type: BackupType | None = None,
+        sd_card_present: bool | None = None,
+        sd_protection: bool | None = None,
+        wipe_code_protection: bool | None = None,
+        session_id: bytes | None = None,
+        passphrase_always_on_device: bool | None = None,
+        safety_checks: SafetyCheckLevel | None = None,
+        auto_lock_delay_ms: int | None = None,
+        display_rotation: DisplayRotation | None = None,
+        experimental_features: bool | None = None,
+        busy: bool | None = None,
+        homescreen_format: HomescreenFormat | None = None,
+        hide_passphrase_from_host: bool | None = None,
+        internal_model: str | None = None,
+        unit_color: int | None = None,
+        unit_btconly: bool | None = None,
+        homescreen_width: int | None = None,
+        homescreen_height: int | None = None,
+        bootloader_locked: bool | None = None,
+        language_version_matches: bool | None = True,
+        unit_packaging: int | None = None,
+        haptic_feedback: bool | None = None,
+        recovery_type: RecoveryType | None = None,
+        optiga_sec: int | None = None,
+        soc: int | None = None,
+        firmware_corrupted: bool | None = None,
+        auto_lock_delay_battery_ms: int | None = None,
+        led: bool | None = None,
+        usb_connected: bool | None = None,
+        wireless_connected: bool | None = None,
+        tap_to_wake: bool | None = None,
+        max_passphrase_len: int | None = 50,
     ) -> None:
-        self.capabilities: Sequence["Capability"] = capabilities if capabilities is not None else []
+        self.capabilities: Sequence[Capability] = capabilities if capabilities is not None else []
         self.major_version = major_version
         self.minor_version = minor_version
         self.patch_version = patch_version
         self.vendor = vendor
+        self.build_version = build_version
         self.bootloader_mode = bootloader_mode
         self.device_id = device_id
         self.pin_protection = pin_protection
@@ -3126,16 +3469,17 @@ class Features(protobuf.MessageType):
         self.unlocked = unlocked
         self._passphrase_cached = _passphrase_cached
         self.firmware_present = firmware_present
-        self.needs_backup = needs_backup
+        self.backup_availability = backup_availability
         self.flags = flags
         self.model = model
         self.fw_major = fw_major
         self.fw_minor = fw_minor
         self.fw_patch = fw_patch
+        self.fw_build = fw_build
         self.fw_vendor = fw_vendor
         self.unfinished_backup = unfinished_backup
         self.no_backup = no_backup
-        self.recovery_mode = recovery_mode
+        self.recovery_status = recovery_status
         self.backup_type = backup_type
         self.sd_card_present = sd_card_present
         self.sd_protection = sd_protection
@@ -3146,10 +3490,46 @@ class Features(protobuf.MessageType):
         self.auto_lock_delay_ms = auto_lock_delay_ms
         self.display_rotation = display_rotation
         self.experimental_features = experimental_features
+        self.busy = busy
+        self.homescreen_format = homescreen_format
+        self.hide_passphrase_from_host = hide_passphrase_from_host
+        self.internal_model = internal_model
+        self.unit_color = unit_color
+        self.unit_btconly = unit_btconly
+        self.homescreen_width = homescreen_width
+        self.homescreen_height = homescreen_height
+        self.bootloader_locked = bootloader_locked
+        self.language_version_matches = language_version_matches
+        self.unit_packaging = unit_packaging
+        self.haptic_feedback = haptic_feedback
+        self.recovery_type = recovery_type
+        self.optiga_sec = optiga_sec
+        self.soc = soc
+        self.firmware_corrupted = firmware_corrupted
+        self.auto_lock_delay_battery_ms = auto_lock_delay_battery_ms
+        self.led = led
+        self.usb_connected = usb_connected
+        self.wireless_connected = wireless_connected
+        self.tap_to_wake = tap_to_wake
+        self.max_passphrase_len = max_passphrase_len
 
 
 class LockDevice(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 24
+
+
+class SetBusy(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 16
+    FIELDS = {
+        1: protobuf.Field("expiry_ms", "uint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        expiry_ms: int | None = None,
+    ) -> None:
+        self.expiry_ms = expiry_ms
 
 
 class EndSession(protobuf.MessageType):
@@ -3159,31 +3539,39 @@ class EndSession(protobuf.MessageType):
 class ApplySettings(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 25
     FIELDS = {
-        1: protobuf.Field("language", "string", repeated=False, required=False),
-        2: protobuf.Field("label", "string", repeated=False, required=False),
-        3: protobuf.Field("use_passphrase", "bool", repeated=False, required=False),
-        4: protobuf.Field("homescreen", "bytes", repeated=False, required=False),
-        5: protobuf.Field("_passphrase_source", "uint32", repeated=False, required=False),
-        6: protobuf.Field("auto_lock_delay_ms", "uint32", repeated=False, required=False),
-        7: protobuf.Field("display_rotation", "uint32", repeated=False, required=False),
-        8: protobuf.Field("passphrase_always_on_device", "bool", repeated=False, required=False),
-        9: protobuf.Field("safety_checks", "SafetyCheckLevel", repeated=False, required=False),
-        10: protobuf.Field("experimental_features", "bool", repeated=False, required=False),
+        1: protobuf.Field("language", "string", repeated=False, required=False, default=None),
+        2: protobuf.Field("label", "string", repeated=False, required=False, default=None),
+        3: protobuf.Field("use_passphrase", "bool", repeated=False, required=False, default=None),
+        4: protobuf.Field("homescreen", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("_passphrase_source", "uint32", repeated=False, required=False, default=None),
+        6: protobuf.Field("auto_lock_delay_ms", "uint32", repeated=False, required=False, default=None),
+        7: protobuf.Field("display_rotation", "DisplayRotation", repeated=False, required=False, default=None),
+        8: protobuf.Field("passphrase_always_on_device", "bool", repeated=False, required=False, default=None),
+        9: protobuf.Field("safety_checks", "SafetyCheckLevel", repeated=False, required=False, default=None),
+        10: protobuf.Field("experimental_features", "bool", repeated=False, required=False, default=None),
+        11: protobuf.Field("hide_passphrase_from_host", "bool", repeated=False, required=False, default=None),
+        13: protobuf.Field("haptic_feedback", "bool", repeated=False, required=False, default=None),
+        14: protobuf.Field("homescreen_length", "uint32", repeated=False, required=False, default=None),
+        15: protobuf.Field("auto_lock_delay_battery_ms", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        language: Optional["str"] = None,
-        label: Optional["str"] = None,
-        use_passphrase: Optional["bool"] = None,
-        homescreen: Optional["bytes"] = None,
-        _passphrase_source: Optional["int"] = None,
-        auto_lock_delay_ms: Optional["int"] = None,
-        display_rotation: Optional["int"] = None,
-        passphrase_always_on_device: Optional["bool"] = None,
-        safety_checks: Optional["SafetyCheckLevel"] = None,
-        experimental_features: Optional["bool"] = None,
+        language: str | None = None,
+        label: str | None = None,
+        use_passphrase: bool | None = None,
+        homescreen: bytes | None = None,
+        _passphrase_source: int | None = None,
+        auto_lock_delay_ms: int | None = None,
+        display_rotation: DisplayRotation | None = None,
+        passphrase_always_on_device: bool | None = None,
+        safety_checks: SafetyCheckLevel | None = None,
+        experimental_features: bool | None = None,
+        hide_passphrase_from_host: bool | None = None,
+        haptic_feedback: bool | None = None,
+        homescreen_length: int | None = None,
+        auto_lock_delay_battery_ms: int | None = None,
     ) -> None:
         self.language = language
         self.label = label
@@ -3195,6 +3583,58 @@ class ApplySettings(protobuf.MessageType):
         self.passphrase_always_on_device = passphrase_always_on_device
         self.safety_checks = safety_checks
         self.experimental_features = experimental_features
+        self.hide_passphrase_from_host = hide_passphrase_from_host
+        self.haptic_feedback = haptic_feedback
+        self.homescreen_length = homescreen_length
+        self.auto_lock_delay_battery_ms = auto_lock_delay_battery_ms
+
+
+class ChangeLanguage(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 990
+    FIELDS = {
+        1: protobuf.Field("data_length", "uint32", repeated=False, required=True),
+        2: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        data_length: int,
+        show_display: bool | None = None,
+    ) -> None:
+        self.data_length = data_length
+        self.show_display = show_display
+
+
+class DataChunkRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 991
+    FIELDS = {
+        1: protobuf.Field("data_length", "uint32", repeated=False, required=True),
+        2: protobuf.Field("data_offset", "uint32", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        data_length: int,
+        data_offset: int,
+    ) -> None:
+        self.data_length = data_length
+        self.data_offset = data_offset
+
+
+class DataChunkAck(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 992
+    FIELDS = {
+        1: protobuf.Field("data_chunk", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        data_chunk: bytes,
+    ) -> None:
+        self.data_chunk = data_chunk
 
 
 class ApplyFlags(protobuf.MessageType):
@@ -3206,7 +3646,7 @@ class ApplyFlags(protobuf.MessageType):
     def __init__(
         self,
         *,
-        flags: "int",
+        flags: int,
     ) -> None:
         self.flags = flags
 
@@ -3214,13 +3654,13 @@ class ApplyFlags(protobuf.MessageType):
 class ChangePin(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 4
     FIELDS = {
-        1: protobuf.Field("remove", "bool", repeated=False, required=False),
+        1: protobuf.Field("remove", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        remove: Optional["bool"] = None,
+        remove: bool | None = None,
     ) -> None:
         self.remove = remove
 
@@ -3228,13 +3668,13 @@ class ChangePin(protobuf.MessageType):
 class ChangeWipeCode(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 82
     FIELDS = {
-        1: protobuf.Field("remove", "bool", repeated=False, required=False),
+        1: protobuf.Field("remove", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        remove: Optional["bool"] = None,
+        remove: bool | None = None,
     ) -> None:
         self.remove = remove
 
@@ -3248,7 +3688,7 @@ class SdProtect(protobuf.MessageType):
     def __init__(
         self,
         *,
-        operation: "SdProtectOperationType",
+        operation: SdProtectOperationType,
     ) -> None:
         self.operation = operation
 
@@ -3256,15 +3696,15 @@ class SdProtect(protobuf.MessageType):
 class Ping(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 1
     FIELDS = {
-        1: protobuf.Field("message", "string", repeated=False, required=False),
-        2: protobuf.Field("button_protection", "bool", repeated=False, required=False),
+        1: protobuf.Field("message", "string", repeated=False, required=False, default=''),
+        2: protobuf.Field("button_protection", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        message: Optional["str"] = '',
-        button_protection: Optional["bool"] = None,
+        message: str | None = '',
+        button_protection: bool | None = None,
     ) -> None:
         self.message = message
         self.button_protection = button_protection
@@ -3283,7 +3723,7 @@ class GetEntropy(protobuf.MessageType):
     def __init__(
         self,
         *,
-        size: "int",
+        size: int,
     ) -> None:
         self.size = size
 
@@ -3297,7 +3737,7 @@ class Entropy(protobuf.MessageType):
     def __init__(
         self,
         *,
-        entropy: "bytes",
+        entropy: bytes,
     ) -> None:
         self.entropy = entropy
 
@@ -3305,13 +3745,13 @@ class Entropy(protobuf.MessageType):
 class GetFirmwareHash(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 88
     FIELDS = {
-        1: protobuf.Field("challenge", "bytes", repeated=False, required=False),
+        1: protobuf.Field("challenge", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        challenge: Optional["bytes"] = None,
+        challenge: bytes | None = None,
     ) -> None:
         self.challenge = challenge
 
@@ -3325,9 +3765,121 @@ class FirmwareHash(protobuf.MessageType):
     def __init__(
         self,
         *,
-        hash: "bytes",
+        hash: bytes,
     ) -> None:
         self.hash = hash
+
+
+class AuthenticateDevice(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 97
+    FIELDS = {
+        1: protobuf.Field("challenge", "bytes", repeated=False, required=True),
+        2: protobuf.Field("stream", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        challenge: bytes,
+        stream: bool | None = None,
+    ) -> None:
+        self.challenge = challenge
+        self.stream = stream
+
+
+class AuthenticityProof(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 98
+    FIELDS = {
+        1: protobuf.Field("optiga_certificates", "bytes", repeated=True, required=False, default=None),
+        2: protobuf.Field("optiga_signature", "bytes", repeated=False, required=True),
+        3: protobuf.Field("tropic_certificates", "bytes", repeated=True, required=False, default=None),
+        4: protobuf.Field("tropic_signature", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("mcu_certificates", "bytes", repeated=True, required=False, default=None),
+        6: protobuf.Field("mcu_signature", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        optiga_signature: bytes,
+        optiga_certificates: Sequence[bytes] | None = None,
+        tropic_certificates: Sequence[bytes] | None = None,
+        mcu_certificates: Sequence[bytes] | None = None,
+        tropic_signature: bytes | None = None,
+        mcu_signature: bytes | None = None,
+    ) -> None:
+        self.optiga_certificates: Sequence[bytes] = optiga_certificates if optiga_certificates is not None else []
+        self.tropic_certificates: Sequence[bytes] = tropic_certificates if tropic_certificates is not None else []
+        self.mcu_certificates: Sequence[bytes] = mcu_certificates if mcu_certificates is not None else []
+        self.optiga_signature = optiga_signature
+        self.tropic_signature = tropic_signature
+        self.mcu_signature = mcu_signature
+
+
+class AuthenticityProofSizes(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 99
+    FIELDS = {
+        1: protobuf.Field("optiga_certificates", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("optiga_signature", "uint32", repeated=False, required=True),
+        3: protobuf.Field("tropic_certificates", "uint32", repeated=True, required=False, default=None),
+        4: protobuf.Field("tropic_signature", "uint32", repeated=False, required=False, default=None),
+        5: protobuf.Field("mcu_certificates", "uint32", repeated=True, required=False, default=None),
+        6: protobuf.Field("mcu_signature", "uint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        optiga_signature: int,
+        optiga_certificates: Sequence[int] | None = None,
+        tropic_certificates: Sequence[int] | None = None,
+        mcu_certificates: Sequence[int] | None = None,
+        tropic_signature: int | None = None,
+        mcu_signature: int | None = None,
+    ) -> None:
+        self.optiga_certificates: Sequence[int] = optiga_certificates if optiga_certificates is not None else []
+        self.tropic_certificates: Sequence[int] = tropic_certificates if tropic_certificates is not None else []
+        self.mcu_certificates: Sequence[int] = mcu_certificates if mcu_certificates is not None else []
+        self.optiga_signature = optiga_signature
+        self.tropic_signature = tropic_signature
+        self.mcu_signature = mcu_signature
+
+
+class GetAuthenticityProofChunk(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 998
+    FIELDS = {
+        1: protobuf.Field("proof_type", "AuthenticityProofType", repeated=False, required=False, default=None),
+        2: protobuf.Field("index", "uint32", repeated=False, required=False, default=None),
+        3: protobuf.Field("offset", "uint32", repeated=False, required=True),
+        4: protobuf.Field("size", "uint32", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        offset: int,
+        size: int,
+        proof_type: AuthenticityProofType | None = None,
+        index: int | None = None,
+    ) -> None:
+        self.offset = offset
+        self.size = size
+        self.proof_type = proof_type
+        self.index = index
+
+
+class AuthenticityProofChunk(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 999
+    FIELDS = {
+        1: protobuf.Field("chunk", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        chunk: bytes,
+    ) -> None:
+        self.chunk = chunk
 
 
 class WipeDevice(protobuf.MessageType):
@@ -3337,31 +3889,33 @@ class WipeDevice(protobuf.MessageType):
 class LoadDevice(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 13
     FIELDS = {
-        1: protobuf.Field("mnemonics", "string", repeated=True, required=False),
-        3: protobuf.Field("pin", "string", repeated=False, required=False),
-        4: protobuf.Field("passphrase_protection", "bool", repeated=False, required=False),
-        5: protobuf.Field("language", "string", repeated=False, required=False),
-        6: protobuf.Field("label", "string", repeated=False, required=False),
-        7: protobuf.Field("skip_checksum", "bool", repeated=False, required=False),
-        8: protobuf.Field("u2f_counter", "uint32", repeated=False, required=False),
-        9: protobuf.Field("needs_backup", "bool", repeated=False, required=False),
-        10: protobuf.Field("no_backup", "bool", repeated=False, required=False),
+        1: protobuf.Field("mnemonics", "string", repeated=True, required=False, default=None),
+        3: protobuf.Field("pin", "string", repeated=False, required=False, default=None),
+        4: protobuf.Field("passphrase_protection", "bool", repeated=False, required=False, default=None),
+        5: protobuf.Field("language", "string", repeated=False, required=False, default=None),
+        6: protobuf.Field("label", "string", repeated=False, required=False, default=None),
+        7: protobuf.Field("skip_checksum", "bool", repeated=False, required=False, default=None),
+        8: protobuf.Field("u2f_counter", "uint32", repeated=False, required=False, default=None),
+        9: protobuf.Field("needs_backup", "bool", repeated=False, required=False, default=None),
+        10: protobuf.Field("no_backup", "bool", repeated=False, required=False, default=None),
+        11: protobuf.Field("unfinished_backup", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        mnemonics: Optional[Sequence["str"]] = None,
-        pin: Optional["str"] = None,
-        passphrase_protection: Optional["bool"] = None,
-        language: Optional["str"] = 'en-US',
-        label: Optional["str"] = None,
-        skip_checksum: Optional["bool"] = None,
-        u2f_counter: Optional["int"] = None,
-        needs_backup: Optional["bool"] = None,
-        no_backup: Optional["bool"] = None,
+        mnemonics: Sequence[str] | None = None,
+        pin: str | None = None,
+        passphrase_protection: bool | None = None,
+        language: str | None = None,
+        label: str | None = None,
+        skip_checksum: bool | None = None,
+        u2f_counter: int | None = None,
+        needs_backup: bool | None = None,
+        no_backup: bool | None = None,
+        unfinished_backup: bool | None = None,
     ) -> None:
-        self.mnemonics: Sequence["str"] = mnemonics if mnemonics is not None else []
+        self.mnemonics: Sequence[str] = mnemonics if mnemonics is not None else []
         self.pin = pin
         self.passphrase_protection = passphrase_protection
         self.language = language
@@ -3370,38 +3924,40 @@ class LoadDevice(protobuf.MessageType):
         self.u2f_counter = u2f_counter
         self.needs_backup = needs_backup
         self.no_backup = no_backup
+        self.unfinished_backup = unfinished_backup
 
 
 class ResetDevice(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 14
     FIELDS = {
-        1: protobuf.Field("display_random", "bool", repeated=False, required=False),
-        2: protobuf.Field("strength", "uint32", repeated=False, required=False),
-        3: protobuf.Field("passphrase_protection", "bool", repeated=False, required=False),
-        4: protobuf.Field("pin_protection", "bool", repeated=False, required=False),
-        5: protobuf.Field("language", "string", repeated=False, required=False),
-        6: protobuf.Field("label", "string", repeated=False, required=False),
-        7: protobuf.Field("u2f_counter", "uint32", repeated=False, required=False),
-        8: protobuf.Field("skip_backup", "bool", repeated=False, required=False),
-        9: protobuf.Field("no_backup", "bool", repeated=False, required=False),
-        10: protobuf.Field("backup_type", "BackupType", repeated=False, required=False),
+        2: protobuf.Field("strength", "uint32", repeated=False, required=False, default=256),
+        3: protobuf.Field("passphrase_protection", "bool", repeated=False, required=False, default=None),
+        4: protobuf.Field("pin_protection", "bool", repeated=False, required=False, default=None),
+        5: protobuf.Field("language", "string", repeated=False, required=False, default=None),
+        6: protobuf.Field("label", "string", repeated=False, required=False, default=None),
+        7: protobuf.Field("u2f_counter", "uint32", repeated=False, required=False, default=None),
+        8: protobuf.Field("skip_backup", "bool", repeated=False, required=False, default=None),
+        9: protobuf.Field("no_backup", "bool", repeated=False, required=False, default=None),
+        10: protobuf.Field("backup_type", "BackupType", repeated=False, required=False, default=BackupType.Bip39),
+        11: protobuf.Field("entropy_check", "bool", repeated=False, required=False, default=None),
+        12: protobuf.Field("backup_method", "BackupMethod", repeated=False, required=False, default=BackupMethod.Display),
     }
 
     def __init__(
         self,
         *,
-        display_random: Optional["bool"] = None,
-        strength: Optional["int"] = 256,
-        passphrase_protection: Optional["bool"] = None,
-        pin_protection: Optional["bool"] = None,
-        language: Optional["str"] = 'en-US',
-        label: Optional["str"] = None,
-        u2f_counter: Optional["int"] = None,
-        skip_backup: Optional["bool"] = None,
-        no_backup: Optional["bool"] = None,
-        backup_type: Optional["BackupType"] = BackupType.Bip39,
+        strength: int | None = 256,
+        passphrase_protection: bool | None = None,
+        pin_protection: bool | None = None,
+        language: str | None = None,
+        label: str | None = None,
+        u2f_counter: int | None = None,
+        skip_backup: bool | None = None,
+        no_backup: bool | None = None,
+        backup_type: BackupType | None = BackupType.Bip39,
+        entropy_check: bool | None = None,
+        backup_method: BackupMethod | None = BackupMethod.Display,
     ) -> None:
-        self.display_random = display_random
         self.strength = strength
         self.passphrase_protection = passphrase_protection
         self.pin_protection = pin_protection
@@ -3411,14 +3967,45 @@ class ResetDevice(protobuf.MessageType):
         self.skip_backup = skip_backup
         self.no_backup = no_backup
         self.backup_type = backup_type
+        self.entropy_check = entropy_check
+        self.backup_method = backup_method
 
 
 class BackupDevice(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 34
+    FIELDS = {
+        1: protobuf.Field("group_threshold", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("groups", "Slip39Group", repeated=True, required=False, default=None),
+        3: protobuf.Field("backup_method", "BackupMethod", repeated=False, required=False, default=BackupMethod.Display),
+    }
+
+    def __init__(
+        self,
+        *,
+        groups: Sequence[Slip39Group] | None = None,
+        group_threshold: int | None = None,
+        backup_method: BackupMethod | None = BackupMethod.Display,
+    ) -> None:
+        self.groups: Sequence[Slip39Group] = groups if groups is not None else []
+        self.group_threshold = group_threshold
+        self.backup_method = backup_method
 
 
 class EntropyRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 35
+    FIELDS = {
+        1: protobuf.Field("entropy_commitment", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("prev_entropy", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        entropy_commitment: bytes | None = None,
+        prev_entropy: bytes | None = None,
+    ) -> None:
+        self.entropy_commitment = entropy_commitment
+        self.prev_entropy = prev_entropy
 
 
 class EntropyAck(protobuf.MessageType):
@@ -3430,37 +4017,57 @@ class EntropyAck(protobuf.MessageType):
     def __init__(
         self,
         *,
-        entropy: "bytes",
+        entropy: bytes,
     ) -> None:
         self.entropy = entropy
 
 
-class RecoveryDevice(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 45
+class EntropyCheckReady(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 994
+
+
+class EntropyCheckContinue(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 995
     FIELDS = {
-        1: protobuf.Field("word_count", "uint32", repeated=False, required=False),
-        2: protobuf.Field("passphrase_protection", "bool", repeated=False, required=False),
-        3: protobuf.Field("pin_protection", "bool", repeated=False, required=False),
-        4: protobuf.Field("language", "string", repeated=False, required=False),
-        5: protobuf.Field("label", "string", repeated=False, required=False),
-        6: protobuf.Field("enforce_wordlist", "bool", repeated=False, required=False),
-        8: protobuf.Field("type", "RecoveryDeviceType", repeated=False, required=False),
-        9: protobuf.Field("u2f_counter", "uint32", repeated=False, required=False),
-        10: protobuf.Field("dry_run", "bool", repeated=False, required=False),
+        1: protobuf.Field("finish", "bool", repeated=False, required=False, default=False),
     }
 
     def __init__(
         self,
         *,
-        word_count: Optional["int"] = None,
-        passphrase_protection: Optional["bool"] = None,
-        pin_protection: Optional["bool"] = None,
-        language: Optional["str"] = None,
-        label: Optional["str"] = None,
-        enforce_wordlist: Optional["bool"] = None,
-        type: Optional["RecoveryDeviceType"] = None,
-        u2f_counter: Optional["int"] = None,
-        dry_run: Optional["bool"] = None,
+        finish: bool | None = False,
+    ) -> None:
+        self.finish = finish
+
+
+class RecoveryDevice(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 45
+    FIELDS = {
+        1: protobuf.Field("word_count", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("passphrase_protection", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("pin_protection", "bool", repeated=False, required=False, default=None),
+        4: protobuf.Field("language", "string", repeated=False, required=False, default=None),
+        5: protobuf.Field("label", "string", repeated=False, required=False, default=None),
+        6: protobuf.Field("enforce_wordlist", "bool", repeated=False, required=False, default=None),
+        8: protobuf.Field("input_method", "RecoveryDeviceInputMethod", repeated=False, required=False, default=None),
+        9: protobuf.Field("u2f_counter", "uint32", repeated=False, required=False, default=None),
+        10: protobuf.Field("type", "RecoveryType", repeated=False, required=False, default=RecoveryType.NormalRecovery),
+        11: protobuf.Field("backup_method", "BackupMethod", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        word_count: int | None = None,
+        passphrase_protection: bool | None = None,
+        pin_protection: bool | None = None,
+        language: str | None = None,
+        label: str | None = None,
+        enforce_wordlist: bool | None = None,
+        input_method: RecoveryDeviceInputMethod | None = None,
+        u2f_counter: int | None = None,
+        type: RecoveryType | None = RecoveryType.NormalRecovery,
+        backup_method: BackupMethod | None = None,
     ) -> None:
         self.word_count = word_count
         self.passphrase_protection = passphrase_protection
@@ -3468,9 +4075,10 @@ class RecoveryDevice(protobuf.MessageType):
         self.language = language
         self.label = label
         self.enforce_wordlist = enforce_wordlist
-        self.type = type
+        self.input_method = input_method
         self.u2f_counter = u2f_counter
-        self.dry_run = dry_run
+        self.type = type
+        self.backup_method = backup_method
 
 
 class WordRequest(protobuf.MessageType):
@@ -3482,7 +4090,7 @@ class WordRequest(protobuf.MessageType):
     def __init__(
         self,
         *,
-        type: "WordRequestType",
+        type: WordRequestType,
     ) -> None:
         self.type = type
 
@@ -3496,7 +4104,7 @@ class WordAck(protobuf.MessageType):
     def __init__(
         self,
         *,
-        word: "str",
+        word: str,
     ) -> None:
         self.word = word
 
@@ -3510,7 +4118,7 @@ class SetU2FCounter(protobuf.MessageType):
     def __init__(
         self,
         *,
-        u2f_counter: "int",
+        u2f_counter: int,
     ) -> None:
         self.u2f_counter = u2f_counter
 
@@ -3528,7 +4136,7 @@ class NextU2FCounter(protobuf.MessageType):
     def __init__(
         self,
         *,
-        u2f_counter: "int",
+        u2f_counter: int,
     ) -> None:
         self.u2f_counter = u2f_counter
 
@@ -3547,6 +4155,19 @@ class CancelAuthorization(protobuf.MessageType):
 
 class RebootToBootloader(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 87
+    FIELDS = {
+        1: protobuf.Field("boot_command", "BootCommand", repeated=False, required=False, default=BootCommand.STOP_AND_WAIT),
+        2: protobuf.Field("firmware_header", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        boot_command: BootCommand | None = BootCommand.STOP_AND_WAIT,
+        firmware_header: bytes | None = None,
+    ) -> None:
+        self.boot_command = boot_command
+        self.firmware_header = firmware_header
 
 
 class GetNonce(protobuf.MessageType):
@@ -3562,33 +4183,125 @@ class Nonce(protobuf.MessageType):
     def __init__(
         self,
         *,
-        nonce: "bytes",
+        nonce: bytes,
     ) -> None:
         self.nonce = nonce
 
 
-class DebugLinkDecision(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 100
+class UnlockPath(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 93
     FIELDS = {
-        1: protobuf.Field("button", "DebugButton", repeated=False, required=False),
-        2: protobuf.Field("swipe", "DebugSwipeDirection", repeated=False, required=False),
-        3: protobuf.Field("input", "string", repeated=False, required=False),
-        4: protobuf.Field("x", "uint32", repeated=False, required=False),
-        5: protobuf.Field("y", "uint32", repeated=False, required=False),
-        6: protobuf.Field("wait", "bool", repeated=False, required=False),
-        7: protobuf.Field("hold_ms", "uint32", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("mac", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        button: Optional["DebugButton"] = None,
-        swipe: Optional["DebugSwipeDirection"] = None,
-        input: Optional["str"] = None,
-        x: Optional["int"] = None,
-        y: Optional["int"] = None,
-        wait: Optional["bool"] = None,
-        hold_ms: Optional["int"] = None,
+        address_n: Sequence[int] | None = None,
+        mac: bytes | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.mac = mac
+
+
+class UnlockedPathRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 94
+    FIELDS = {
+        1: protobuf.Field("mac", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        mac: bytes,
+    ) -> None:
+        self.mac = mac
+
+
+class ShowDeviceTutorial(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 95
+
+
+class UnlockBootloader(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 96
+
+
+class SetBrightness(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 993
+    FIELDS = {
+        1: protobuf.Field("value", "uint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        value: int | None = None,
+    ) -> None:
+        self.value = value
+
+
+class GetSerialNumber(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 996
+
+
+class SerialNumber(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 997
+    FIELDS = {
+        1: protobuf.Field("serial_number", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        serial_number: str,
+    ) -> None:
+        self.serial_number = serial_number
+
+
+class Slip39Group(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("member_threshold", "uint32", repeated=False, required=True),
+        2: protobuf.Field("member_count", "uint32", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        member_threshold: int,
+        member_count: int,
+    ) -> None:
+        self.member_threshold = member_threshold
+        self.member_count = member_count
+
+
+class DebugLinkDecision(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 100
+    FIELDS = {
+        1: protobuf.Field("button", "DebugButton", repeated=False, required=False, default=None),
+        2: protobuf.Field("swipe", "DebugSwipeDirection", repeated=False, required=False, default=None),
+        3: protobuf.Field("input", "string", repeated=False, required=False, default=None),
+        4: protobuf.Field("x", "uint32", repeated=False, required=False, default=None),
+        5: protobuf.Field("y", "uint32", repeated=False, required=False, default=None),
+        6: protobuf.Field("wait", "bool", repeated=False, required=False, default=None),
+        7: protobuf.Field("hold_ms", "uint32", repeated=False, required=False, default=None),
+        8: protobuf.Field("physical_button", "DebugPhysicalButton", repeated=False, required=False, default=None),
+        9: protobuf.Field("touch_event_type", "DebugTouchEventType", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        button: DebugButton | None = None,
+        swipe: DebugSwipeDirection | None = None,
+        input: str | None = None,
+        x: int | None = None,
+        y: int | None = None,
+        wait: bool | None = None,
+        hold_ms: int | None = None,
+        physical_button: DebugPhysicalButton | None = None,
+        touch_event_type: DebugTouchEventType | None = None,
     ) -> None:
         self.button = button
         self.swipe = swipe
@@ -3597,32 +4310,34 @@ class DebugLinkDecision(protobuf.MessageType):
         self.y = y
         self.wait = wait
         self.hold_ms = hold_ms
+        self.physical_button = physical_button
+        self.touch_event_type = touch_event_type
 
 
 class DebugLinkLayout(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 9001
     FIELDS = {
-        1: protobuf.Field("lines", "string", repeated=True, required=False),
+        1: protobuf.Field("tokens", "string", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        lines: Optional[Sequence["str"]] = None,
+        tokens: Sequence[str] | None = None,
     ) -> None:
-        self.lines: Sequence["str"] = lines if lines is not None else []
+        self.tokens: Sequence[str] = tokens if tokens is not None else []
 
 
 class DebugLinkReseedRandom(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 9002
     FIELDS = {
-        1: protobuf.Field("value", "uint32", repeated=False, required=False),
+        1: protobuf.Field("value", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        value: Optional["int"] = None,
+        value: int | None = None,
     ) -> None:
         self.value = value
 
@@ -3630,73 +4345,79 @@ class DebugLinkReseedRandom(protobuf.MessageType):
 class DebugLinkRecordScreen(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 9003
     FIELDS = {
-        1: protobuf.Field("target_directory", "string", repeated=False, required=False),
+        1: protobuf.Field("target_directory", "string", repeated=False, required=False, default=None),
+        2: protobuf.Field("refresh_index", "uint32", repeated=False, required=False, default=0),
     }
 
     def __init__(
         self,
         *,
-        target_directory: Optional["str"] = None,
+        target_directory: str | None = None,
+        refresh_index: int | None = 0,
     ) -> None:
         self.target_directory = target_directory
+        self.refresh_index = refresh_index
 
 
 class DebugLinkGetState(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 101
     FIELDS = {
-        1: protobuf.Field("wait_word_list", "bool", repeated=False, required=False),
-        2: protobuf.Field("wait_word_pos", "bool", repeated=False, required=False),
-        3: protobuf.Field("wait_layout", "bool", repeated=False, required=False),
+        1: protobuf.Field("wait_word_list", "bool", repeated=False, required=False, default=None),
+        2: protobuf.Field("wait_word_pos", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("wait_layout", "DebugWaitType", repeated=False, required=False, default=DebugWaitType.IMMEDIATE),
+        4: protobuf.Field("return_empty_state", "bool", repeated=False, required=False, default=False),
     }
 
     def __init__(
         self,
         *,
-        wait_word_list: Optional["bool"] = None,
-        wait_word_pos: Optional["bool"] = None,
-        wait_layout: Optional["bool"] = None,
+        wait_word_list: bool | None = None,
+        wait_word_pos: bool | None = None,
+        wait_layout: DebugWaitType | None = DebugWaitType.IMMEDIATE,
+        return_empty_state: bool | None = False,
     ) -> None:
         self.wait_word_list = wait_word_list
         self.wait_word_pos = wait_word_pos
         self.wait_layout = wait_layout
+        self.return_empty_state = return_empty_state
 
 
 class DebugLinkState(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 102
     FIELDS = {
-        1: protobuf.Field("layout", "bytes", repeated=False, required=False),
-        2: protobuf.Field("pin", "string", repeated=False, required=False),
-        3: protobuf.Field("matrix", "string", repeated=False, required=False),
-        4: protobuf.Field("mnemonic_secret", "bytes", repeated=False, required=False),
-        5: protobuf.Field("node", "HDNodeType", repeated=False, required=False),
-        6: protobuf.Field("passphrase_protection", "bool", repeated=False, required=False),
-        7: protobuf.Field("reset_word", "string", repeated=False, required=False),
-        8: protobuf.Field("reset_entropy", "bytes", repeated=False, required=False),
-        9: protobuf.Field("recovery_fake_word", "string", repeated=False, required=False),
-        10: protobuf.Field("recovery_word_pos", "uint32", repeated=False, required=False),
-        11: protobuf.Field("reset_word_pos", "uint32", repeated=False, required=False),
-        12: protobuf.Field("mnemonic_type", "BackupType", repeated=False, required=False),
-        13: protobuf.Field("layout_lines", "string", repeated=True, required=False),
+        1: protobuf.Field("layout", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("pin", "string", repeated=False, required=False, default=None),
+        3: protobuf.Field("matrix", "string", repeated=False, required=False, default=None),
+        4: protobuf.Field("mnemonic_secret", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("node", "HDNodeType", repeated=False, required=False, default=None),
+        6: protobuf.Field("passphrase_protection", "bool", repeated=False, required=False, default=None),
+        7: protobuf.Field("reset_word", "string", repeated=False, required=False, default=None),
+        8: protobuf.Field("reset_entropy", "bytes", repeated=False, required=False, default=None),
+        9: protobuf.Field("recovery_fake_word", "string", repeated=False, required=False, default=None),
+        10: protobuf.Field("recovery_word_pos", "uint32", repeated=False, required=False, default=None),
+        11: protobuf.Field("reset_word_pos", "uint32", repeated=False, required=False, default=None),
+        12: protobuf.Field("mnemonic_type", "BackupType", repeated=False, required=False, default=None),
+        13: protobuf.Field("tokens", "string", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        layout_lines: Optional[Sequence["str"]] = None,
-        layout: Optional["bytes"] = None,
-        pin: Optional["str"] = None,
-        matrix: Optional["str"] = None,
-        mnemonic_secret: Optional["bytes"] = None,
-        node: Optional["HDNodeType"] = None,
-        passphrase_protection: Optional["bool"] = None,
-        reset_word: Optional["str"] = None,
-        reset_entropy: Optional["bytes"] = None,
-        recovery_fake_word: Optional["str"] = None,
-        recovery_word_pos: Optional["int"] = None,
-        reset_word_pos: Optional["int"] = None,
-        mnemonic_type: Optional["BackupType"] = None,
+        tokens: Sequence[str] | None = None,
+        layout: bytes | None = None,
+        pin: str | None = None,
+        matrix: str | None = None,
+        mnemonic_secret: bytes | None = None,
+        node: HDNodeType | None = None,
+        passphrase_protection: bool | None = None,
+        reset_word: str | None = None,
+        reset_entropy: bytes | None = None,
+        recovery_fake_word: str | None = None,
+        recovery_word_pos: int | None = None,
+        reset_word_pos: int | None = None,
+        mnemonic_type: BackupType | None = None,
     ) -> None:
-        self.layout_lines: Sequence["str"] = layout_lines if layout_lines is not None else []
+        self.tokens: Sequence[str] = tokens if tokens is not None else []
         self.layout = layout
         self.pin = pin
         self.matrix = matrix
@@ -3711,6 +4432,52 @@ class DebugLinkState(protobuf.MessageType):
         self.mnemonic_type = mnemonic_type
 
 
+class DebugLinkGetPairingInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9011
+    FIELDS = {
+        1: protobuf.Field("channel_id", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("handshake_hash", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("nfc_secret_host", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        channel_id: bytes | None = None,
+        handshake_hash: bytes | None = None,
+        nfc_secret_host: bytes | None = None,
+    ) -> None:
+        self.channel_id = channel_id
+        self.handshake_hash = handshake_hash
+        self.nfc_secret_host = nfc_secret_host
+
+
+class DebugLinkPairingInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9012
+    FIELDS = {
+        1: protobuf.Field("channel_id", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("handshake_hash", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("code_entry_code", "uint32", repeated=False, required=False, default=None),
+        4: protobuf.Field("code_qr_code", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("nfc_secret_trezor", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        channel_id: bytes | None = None,
+        handshake_hash: bytes | None = None,
+        code_entry_code: int | None = None,
+        code_qr_code: bytes | None = None,
+        nfc_secret_trezor: bytes | None = None,
+    ) -> None:
+        self.channel_id = channel_id
+        self.handshake_hash = handshake_hash
+        self.code_entry_code = code_entry_code
+        self.code_qr_code = code_qr_code
+        self.nfc_secret_trezor = nfc_secret_trezor
+
+
 class DebugLinkStop(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 103
 
@@ -3718,17 +4485,17 @@ class DebugLinkStop(protobuf.MessageType):
 class DebugLinkLog(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 104
     FIELDS = {
-        1: protobuf.Field("level", "uint32", repeated=False, required=False),
-        2: protobuf.Field("bucket", "string", repeated=False, required=False),
-        3: protobuf.Field("text", "string", repeated=False, required=False),
+        1: protobuf.Field("level", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("bucket", "string", repeated=False, required=False, default=None),
+        3: protobuf.Field("text", "string", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        level: Optional["int"] = None,
-        bucket: Optional["str"] = None,
-        text: Optional["str"] = None,
+        level: int | None = None,
+        bucket: str | None = None,
+        text: str | None = None,
     ) -> None:
         self.level = level
         self.bucket = bucket
@@ -3738,15 +4505,15 @@ class DebugLinkLog(protobuf.MessageType):
 class DebugLinkMemoryRead(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 110
     FIELDS = {
-        1: protobuf.Field("address", "uint32", repeated=False, required=False),
-        2: protobuf.Field("length", "uint32", repeated=False, required=False),
+        1: protobuf.Field("address", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("length", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address: Optional["int"] = None,
-        length: Optional["int"] = None,
+        address: int | None = None,
+        length: int | None = None,
     ) -> None:
         self.address = address
         self.length = length
@@ -3755,13 +4522,13 @@ class DebugLinkMemoryRead(protobuf.MessageType):
 class DebugLinkMemory(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 111
     FIELDS = {
-        1: protobuf.Field("memory", "bytes", repeated=False, required=False),
+        1: protobuf.Field("memory", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        memory: Optional["bytes"] = None,
+        memory: bytes | None = None,
     ) -> None:
         self.memory = memory
 
@@ -3769,17 +4536,17 @@ class DebugLinkMemory(protobuf.MessageType):
 class DebugLinkMemoryWrite(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 112
     FIELDS = {
-        1: protobuf.Field("address", "uint32", repeated=False, required=False),
-        2: protobuf.Field("memory", "bytes", repeated=False, required=False),
-        3: protobuf.Field("flash", "bool", repeated=False, required=False),
+        1: protobuf.Field("address", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("memory", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("flash", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address: Optional["int"] = None,
-        memory: Optional["bytes"] = None,
-        flash: Optional["bool"] = None,
+        address: int | None = None,
+        memory: bytes | None = None,
+        flash: bool | None = None,
     ) -> None:
         self.address = address
         self.memory = memory
@@ -3789,13 +4556,13 @@ class DebugLinkMemoryWrite(protobuf.MessageType):
 class DebugLinkFlashErase(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 113
     FIELDS = {
-        1: protobuf.Field("sector", "uint32", repeated=False, required=False),
+        1: protobuf.Field("sector", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        sector: Optional["int"] = None,
+        sector: int | None = None,
     ) -> None:
         self.sector = sector
 
@@ -3803,751 +4570,500 @@ class DebugLinkFlashErase(protobuf.MessageType):
 class DebugLinkEraseSdCard(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 9005
     FIELDS = {
-        1: protobuf.Field("format", "bool", repeated=False, required=False),
+        1: protobuf.Field("format", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        format: Optional["bool"] = None,
+        format: bool | None = None,
     ) -> None:
         self.format = format
+
+
+class DebugLinkSetBatteryState(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9018
+    FIELDS = {
+        1: protobuf.Field("soc", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("usb_connected", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("wireless_connected", "bool", repeated=False, required=False, default=None),
+        4: protobuf.Field("ntc_connected", "bool", repeated=False, required=False, default=None),
+        5: protobuf.Field("charging_limited", "bool", repeated=False, required=False, default=None),
+        6: protobuf.Field("temp_control_active", "bool", repeated=False, required=False, default=None),
+        7: protobuf.Field("battery_connected", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        soc: int | None = None,
+        usb_connected: bool | None = None,
+        wireless_connected: bool | None = None,
+        ntc_connected: bool | None = None,
+        charging_limited: bool | None = None,
+        temp_control_active: bool | None = None,
+        battery_connected: bool | None = None,
+    ) -> None:
+        self.soc = soc
+        self.usb_connected = usb_connected
+        self.wireless_connected = wireless_connected
+        self.ntc_connected = ntc_connected
+        self.charging_limited = charging_limited
+        self.temp_control_active = temp_control_active
+        self.battery_connected = battery_connected
 
 
 class DebugLinkWatchLayout(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 9006
     FIELDS = {
-        1: protobuf.Field("watch", "bool", repeated=False, required=False),
+        1: protobuf.Field("watch", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        watch: Optional["bool"] = None,
+        watch: bool | None = None,
     ) -> None:
         self.watch = watch
 
 
-class EosGetPublicKey(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 600
+class DebugLinkResetDebugEvents(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9007
+
+
+class DebugLinkOptigaSetSecMax(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9008
+
+
+class DebugLinkGetGcInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9009
+
+
+class DebugLinkGcInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9010
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
+        1: protobuf.Field("items", "DebugLinkGcInfoItem", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        show_display: Optional["bool"] = None,
+        items: Sequence[DebugLinkGcInfoItem] | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.show_display = show_display
+        self.items: Sequence[DebugLinkGcInfoItem] = items if items is not None else []
 
 
-class EosPublicKey(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 601
+class DebugLinkSetLogFilter(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9013
     FIELDS = {
-        1: protobuf.Field("wif_public_key", "string", repeated=False, required=True),
-        2: protobuf.Field("raw_public_key", "bytes", repeated=False, required=True),
+        1: protobuf.Field("filter", "string", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        wif_public_key: "str",
-        raw_public_key: "bytes",
+        filter: str | None = None,
     ) -> None:
-        self.wif_public_key = wif_public_key
-        self.raw_public_key = raw_public_key
+        self.filter = filter
 
 
-class EosSignTx(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 602
+class DebugLinkK1N1Connected(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9014
+
+
+class DebugLinkK1N1Write(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9015
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("chain_id", "bytes", repeated=False, required=True),
-        3: protobuf.Field("header", "EosTxHeader", repeated=False, required=True),
-        4: protobuf.Field("num_actions", "uint32", repeated=False, required=True),
+        1: protobuf.Field("key", "string", repeated=False, required=False, default=None),
+        2: protobuf.Field("value", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        chain_id: "bytes",
-        header: "EosTxHeader",
-        num_actions: "int",
-        address_n: Optional[Sequence["int"]] = None,
+        key: str | None = None,
+        value: bytes | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.chain_id = chain_id
-        self.header = header
-        self.num_actions = num_actions
+        self.key = key
+        self.value = value
 
 
-class EosTxActionRequest(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 603
+class DebugLinkK1N1Read(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9016
     FIELDS = {
-        1: protobuf.Field("data_size", "uint32", repeated=False, required=False),
+        1: protobuf.Field("key", "string", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        data_size: Optional["int"] = None,
+        key: str | None = None,
     ) -> None:
-        self.data_size = data_size
-
-
-class EosTxActionAck(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 604
-    FIELDS = {
-        1: protobuf.Field("common", "EosActionCommon", repeated=False, required=True),
-        2: protobuf.Field("transfer", "EosActionTransfer", repeated=False, required=False),
-        3: protobuf.Field("delegate", "EosActionDelegate", repeated=False, required=False),
-        4: protobuf.Field("undelegate", "EosActionUndelegate", repeated=False, required=False),
-        5: protobuf.Field("refund", "EosActionRefund", repeated=False, required=False),
-        6: protobuf.Field("buy_ram", "EosActionBuyRam", repeated=False, required=False),
-        7: protobuf.Field("buy_ram_bytes", "EosActionBuyRamBytes", repeated=False, required=False),
-        8: protobuf.Field("sell_ram", "EosActionSellRam", repeated=False, required=False),
-        9: protobuf.Field("vote_producer", "EosActionVoteProducer", repeated=False, required=False),
-        10: protobuf.Field("update_auth", "EosActionUpdateAuth", repeated=False, required=False),
-        11: protobuf.Field("delete_auth", "EosActionDeleteAuth", repeated=False, required=False),
-        12: protobuf.Field("link_auth", "EosActionLinkAuth", repeated=False, required=False),
-        13: protobuf.Field("unlink_auth", "EosActionUnlinkAuth", repeated=False, required=False),
-        14: protobuf.Field("new_account", "EosActionNewAccount", repeated=False, required=False),
-        15: protobuf.Field("unknown", "EosActionUnknown", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        common: "EosActionCommon",
-        transfer: Optional["EosActionTransfer"] = None,
-        delegate: Optional["EosActionDelegate"] = None,
-        undelegate: Optional["EosActionUndelegate"] = None,
-        refund: Optional["EosActionRefund"] = None,
-        buy_ram: Optional["EosActionBuyRam"] = None,
-        buy_ram_bytes: Optional["EosActionBuyRamBytes"] = None,
-        sell_ram: Optional["EosActionSellRam"] = None,
-        vote_producer: Optional["EosActionVoteProducer"] = None,
-        update_auth: Optional["EosActionUpdateAuth"] = None,
-        delete_auth: Optional["EosActionDeleteAuth"] = None,
-        link_auth: Optional["EosActionLinkAuth"] = None,
-        unlink_auth: Optional["EosActionUnlinkAuth"] = None,
-        new_account: Optional["EosActionNewAccount"] = None,
-        unknown: Optional["EosActionUnknown"] = None,
-    ) -> None:
-        self.common = common
-        self.transfer = transfer
-        self.delegate = delegate
-        self.undelegate = undelegate
-        self.refund = refund
-        self.buy_ram = buy_ram
-        self.buy_ram_bytes = buy_ram_bytes
-        self.sell_ram = sell_ram
-        self.vote_producer = vote_producer
-        self.update_auth = update_auth
-        self.delete_auth = delete_auth
-        self.link_auth = link_auth
-        self.unlink_auth = unlink_auth
-        self.new_account = new_account
-        self.unknown = unknown
-
-
-class EosSignedTx(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 605
-    FIELDS = {
-        1: protobuf.Field("signature", "string", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        signature: "str",
-    ) -> None:
-        self.signature = signature
-
-
-class EosTxHeader(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("expiration", "uint32", repeated=False, required=True),
-        2: protobuf.Field("ref_block_num", "uint32", repeated=False, required=True),
-        3: protobuf.Field("ref_block_prefix", "uint32", repeated=False, required=True),
-        4: protobuf.Field("max_net_usage_words", "uint32", repeated=False, required=True),
-        5: protobuf.Field("max_cpu_usage_ms", "uint32", repeated=False, required=True),
-        6: protobuf.Field("delay_sec", "uint32", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        expiration: "int",
-        ref_block_num: "int",
-        ref_block_prefix: "int",
-        max_net_usage_words: "int",
-        max_cpu_usage_ms: "int",
-        delay_sec: "int",
-    ) -> None:
-        self.expiration = expiration
-        self.ref_block_num = ref_block_num
-        self.ref_block_prefix = ref_block_prefix
-        self.max_net_usage_words = max_net_usage_words
-        self.max_cpu_usage_ms = max_cpu_usage_ms
-        self.delay_sec = delay_sec
-
-
-class EosAsset(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("amount", "sint64", repeated=False, required=True),
-        2: protobuf.Field("symbol", "uint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        amount: "int",
-        symbol: "int",
-    ) -> None:
-        self.amount = amount
-        self.symbol = symbol
-
-
-class EosPermissionLevel(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("actor", "uint64", repeated=False, required=True),
-        2: protobuf.Field("permission", "uint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        actor: "int",
-        permission: "int",
-    ) -> None:
-        self.actor = actor
-        self.permission = permission
-
-
-class EosAuthorizationKey(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("type", "uint32", repeated=False, required=True),
-        2: protobuf.Field("key", "bytes", repeated=False, required=False),
-        3: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        4: protobuf.Field("weight", "uint32", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        type: "int",
-        weight: "int",
-        address_n: Optional[Sequence["int"]] = None,
-        key: Optional["bytes"] = None,
-    ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.type = type
-        self.weight = weight
         self.key = key
 
 
-class EosAuthorizationAccount(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
+class DebugLinkK1N1Response(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9017
     FIELDS = {
-        1: protobuf.Field("account", "EosPermissionLevel", repeated=False, required=True),
-        2: protobuf.Field("weight", "uint32", repeated=False, required=True),
+        1: protobuf.Field("value", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        account: "EosPermissionLevel",
-        weight: "int",
-    ) -> None:
-        self.account = account
-        self.weight = weight
-
-
-class EosAuthorizationWait(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("wait_sec", "uint32", repeated=False, required=True),
-        2: protobuf.Field("weight", "uint32", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        wait_sec: "int",
-        weight: "int",
-    ) -> None:
-        self.wait_sec = wait_sec
-        self.weight = weight
-
-
-class EosAuthorization(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("threshold", "uint32", repeated=False, required=True),
-        2: protobuf.Field("keys", "EosAuthorizationKey", repeated=True, required=False),
-        3: protobuf.Field("accounts", "EosAuthorizationAccount", repeated=True, required=False),
-        4: protobuf.Field("waits", "EosAuthorizationWait", repeated=True, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        threshold: "int",
-        keys: Optional[Sequence["EosAuthorizationKey"]] = None,
-        accounts: Optional[Sequence["EosAuthorizationAccount"]] = None,
-        waits: Optional[Sequence["EosAuthorizationWait"]] = None,
-    ) -> None:
-        self.keys: Sequence["EosAuthorizationKey"] = keys if keys is not None else []
-        self.accounts: Sequence["EosAuthorizationAccount"] = accounts if accounts is not None else []
-        self.waits: Sequence["EosAuthorizationWait"] = waits if waits is not None else []
-        self.threshold = threshold
-
-
-class EosActionCommon(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("account", "uint64", repeated=False, required=True),
-        2: protobuf.Field("name", "uint64", repeated=False, required=True),
-        3: protobuf.Field("authorization", "EosPermissionLevel", repeated=True, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        account: "int",
-        name: "int",
-        authorization: Optional[Sequence["EosPermissionLevel"]] = None,
-    ) -> None:
-        self.authorization: Sequence["EosPermissionLevel"] = authorization if authorization is not None else []
-        self.account = account
-        self.name = name
-
-
-class EosActionTransfer(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("sender", "uint64", repeated=False, required=True),
-        2: protobuf.Field("receiver", "uint64", repeated=False, required=True),
-        3: protobuf.Field("quantity", "EosAsset", repeated=False, required=True),
-        4: protobuf.Field("memo", "string", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        sender: "int",
-        receiver: "int",
-        quantity: "EosAsset",
-        memo: "str",
-    ) -> None:
-        self.sender = sender
-        self.receiver = receiver
-        self.quantity = quantity
-        self.memo = memo
-
-
-class EosActionDelegate(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("sender", "uint64", repeated=False, required=True),
-        2: protobuf.Field("receiver", "uint64", repeated=False, required=True),
-        3: protobuf.Field("net_quantity", "EosAsset", repeated=False, required=True),
-        4: protobuf.Field("cpu_quantity", "EosAsset", repeated=False, required=True),
-        5: protobuf.Field("transfer", "bool", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        sender: "int",
-        receiver: "int",
-        net_quantity: "EosAsset",
-        cpu_quantity: "EosAsset",
-        transfer: "bool",
-    ) -> None:
-        self.sender = sender
-        self.receiver = receiver
-        self.net_quantity = net_quantity
-        self.cpu_quantity = cpu_quantity
-        self.transfer = transfer
-
-
-class EosActionUndelegate(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("sender", "uint64", repeated=False, required=True),
-        2: protobuf.Field("receiver", "uint64", repeated=False, required=True),
-        3: protobuf.Field("net_quantity", "EosAsset", repeated=False, required=True),
-        4: protobuf.Field("cpu_quantity", "EosAsset", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        sender: "int",
-        receiver: "int",
-        net_quantity: "EosAsset",
-        cpu_quantity: "EosAsset",
-    ) -> None:
-        self.sender = sender
-        self.receiver = receiver
-        self.net_quantity = net_quantity
-        self.cpu_quantity = cpu_quantity
-
-
-class EosActionRefund(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("owner", "uint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        owner: "int",
-    ) -> None:
-        self.owner = owner
-
-
-class EosActionBuyRam(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("payer", "uint64", repeated=False, required=True),
-        2: protobuf.Field("receiver", "uint64", repeated=False, required=True),
-        3: protobuf.Field("quantity", "EosAsset", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        payer: "int",
-        receiver: "int",
-        quantity: "EosAsset",
-    ) -> None:
-        self.payer = payer
-        self.receiver = receiver
-        self.quantity = quantity
-
-
-class EosActionBuyRamBytes(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("payer", "uint64", repeated=False, required=True),
-        2: protobuf.Field("receiver", "uint64", repeated=False, required=True),
-        3: protobuf.Field("bytes", "uint32", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        payer: "int",
-        receiver: "int",
-        bytes: "int",
-    ) -> None:
-        self.payer = payer
-        self.receiver = receiver
-        self.bytes = bytes
-
-
-class EosActionSellRam(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("account", "uint64", repeated=False, required=True),
-        2: protobuf.Field("bytes", "uint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        account: "int",
-        bytes: "int",
-    ) -> None:
-        self.account = account
-        self.bytes = bytes
-
-
-class EosActionVoteProducer(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("voter", "uint64", repeated=False, required=True),
-        2: protobuf.Field("proxy", "uint64", repeated=False, required=True),
-        3: protobuf.Field("producers", "uint64", repeated=True, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        voter: "int",
-        proxy: "int",
-        producers: Optional[Sequence["int"]] = None,
-    ) -> None:
-        self.producers: Sequence["int"] = producers if producers is not None else []
-        self.voter = voter
-        self.proxy = proxy
-
-
-class EosActionUpdateAuth(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("account", "uint64", repeated=False, required=True),
-        2: protobuf.Field("permission", "uint64", repeated=False, required=True),
-        3: protobuf.Field("parent", "uint64", repeated=False, required=True),
-        4: protobuf.Field("auth", "EosAuthorization", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        account: "int",
-        permission: "int",
-        parent: "int",
-        auth: "EosAuthorization",
-    ) -> None:
-        self.account = account
-        self.permission = permission
-        self.parent = parent
-        self.auth = auth
-
-
-class EosActionDeleteAuth(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("account", "uint64", repeated=False, required=True),
-        2: protobuf.Field("permission", "uint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        account: "int",
-        permission: "int",
-    ) -> None:
-        self.account = account
-        self.permission = permission
-
-
-class EosActionLinkAuth(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("account", "uint64", repeated=False, required=True),
-        2: protobuf.Field("code", "uint64", repeated=False, required=True),
-        3: protobuf.Field("type", "uint64", repeated=False, required=True),
-        4: protobuf.Field("requirement", "uint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        account: "int",
-        code: "int",
-        type: "int",
-        requirement: "int",
-    ) -> None:
-        self.account = account
-        self.code = code
-        self.type = type
-        self.requirement = requirement
-
-
-class EosActionUnlinkAuth(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("account", "uint64", repeated=False, required=True),
-        2: protobuf.Field("code", "uint64", repeated=False, required=True),
-        3: protobuf.Field("type", "uint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        account: "int",
-        code: "int",
-        type: "int",
-    ) -> None:
-        self.account = account
-        self.code = code
-        self.type = type
-
-
-class EosActionNewAccount(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("creator", "uint64", repeated=False, required=True),
-        2: protobuf.Field("name", "uint64", repeated=False, required=True),
-        3: protobuf.Field("owner", "EosAuthorization", repeated=False, required=True),
-        4: protobuf.Field("active", "EosAuthorization", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        creator: "int",
-        name: "int",
-        owner: "EosAuthorization",
-        active: "EosAuthorization",
-    ) -> None:
-        self.creator = creator
-        self.name = name
-        self.owner = owner
-        self.active = active
-
-
-class EosActionUnknown(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("data_size", "uint32", repeated=False, required=True),
-        2: protobuf.Field("data_chunk", "bytes", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        data_size: "int",
-        data_chunk: "bytes",
-    ) -> None:
-        self.data_size = data_size
-        self.data_chunk = data_chunk
-
-
-class EthereumSignTypedData(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 464
-    FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("primary_type", "string", repeated=False, required=True),
-        3: protobuf.Field("metamask_v4_compat", "bool", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        primary_type: "str",
-        address_n: Optional[Sequence["int"]] = None,
-        metamask_v4_compat: Optional["bool"] = True,
-    ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.primary_type = primary_type
-        self.metamask_v4_compat = metamask_v4_compat
-
-
-class EthereumTypedDataStructRequest(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 465
-    FIELDS = {
-        1: protobuf.Field("name", "string", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        name: "str",
-    ) -> None:
-        self.name = name
-
-
-class EthereumTypedDataStructAck(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 466
-    FIELDS = {
-        1: protobuf.Field("members", "EthereumStructMember", repeated=True, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        members: Optional[Sequence["EthereumStructMember"]] = None,
-    ) -> None:
-        self.members: Sequence["EthereumStructMember"] = members if members is not None else []
-
-
-class EthereumTypedDataValueRequest(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 467
-    FIELDS = {
-        1: protobuf.Field("member_path", "uint32", repeated=True, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        member_path: Optional[Sequence["int"]] = None,
-    ) -> None:
-        self.member_path: Sequence["int"] = member_path if member_path is not None else []
-
-
-class EthereumTypedDataValueAck(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 468
-    FIELDS = {
-        1: protobuf.Field("value", "bytes", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        value: "bytes",
+        value: bytes | None = None,
     ) -> None:
         self.value = value
 
 
-class EthereumStructMember(protobuf.MessageType):
+class DebugLinkGcInfoItem(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("type", "EthereumFieldType", repeated=False, required=True),
-        2: protobuf.Field("name", "string", repeated=False, required=True),
+        1: protobuf.Field("name", "string", repeated=False, required=True),
+        2: protobuf.Field("value", "uint64", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        type: "EthereumFieldType",
-        name: "str",
+        name: str,
+        value: int,
     ) -> None:
-        self.type = type
+        self.name = name
+        self.value = value
+
+
+class EthereumNetworkInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("chain_id", "uint64", repeated=False, required=True),
+        2: protobuf.Field("symbol", "string", repeated=False, required=True),
+        3: protobuf.Field("slip44", "uint32", repeated=False, required=True),
+        4: protobuf.Field("name", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        chain_id: int,
+        symbol: str,
+        slip44: int,
+        name: str,
+    ) -> None:
+        self.chain_id = chain_id
+        self.symbol = symbol
+        self.slip44 = slip44
         self.name = name
 
 
-class EthereumFieldType(protobuf.MessageType):
+class EthereumTokenInfo(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("data_type", "EthereumDataType", repeated=False, required=True),
-        2: protobuf.Field("size", "uint32", repeated=False, required=False),
-        3: protobuf.Field("entry_type", "EthereumFieldType", repeated=False, required=False),
-        4: protobuf.Field("struct_name", "string", repeated=False, required=False),
+        1: protobuf.Field("address", "bytes", repeated=False, required=True),
+        2: protobuf.Field("chain_id", "uint64", repeated=False, required=True),
+        3: protobuf.Field("symbol", "string", repeated=False, required=True),
+        4: protobuf.Field("decimals", "uint32", repeated=False, required=True),
+        5: protobuf.Field("name", "string", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        data_type: "EthereumDataType",
-        size: Optional["int"] = None,
-        entry_type: Optional["EthereumFieldType"] = None,
-        struct_name: Optional["str"] = None,
+        address: bytes,
+        chain_id: int,
+        symbol: str,
+        decimals: int,
+        name: str,
     ) -> None:
-        self.data_type = data_type
-        self.size = size
-        self.entry_type = entry_type
-        self.struct_name = struct_name
+        self.address = address
+        self.chain_id = chain_id
+        self.symbol = symbol
+        self.decimals = decimals
+        self.name = name
+
+
+class SolanaTokenInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("mint", "bytes", repeated=False, required=True),
+        2: protobuf.Field("symbol", "string", repeated=False, required=True),
+        3: protobuf.Field("name", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        mint: bytes,
+        symbol: str,
+        name: str,
+    ) -> None:
+        self.mint = mint
+        self.symbol = symbol
+        self.name = name
+
+
+class EthereumABITupleInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("fields", "EthereumABIValueInfo", repeated=True, required=False, default=None),
+        2: protobuf.Field("is_dynamic", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        fields: Sequence[EthereumABIValueInfo] | None = None,
+        is_dynamic: bool | None = None,
+    ) -> None:
+        self.fields: Sequence[EthereumABIValueInfo] = fields if fields is not None else []
+        self.is_dynamic = is_dynamic
+
+
+class EthereumABIValueInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("atomic", "EthereumABIType", repeated=False, required=False, default=None),
+        2: protobuf.Field("dynamic", "EthereumABIType", repeated=False, required=False, default=None),
+        3: protobuf.Field("tuple", "EthereumABITupleInfo", repeated=False, required=False, default=None),
+        4: protobuf.Field("array", "EthereumABIValueInfo", repeated=False, required=False, default=None),
+        5: protobuf.Field("skip_item", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        atomic: EthereumABIType | None = None,
+        dynamic: EthereumABIType | None = None,
+        tuple: EthereumABITupleInfo | None = None,
+        array: EthereumABIValueInfo | None = None,
+        skip_item: bool | None = None,
+    ) -> None:
+        self.atomic = atomic
+        self.dynamic = dynamic
+        self.tuple = tuple
+        self.array = array
+        self.skip_item = skip_item
+
+
+class EthereumERC7730Path(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("path", "sint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("container_path", "EthereumERC7730ContainerPath", repeated=False, required=False, default=None),
+        3: protobuf.Field("const_value", "string", repeated=False, required=False, default=None),
+        4: protobuf.Field("slice_start", "sint32", repeated=False, required=False, default=None),
+        5: protobuf.Field("slice_end", "sint32", repeated=False, required=False, default=None),
+        6: protobuf.Field("steps", "EthereumERC7730PathStep", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        path: Sequence[int] | None = None,
+        steps: Sequence[EthereumERC7730PathStep] | None = None,
+        container_path: EthereumERC7730ContainerPath | None = None,
+        const_value: str | None = None,
+        slice_start: int | None = None,
+        slice_end: int | None = None,
+    ) -> None:
+        self.path: Sequence[int] = path if path is not None else []
+        self.steps: Sequence[EthereumERC7730PathStep] = steps if steps is not None else []
+        self.container_path = container_path
+        self.const_value = const_value
+        self.slice_start = slice_start
+        self.slice_end = slice_end
+
+
+class EthereumERC7730FieldInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("path", "EthereumERC7730Path", repeated=False, required=True),
+        2: protobuf.Field("label", "string", repeated=False, required=True),
+        3: protobuf.Field("formatter", "EthereumERC7730FieldFormatterType", repeated=False, required=True),
+        4: protobuf.Field("token_path", "EthereumERC7730Path", repeated=False, required=False, default=None),
+        5: protobuf.Field("threshold", "bytes", repeated=False, required=False, default=None),
+        13: protobuf.Field("threshold_message", "string", repeated=False, required=False, default=None),
+        14: protobuf.Field("native_currency_address", "bytes", repeated=True, required=False, default=None),
+        6: protobuf.Field("decimals", "uint32", repeated=False, required=False, default=None),
+        7: protobuf.Field("base", "string", repeated=False, required=False, default=None),
+        8: protobuf.Field("prefix", "bool", repeated=False, required=False, default=None),
+        9: protobuf.Field("const_token_address", "bytes", repeated=False, required=False, default=None),
+        21: protobuf.Field("chain_id_path", "EthereumERC7730Path", repeated=False, required=False, default=None),
+        22: protobuf.Field("const_chain_id", "uint64", repeated=False, required=False, default=None),
+        10: protobuf.Field("callee_path", "EthereumERC7730Path", repeated=False, required=False, default=None),
+        25: protobuf.Field("const_callee", "bytes", repeated=False, required=False, default=None),
+        28: protobuf.Field("selector_path", "EthereumERC7730Path", repeated=False, required=False, default=None),
+        11: protobuf.Field("selector", "bytes", repeated=False, required=False, default=None),
+        23: protobuf.Field("amount_path", "EthereumERC7730Path", repeated=False, required=False, default=None),
+        29: protobuf.Field("const_amount", "bytes", repeated=False, required=False, default=None),
+        24: protobuf.Field("spender_path", "EthereumERC7730Path", repeated=False, required=False, default=None),
+        26: protobuf.Field("const_spender", "bytes", repeated=False, required=False, default=None),
+        27: protobuf.Field("is_delegate_call", "bool", repeated=False, required=False, default=None),
+        12: protobuf.Field("enum_values", "EthereumERC7730EnumEntry", repeated=True, required=False, default=None),
+        15: protobuf.Field("lookup_address", "bool", repeated=False, required=False, default=False),
+        16: protobuf.Field("lookup_token", "bool", repeated=False, required=False, default=False),
+        17: protobuf.Field("lookup_contract", "bool", repeated=False, required=False, default=False),
+        18: protobuf.Field("if_not_in", "bytes", repeated=True, required=False, default=None),
+        19: protobuf.Field("must_match", "bytes", repeated=True, required=False, default=None),
+        20: protobuf.Field("bundle_id", "uint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        path: EthereumERC7730Path,
+        label: str,
+        formatter: EthereumERC7730FieldFormatterType,
+        native_currency_address: Sequence[bytes] | None = None,
+        enum_values: Sequence[EthereumERC7730EnumEntry] | None = None,
+        if_not_in: Sequence[bytes] | None = None,
+        must_match: Sequence[bytes] | None = None,
+        token_path: EthereumERC7730Path | None = None,
+        threshold: bytes | None = None,
+        threshold_message: str | None = None,
+        decimals: int | None = None,
+        base: str | None = None,
+        prefix: bool | None = None,
+        const_token_address: bytes | None = None,
+        chain_id_path: EthereumERC7730Path | None = None,
+        const_chain_id: int | None = None,
+        callee_path: EthereumERC7730Path | None = None,
+        const_callee: bytes | None = None,
+        selector_path: EthereumERC7730Path | None = None,
+        selector: bytes | None = None,
+        amount_path: EthereumERC7730Path | None = None,
+        const_amount: bytes | None = None,
+        spender_path: EthereumERC7730Path | None = None,
+        const_spender: bytes | None = None,
+        is_delegate_call: bool | None = None,
+        lookup_address: bool | None = False,
+        lookup_token: bool | None = False,
+        lookup_contract: bool | None = False,
+        bundle_id: int | None = None,
+    ) -> None:
+        self.native_currency_address: Sequence[bytes] = native_currency_address if native_currency_address is not None else []
+        self.enum_values: Sequence[EthereumERC7730EnumEntry] = enum_values if enum_values is not None else []
+        self.if_not_in: Sequence[bytes] = if_not_in if if_not_in is not None else []
+        self.must_match: Sequence[bytes] = must_match if must_match is not None else []
+        self.path = path
+        self.label = label
+        self.formatter = formatter
+        self.token_path = token_path
+        self.threshold = threshold
+        self.threshold_message = threshold_message
+        self.decimals = decimals
+        self.base = base
+        self.prefix = prefix
+        self.const_token_address = const_token_address
+        self.chain_id_path = chain_id_path
+        self.const_chain_id = const_chain_id
+        self.callee_path = callee_path
+        self.const_callee = const_callee
+        self.selector_path = selector_path
+        self.selector = selector
+        self.amount_path = amount_path
+        self.const_amount = const_amount
+        self.spender_path = spender_path
+        self.const_spender = const_spender
+        self.is_delegate_call = is_delegate_call
+        self.lookup_address = lookup_address
+        self.lookup_token = lookup_token
+        self.lookup_contract = lookup_contract
+        self.bundle_id = bundle_id
+
+
+class EthereumERC7730EnumEntry(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("key", "uint32", repeated=False, required=True),
+        2: protobuf.Field("value", "string", repeated=False, required=True),
+        3: protobuf.Field("wide_key", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        key: int,
+        value: str,
+        wide_key: bytes | None = None,
+    ) -> None:
+        self.key = key
+        self.value = value
+        self.wide_key = wide_key
+
+
+class EthereumDisplayFormatInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("chain_id", "uint64", repeated=False, required=True),
+        2: protobuf.Field("address", "bytes", repeated=False, required=True),
+        3: protobuf.Field("func_sig", "bytes", repeated=False, required=True),
+        4: protobuf.Field("intent", "string", repeated=False, required=True),
+        5: protobuf.Field("parameter_definitions", "EthereumABIValueInfo", repeated=True, required=False, default=None),
+        6: protobuf.Field("field_definitions", "EthereumERC7730FieldInfo", repeated=True, required=False, default=None),
+        7: protobuf.Field("provider_name", "string", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        chain_id: int,
+        address: bytes,
+        func_sig: bytes,
+        intent: str,
+        parameter_definitions: Sequence[EthereumABIValueInfo] | None = None,
+        field_definitions: Sequence[EthereumERC7730FieldInfo] | None = None,
+        provider_name: str | None = None,
+    ) -> None:
+        self.parameter_definitions: Sequence[EthereumABIValueInfo] = parameter_definitions if parameter_definitions is not None else []
+        self.field_definitions: Sequence[EthereumERC7730FieldInfo] = field_definitions if field_definitions is not None else []
+        self.chain_id = chain_id
+        self.address = address
+        self.func_sig = func_sig
+        self.intent = intent
+        self.provider_name = provider_name
+
+
+class EthereumERC7730PathStep(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("field", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("index", "sint32", repeated=False, required=False, default=None),
+        3: protobuf.Field("each", "bool", repeated=False, required=False, default=None),
+        4: protobuf.Field("slice_start", "sint32", repeated=False, required=False, default=None),
+        5: protobuf.Field("slice_end", "sint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        field: int | None = None,
+        index: int | None = None,
+        each: bool | None = None,
+        slice_start: int | None = None,
+        slice_end: int | None = None,
+    ) -> None:
+        self.field = field
+        self.index = index
+        self.each = each
+        self.slice_start = slice_start
+        self.slice_end = slice_end
 
 
 class EthereumGetPublicKey(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 450
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        show_display: Optional["bool"] = None,
+        address_n: Sequence[int] | None = None,
+        show_display: bool | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.show_display = show_display
 
 
@@ -4561,8 +5077,8 @@ class EthereumPublicKey(protobuf.MessageType):
     def __init__(
         self,
         *,
-        node: "HDNodeType",
-        xpub: "str",
+        node: HDNodeType,
+        xpub: str,
     ) -> None:
         self.node = node
         self.xpub = xpub
@@ -4571,67 +5087,84 @@ class EthereumPublicKey(protobuf.MessageType):
 class EthereumGetAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 56
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("encoded_network", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        show_display: Optional["bool"] = None,
+        address_n: Sequence[int] | None = None,
+        show_display: bool | None = None,
+        encoded_network: bytes | None = None,
+        chunkify: bool | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.show_display = show_display
+        self.encoded_network = encoded_network
+        self.chunkify = chunkify
 
 
 class EthereumAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 57
     FIELDS = {
-        1: protobuf.Field("_old_address", "bytes", repeated=False, required=False),
-        2: protobuf.Field("address", "string", repeated=False, required=False),
+        1: protobuf.Field("_old_address", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("address", "string", repeated=False, required=False, default=None),
+        3: protobuf.Field("mac", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        _old_address: Optional["bytes"] = None,
-        address: Optional["str"] = None,
+        _old_address: bytes | None = None,
+        address: str | None = None,
+        mac: bytes | None = None,
     ) -> None:
         self._old_address = _old_address
         self.address = address
+        self.mac = mac
 
 
 class EthereumSignTx(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 58
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("nonce", "bytes", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("nonce", "bytes", repeated=False, required=False, default=b''),
         3: protobuf.Field("gas_price", "bytes", repeated=False, required=True),
         4: protobuf.Field("gas_limit", "bytes", repeated=False, required=True),
-        11: protobuf.Field("to", "string", repeated=False, required=False),
-        6: protobuf.Field("value", "bytes", repeated=False, required=False),
-        7: protobuf.Field("data_initial_chunk", "bytes", repeated=False, required=False),
-        8: protobuf.Field("data_length", "uint32", repeated=False, required=False),
+        11: protobuf.Field("to", "string", repeated=False, required=False, default=''),
+        6: protobuf.Field("value", "bytes", repeated=False, required=False, default=b''),
+        7: protobuf.Field("data_initial_chunk", "bytes", repeated=False, required=False, default=b''),
+        8: protobuf.Field("data_length", "uint32", repeated=False, required=False, default=0),
         9: protobuf.Field("chain_id", "uint64", repeated=False, required=True),
-        10: protobuf.Field("tx_type", "uint32", repeated=False, required=False),
+        10: protobuf.Field("tx_type", "uint32", repeated=False, required=False, default=None),
+        12: protobuf.Field("definitions", "EthereumDefinitions", repeated=False, required=False, default=None),
+        13: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
+        14: protobuf.Field("payment_req", "PaymentRequest", repeated=False, required=False, default=None),
+        15: protobuf.Field("supports_definition_request", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        gas_price: "bytes",
-        gas_limit: "bytes",
-        chain_id: "int",
-        address_n: Optional[Sequence["int"]] = None,
-        nonce: Optional["bytes"] = b'',
-        to: Optional["str"] = '',
-        value: Optional["bytes"] = b'',
-        data_initial_chunk: Optional["bytes"] = b'',
-        data_length: Optional["int"] = 0,
-        tx_type: Optional["int"] = None,
+        gas_price: bytes,
+        gas_limit: bytes,
+        chain_id: int,
+        address_n: Sequence[int] | None = None,
+        nonce: bytes | None = b'',
+        to: str | None = '',
+        value: bytes | None = b'',
+        data_initial_chunk: bytes | None = b'',
+        data_length: int | None = 0,
+        tx_type: int | None = None,
+        definitions: EthereumDefinitions | None = None,
+        chunkify: bool | None = None,
+        payment_req: PaymentRequest | None = None,
+        supports_definition_request: bool | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.gas_price = gas_price
         self.gas_limit = gas_limit
         self.chain_id = chain_id
@@ -4641,41 +5174,55 @@ class EthereumSignTx(protobuf.MessageType):
         self.data_initial_chunk = data_initial_chunk
         self.data_length = data_length
         self.tx_type = tx_type
+        self.definitions = definitions
+        self.chunkify = chunkify
+        self.payment_req = payment_req
+        self.supports_definition_request = supports_definition_request
 
 
 class EthereumSignTxEIP1559(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 452
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
         2: protobuf.Field("nonce", "bytes", repeated=False, required=True),
         3: protobuf.Field("max_gas_fee", "bytes", repeated=False, required=True),
         4: protobuf.Field("max_priority_fee", "bytes", repeated=False, required=True),
         5: protobuf.Field("gas_limit", "bytes", repeated=False, required=True),
-        6: protobuf.Field("to", "string", repeated=False, required=False),
+        6: protobuf.Field("to", "string", repeated=False, required=False, default=''),
         7: protobuf.Field("value", "bytes", repeated=False, required=True),
-        8: protobuf.Field("data_initial_chunk", "bytes", repeated=False, required=False),
+        8: protobuf.Field("data_initial_chunk", "bytes", repeated=False, required=False, default=b''),
         9: protobuf.Field("data_length", "uint32", repeated=False, required=True),
         10: protobuf.Field("chain_id", "uint64", repeated=False, required=True),
-        11: protobuf.Field("access_list", "EthereumAccessList", repeated=True, required=False),
+        11: protobuf.Field("access_list", "EthereumAccessList", repeated=True, required=False, default=None),
+        12: protobuf.Field("definitions", "EthereumDefinitions", repeated=False, required=False, default=None),
+        13: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
+        14: protobuf.Field("payment_req", "PaymentRequest", repeated=False, required=False, default=None),
+        15: protobuf.Field("supports_definition_request", "bool", repeated=False, required=False, default=None),
+        16: protobuf.Field("auth7702", "EthereumAuth7702", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        nonce: "bytes",
-        max_gas_fee: "bytes",
-        max_priority_fee: "bytes",
-        gas_limit: "bytes",
-        value: "bytes",
-        data_length: "int",
-        chain_id: "int",
-        address_n: Optional[Sequence["int"]] = None,
-        access_list: Optional[Sequence["EthereumAccessList"]] = None,
-        to: Optional["str"] = '',
-        data_initial_chunk: Optional["bytes"] = b'',
+        nonce: bytes,
+        max_gas_fee: bytes,
+        max_priority_fee: bytes,
+        gas_limit: bytes,
+        value: bytes,
+        data_length: int,
+        chain_id: int,
+        address_n: Sequence[int] | None = None,
+        access_list: Sequence[EthereumAccessList] | None = None,
+        to: str | None = '',
+        data_initial_chunk: bytes | None = b'',
+        definitions: EthereumDefinitions | None = None,
+        chunkify: bool | None = None,
+        payment_req: PaymentRequest | None = None,
+        supports_definition_request: bool | None = None,
+        auth7702: EthereumAuth7702 | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.access_list: Sequence["EthereumAccessList"] = access_list if access_list is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.access_list: Sequence[EthereumAccessList] = access_list if access_list is not None else []
         self.nonce = nonce
         self.max_gas_fee = max_gas_fee
         self.max_priority_fee = max_priority_fee
@@ -4685,25 +5232,33 @@ class EthereumSignTxEIP1559(protobuf.MessageType):
         self.chain_id = chain_id
         self.to = to
         self.data_initial_chunk = data_initial_chunk
+        self.definitions = definitions
+        self.chunkify = chunkify
+        self.payment_req = payment_req
+        self.supports_definition_request = supports_definition_request
+        self.auth7702 = auth7702
 
 
 class EthereumTxRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 59
     FIELDS = {
-        1: protobuf.Field("data_length", "uint32", repeated=False, required=False),
-        2: protobuf.Field("signature_v", "uint32", repeated=False, required=False),
-        3: protobuf.Field("signature_r", "bytes", repeated=False, required=False),
-        4: protobuf.Field("signature_s", "bytes", repeated=False, required=False),
+        1: protobuf.Field("data_length", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("signature_v", "uint32", repeated=False, required=False, default=None),
+        3: protobuf.Field("signature_r", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("signature_s", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("auth7702_list", "EthereumAuth7702Tuple", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        data_length: Optional["int"] = None,
-        signature_v: Optional["int"] = None,
-        signature_r: Optional["bytes"] = None,
-        signature_s: Optional["bytes"] = None,
+        auth7702_list: Sequence[EthereumAuth7702Tuple] | None = None,
+        data_length: int | None = None,
+        signature_v: int | None = None,
+        signature_r: bytes | None = None,
+        signature_s: bytes | None = None,
     ) -> None:
+        self.auth7702_list: Sequence[EthereumAuth7702Tuple] = auth7702_list if auth7702_list is not None else []
         self.data_length = data_length
         self.signature_v = signature_v
         self.signature_r = signature_r
@@ -4719,26 +5274,66 @@ class EthereumTxAck(protobuf.MessageType):
     def __init__(
         self,
         *,
-        data_chunk: "bytes",
+        data_chunk: bytes,
     ) -> None:
         self.data_chunk = data_chunk
 
 
-class EthereumSignMessage(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 64
+class EthereumDefinitionRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 471
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("message", "bytes", repeated=False, required=True),
+        1: protobuf.Field("chain_id", "uint64", repeated=False, required=True),
+        2: protobuf.Field("token_address", "bytes", repeated=False, required=True),
+        3: protobuf.Field("func_sig", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        message: "bytes",
-        address_n: Optional[Sequence["int"]] = None,
+        chain_id: int,
+        token_address: bytes,
+        func_sig: bytes | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.chain_id = chain_id
+        self.token_address = token_address
+        self.func_sig = func_sig
+
+
+class EthereumDefinitionAck(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 472
+    FIELDS = {
+        1: protobuf.Field("definitions", "EthereumDefinitions", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        definitions: EthereumDefinitions | None = None,
+    ) -> None:
+        self.definitions = definitions
+
+
+class EthereumSignMessage(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 64
+    FIELDS = {
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("message", "bytes", repeated=False, required=True),
+        3: protobuf.Field("encoded_network", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        message: bytes,
+        address_n: Sequence[int] | None = None,
+        encoded_network: bytes | None = None,
+        chunkify: bool | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.message = message
+        self.encoded_network = encoded_network
+        self.chunkify = chunkify
 
 
 class EthereumMessageSignature(protobuf.MessageType):
@@ -4751,8 +5346,8 @@ class EthereumMessageSignature(protobuf.MessageType):
     def __init__(
         self,
         *,
-        signature: "bytes",
-        address: "str",
+        signature: bytes,
+        address: str,
     ) -> None:
         self.signature = signature
         self.address = address
@@ -4764,38 +5359,44 @@ class EthereumVerifyMessage(protobuf.MessageType):
         2: protobuf.Field("signature", "bytes", repeated=False, required=True),
         3: protobuf.Field("message", "bytes", repeated=False, required=True),
         4: protobuf.Field("address", "string", repeated=False, required=True),
+        5: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        signature: "bytes",
-        message: "bytes",
-        address: "str",
+        signature: bytes,
+        message: bytes,
+        address: str,
+        chunkify: bool | None = None,
     ) -> None:
         self.signature = signature
         self.message = message
         self.address = address
+        self.chunkify = chunkify
 
 
 class EthereumSignTypedHash(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 470
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
         2: protobuf.Field("domain_separator_hash", "bytes", repeated=False, required=True),
-        3: protobuf.Field("message_hash", "bytes", repeated=False, required=False),
+        3: protobuf.Field("message_hash", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("encoded_network", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        domain_separator_hash: "bytes",
-        address_n: Optional[Sequence["int"]] = None,
-        message_hash: Optional["bytes"] = None,
+        domain_separator_hash: bytes,
+        address_n: Sequence[int] | None = None,
+        message_hash: bytes | None = None,
+        encoded_network: bytes | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.domain_separator_hash = domain_separator_hash
         self.message_hash = message_hash
+        self.encoded_network = encoded_network
 
 
 class EthereumTypedDataSignature(protobuf.MessageType):
@@ -4808,61 +5409,527 @@ class EthereumTypedDataSignature(protobuf.MessageType):
     def __init__(
         self,
         *,
-        signature: "bytes",
-        address: "str",
+        signature: bytes,
+        address: str,
     ) -> None:
         self.signature = signature
         self.address = address
+
+
+class EthereumDefinitions(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("encoded_network", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("encoded_token", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("encoded_display_format", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        encoded_network: bytes | None = None,
+        encoded_token: bytes | None = None,
+        encoded_display_format: bytes | None = None,
+    ) -> None:
+        self.encoded_network = encoded_network
+        self.encoded_token = encoded_token
+        self.encoded_display_format = encoded_display_format
 
 
 class EthereumAccessList(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
         1: protobuf.Field("address", "string", repeated=False, required=True),
-        2: protobuf.Field("storage_keys", "bytes", repeated=True, required=False),
+        2: protobuf.Field("storage_keys", "bytes", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address: "str",
-        storage_keys: Optional[Sequence["bytes"]] = None,
+        address: str,
+        storage_keys: Sequence[bytes] | None = None,
     ) -> None:
-        self.storage_keys: Sequence["bytes"] = storage_keys if storage_keys is not None else []
+        self.storage_keys: Sequence[bytes] = storage_keys if storage_keys is not None else []
         self.address = address
+
+
+class EthereumAuth7702(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("delegate", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        delegate: str,
+    ) -> None:
+        self.delegate = delegate
+
+
+class EthereumAuth7702Tuple(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("items", "bytes", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        items: Sequence[bytes] | None = None,
+    ) -> None:
+        self.items: Sequence[bytes] = items if items is not None else []
+
+
+class EthereumSignTypedData(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 464
+    FIELDS = {
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("primary_type", "string", repeated=False, required=True),
+        3: protobuf.Field("metamask_v4_compat", "bool", repeated=False, required=False, default=True),
+        4: protobuf.Field("definitions", "EthereumDefinitions", repeated=False, required=False, default=None),
+        5: protobuf.Field("show_message_hash", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        primary_type: str,
+        address_n: Sequence[int] | None = None,
+        metamask_v4_compat: bool | None = True,
+        definitions: EthereumDefinitions | None = None,
+        show_message_hash: bytes | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.primary_type = primary_type
+        self.metamask_v4_compat = metamask_v4_compat
+        self.definitions = definitions
+        self.show_message_hash = show_message_hash
+
+
+class EthereumTypedDataStructRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 465
+    FIELDS = {
+        1: protobuf.Field("name", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        name: str,
+    ) -> None:
+        self.name = name
+
+
+class EthereumTypedDataStructAck(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 466
+    FIELDS = {
+        1: protobuf.Field("members", "EthereumStructMember", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        members: Sequence[EthereumStructMember] | None = None,
+    ) -> None:
+        self.members: Sequence[EthereumStructMember] = members if members is not None else []
+
+
+class EthereumTypedDataValueRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 467
+    FIELDS = {
+        1: protobuf.Field("member_path", "uint32", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        member_path: Sequence[int] | None = None,
+    ) -> None:
+        self.member_path: Sequence[int] = member_path if member_path is not None else []
+
+
+class EthereumTypedDataValueAck(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 468
+    FIELDS = {
+        1: protobuf.Field("value", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        value: bytes,
+    ) -> None:
+        self.value = value
+
+
+class EthereumStructMember(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("type", "EthereumFieldType", repeated=False, required=True),
+        2: protobuf.Field("name", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        type: EthereumFieldType,
+        name: str,
+    ) -> None:
+        self.type = type
+        self.name = name
+
+
+class EthereumFieldType(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("data_type", "EthereumDataType", repeated=False, required=True),
+        2: protobuf.Field("size", "uint32", repeated=False, required=False, default=None),
+        3: protobuf.Field("entry_type", "EthereumFieldType", repeated=False, required=False, default=None),
+        4: protobuf.Field("struct_name", "string", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        data_type: EthereumDataType,
+        size: int | None = None,
+        entry_type: EthereumFieldType | None = None,
+        struct_name: str | None = None,
+    ) -> None:
+        self.data_type = data_type
+        self.size = size
+        self.entry_type = entry_type
+        self.struct_name = struct_name
+
+
+class EvoluGetNode(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2100
+    FIELDS = {
+        1: protobuf.Field("proof_of_delegated_identity", "bytes", repeated=False, required=True),
+        2: protobuf.Field("node_rotation_index", "uint32", repeated=False, required=False, default=0),
+    }
+
+    def __init__(
+        self,
+        *,
+        proof_of_delegated_identity: bytes,
+        node_rotation_index: int | None = 0,
+    ) -> None:
+        self.proof_of_delegated_identity = proof_of_delegated_identity
+        self.node_rotation_index = node_rotation_index
+
+
+class EvoluNode(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2101
+    FIELDS = {
+        1: protobuf.Field("data", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        data: bytes,
+    ) -> None:
+        self.data = data
+
+
+class EvoluSignRegistrationRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2102
+    FIELDS = {
+        1: protobuf.Field("challenge_from_server", "bytes", repeated=False, required=True),
+        2: protobuf.Field("size_to_acquire", "uint32", repeated=False, required=True),
+        3: protobuf.Field("proof_of_delegated_identity", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        challenge_from_server: bytes,
+        size_to_acquire: int,
+        proof_of_delegated_identity: bytes,
+    ) -> None:
+        self.challenge_from_server = challenge_from_server
+        self.size_to_acquire = size_to_acquire
+        self.proof_of_delegated_identity = proof_of_delegated_identity
+
+
+class EvoluRegistrationRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2103
+    FIELDS = {
+        1: protobuf.Field("certificate_chain", "bytes", repeated=True, required=False, default=None),
+        2: protobuf.Field("signature", "bytes", repeated=False, required=True),
+        3: protobuf.Field("rotation_index", "uint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        signature: bytes,
+        certificate_chain: Sequence[bytes] | None = None,
+        rotation_index: int | None = None,
+    ) -> None:
+        self.certificate_chain: Sequence[bytes] = certificate_chain if certificate_chain is not None else []
+        self.signature = signature
+        self.rotation_index = rotation_index
+
+
+class EvoluGetDelegatedIdentityKey(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2104
+    FIELDS = {
+        1: protobuf.Field("thp_credential", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("rotation_index", "uint32", repeated=False, required=False, default=None),
+        4: protobuf.Field("rotate", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        thp_credential: bytes | None = None,
+        rotation_index: int | None = None,
+        rotate: bool | None = None,
+    ) -> None:
+        self.thp_credential = thp_credential
+        self.rotation_index = rotation_index
+        self.rotate = rotate
+
+
+class EvoluDelegatedIdentityKey(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2105
+    FIELDS = {
+        1: protobuf.Field("private_key", "bytes", repeated=False, required=True),
+        2: protobuf.Field("rotation_index", "uint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        private_key: bytes,
+        rotation_index: int | None = None,
+    ) -> None:
+        self.private_key = private_key
+        self.rotation_index = rotation_index
+
+
+class EvoluIndexManagement(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2106
+    FIELDS = {
+        1: protobuf.Field("rotation_index", "uint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        rotation_index: int | None = None,
+    ) -> None:
+        self.rotation_index = rotation_index
+
+
+class EvoluIndexManagementResponse(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2107
+    FIELDS = {
+        1: protobuf.Field("rotation_index", "uint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        rotation_index: int | None = None,
+    ) -> None:
+        self.rotation_index = rotation_index
+
+
+class ExtAppLoad(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9200
+    FIELDS = {
+        1: protobuf.Field("id", "string", repeated=False, required=True),
+        2: protobuf.Field("version", "Version", repeated=False, required=True),
+        3: protobuf.Field("fingerprint", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        id: str,
+        version: Version,
+        fingerprint: bytes | None = None,
+    ) -> None:
+        self.id = id
+        self.version = version
+        self.fingerprint = fingerprint
+
+
+class ExtAppLoaded(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9201
+    FIELDS = {
+        1: protobuf.Field("instance_id", "uint32", repeated=False, required=True),
+        2: protobuf.Field("version", "Version", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        instance_id: int,
+        version: Version,
+    ) -> None:
+        self.instance_id = instance_id
+        self.version = version
+
+
+class ExtAppHeaderRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9202
+
+
+class ExtAppHeaderAck(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9203
+    FIELDS = {
+        1: protobuf.Field("header", "bytes", repeated=False, required=True),
+        2: protobuf.Field("proof", "bytes", repeated=False, required=True),
+        3: protobuf.Field("root_packet_timestamp", "sint64", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        header: bytes,
+        proof: bytes,
+        root_packet_timestamp: int,
+    ) -> None:
+        self.header = header
+        self.proof = proof
+        self.root_packet_timestamp = root_packet_timestamp
+
+
+class ExtAppRootPacketRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9204
+    FIELDS = {
+        1: protobuf.Field("app_ring", "uint32", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        app_ring: int,
+    ) -> None:
+        self.app_ring = app_ring
+
+
+class ExtAppRootPacketAck(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9205
+    FIELDS = {
+        1: protobuf.Field("root_packet", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        root_packet: bytes,
+    ) -> None:
+        self.root_packet = root_packet
+
+
+class ExtAppDataChunkRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9206
+    FIELDS = {
+        1: protobuf.Field("index", "uint32", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        index: int,
+    ) -> None:
+        self.index = index
+
+
+class ExtAppDataChunkAck(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9207
+    FIELDS = {
+        1: protobuf.Field("data", "bytes", repeated=False, required=True),
+        2: protobuf.Field("hash", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        data: bytes,
+        hash: bytes,
+    ) -> None:
+        self.data = data
+        self.hash = hash
+
+
+class ExtAppMessage(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9208
+    FIELDS = {
+        1: protobuf.Field("instance_id", "uint32", repeated=False, required=True),
+        2: protobuf.Field("message_id", "uint32", repeated=False, required=True),
+        3: protobuf.Field("data", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        instance_id: int,
+        message_id: int,
+        data: bytes,
+    ) -> None:
+        self.instance_id = instance_id
+        self.message_id = message_id
+        self.data = data
+
+
+class ExtAppResponse(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 9209
+    FIELDS = {
+        1: protobuf.Field("message_id", "uint32", repeated=False, required=True),
+        2: protobuf.Field("data", "bytes", repeated=False, required=True),
+        3: protobuf.Field("finished", "bool", repeated=False, required=False, default=False),
+    }
+
+    def __init__(
+        self,
+        *,
+        message_id: int,
+        data: bytes,
+        finished: bool | None = False,
+    ) -> None:
+        self.message_id = message_id
+        self.data = data
+        self.finished = finished
 
 
 class MoneroTransactionSourceEntry(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("outputs", "MoneroOutputEntry", repeated=True, required=False),
-        2: protobuf.Field("real_output", "uint64", repeated=False, required=False),
-        3: protobuf.Field("real_out_tx_key", "bytes", repeated=False, required=False),
-        4: protobuf.Field("real_out_additional_tx_keys", "bytes", repeated=True, required=False),
-        5: protobuf.Field("real_output_in_tx_index", "uint64", repeated=False, required=False),
-        6: protobuf.Field("amount", "uint64", repeated=False, required=False),
-        7: protobuf.Field("rct", "bool", repeated=False, required=False),
-        8: protobuf.Field("mask", "bytes", repeated=False, required=False),
-        9: protobuf.Field("multisig_kLRki", "MoneroMultisigKLRki", repeated=False, required=False),
-        10: protobuf.Field("subaddr_minor", "uint32", repeated=False, required=False),
+        1: protobuf.Field("outputs", "MoneroOutputEntry", repeated=True, required=False, default=None),
+        2: protobuf.Field("real_output", "uint64", repeated=False, required=False, default=None),
+        3: protobuf.Field("real_out_tx_key", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("real_out_additional_tx_keys", "bytes", repeated=True, required=False, default=None),
+        5: protobuf.Field("real_output_in_tx_index", "uint64", repeated=False, required=False, default=None),
+        6: protobuf.Field("amount", "uint64", repeated=False, required=False, default=None),
+        7: protobuf.Field("rct", "bool", repeated=False, required=False, default=None),
+        8: protobuf.Field("mask", "bytes", repeated=False, required=False, default=None),
+        9: protobuf.Field("multisig_kLRki", "MoneroMultisigKLRki", repeated=False, required=False, default=None),
+        10: protobuf.Field("subaddr_minor", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        outputs: Optional[Sequence["MoneroOutputEntry"]] = None,
-        real_out_additional_tx_keys: Optional[Sequence["bytes"]] = None,
-        real_output: Optional["int"] = None,
-        real_out_tx_key: Optional["bytes"] = None,
-        real_output_in_tx_index: Optional["int"] = None,
-        amount: Optional["int"] = None,
-        rct: Optional["bool"] = None,
-        mask: Optional["bytes"] = None,
-        multisig_kLRki: Optional["MoneroMultisigKLRki"] = None,
-        subaddr_minor: Optional["int"] = None,
+        outputs: Sequence[MoneroOutputEntry] | None = None,
+        real_out_additional_tx_keys: Sequence[bytes] | None = None,
+        real_output: int | None = None,
+        real_out_tx_key: bytes | None = None,
+        real_output_in_tx_index: int | None = None,
+        amount: int | None = None,
+        rct: bool | None = None,
+        mask: bytes | None = None,
+        multisig_kLRki: MoneroMultisigKLRki | None = None,
+        subaddr_minor: int | None = None,
     ) -> None:
-        self.outputs: Sequence["MoneroOutputEntry"] = outputs if outputs is not None else []
-        self.real_out_additional_tx_keys: Sequence["bytes"] = real_out_additional_tx_keys if real_out_additional_tx_keys is not None else []
+        self.outputs: Sequence[MoneroOutputEntry] = outputs if outputs is not None else []
+        self.real_out_additional_tx_keys: Sequence[bytes] = real_out_additional_tx_keys if real_out_additional_tx_keys is not None else []
         self.real_output = real_output
         self.real_out_tx_key = real_out_tx_key
         self.real_output_in_tx_index = real_output_in_tx_index
@@ -4876,21 +5943,21 @@ class MoneroTransactionSourceEntry(protobuf.MessageType):
 class MoneroTransactionDestinationEntry(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("amount", "uint64", repeated=False, required=False),
-        2: protobuf.Field("addr", "MoneroAccountPublicAddress", repeated=False, required=False),
-        3: protobuf.Field("is_subaddress", "bool", repeated=False, required=False),
-        4: protobuf.Field("original", "bytes", repeated=False, required=False),
-        5: protobuf.Field("is_integrated", "bool", repeated=False, required=False),
+        1: protobuf.Field("amount", "uint64", repeated=False, required=False, default=None),
+        2: protobuf.Field("addr", "MoneroAccountPublicAddress", repeated=False, required=False, default=None),
+        3: protobuf.Field("is_subaddress", "bool", repeated=False, required=False, default=None),
+        4: protobuf.Field("original", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("is_integrated", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        amount: Optional["int"] = None,
-        addr: Optional["MoneroAccountPublicAddress"] = None,
-        is_subaddress: Optional["bool"] = None,
-        original: Optional["bytes"] = None,
-        is_integrated: Optional["bool"] = None,
+        amount: int | None = None,
+        addr: MoneroAccountPublicAddress | None = None,
+        is_subaddress: bool | None = None,
+        original: bytes | None = None,
+        is_integrated: bool | None = None,
     ) -> None:
         self.amount = amount
         self.addr = addr
@@ -4902,28 +5969,28 @@ class MoneroTransactionDestinationEntry(protobuf.MessageType):
 class MoneroTransactionRsigData(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("rsig_type", "uint32", repeated=False, required=False),
-        2: protobuf.Field("offload_type", "uint32", repeated=False, required=False),
-        3: protobuf.Field("grouping", "uint64", repeated=True, required=False),
-        4: protobuf.Field("mask", "bytes", repeated=False, required=False),
-        5: protobuf.Field("rsig", "bytes", repeated=False, required=False),
-        6: protobuf.Field("rsig_parts", "bytes", repeated=True, required=False),
-        7: protobuf.Field("bp_version", "uint32", repeated=False, required=False),
+        1: protobuf.Field("rsig_type", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("offload_type", "uint32", repeated=False, required=False, default=None),
+        3: protobuf.Field("grouping", "uint64", repeated=True, required=False, default=None),
+        4: protobuf.Field("mask", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("rsig", "bytes", repeated=False, required=False, default=None),
+        6: protobuf.Field("rsig_parts", "bytes", repeated=True, required=False, default=None),
+        7: protobuf.Field("bp_version", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        grouping: Optional[Sequence["int"]] = None,
-        rsig_parts: Optional[Sequence["bytes"]] = None,
-        rsig_type: Optional["int"] = None,
-        offload_type: Optional["int"] = None,
-        mask: Optional["bytes"] = None,
-        rsig: Optional["bytes"] = None,
-        bp_version: Optional["int"] = None,
+        grouping: Sequence[int] | None = None,
+        rsig_parts: Sequence[bytes] | None = None,
+        rsig_type: int | None = None,
+        offload_type: int | None = None,
+        mask: bytes | None = None,
+        rsig: bytes | None = None,
+        bp_version: int | None = None,
     ) -> None:
-        self.grouping: Sequence["int"] = grouping if grouping is not None else []
-        self.rsig_parts: Sequence["bytes"] = rsig_parts if rsig_parts is not None else []
+        self.grouping: Sequence[int] = grouping if grouping is not None else []
+        self.rsig_parts: Sequence[bytes] = rsig_parts if rsig_parts is not None else []
         self.rsig_type = rsig_type
         self.offload_type = offload_type
         self.mask = mask
@@ -4934,42 +6001,45 @@ class MoneroTransactionRsigData(protobuf.MessageType):
 class MoneroGetAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 540
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
-        3: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False),
-        4: protobuf.Field("account", "uint32", repeated=False, required=False),
-        5: protobuf.Field("minor", "uint32", repeated=False, required=False),
-        6: protobuf.Field("payment_id", "bytes", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False, default=MoneroNetworkType.MAINNET),
+        4: protobuf.Field("account", "uint32", repeated=False, required=False, default=None),
+        5: protobuf.Field("minor", "uint32", repeated=False, required=False, default=None),
+        6: protobuf.Field("payment_id", "bytes", repeated=False, required=False, default=None),
+        7: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        show_display: Optional["bool"] = None,
-        network_type: Optional["MoneroNetworkType"] = MoneroNetworkType.MAINNET,
-        account: Optional["int"] = None,
-        minor: Optional["int"] = None,
-        payment_id: Optional["bytes"] = None,
+        address_n: Sequence[int] | None = None,
+        show_display: bool | None = None,
+        network_type: MoneroNetworkType | None = MoneroNetworkType.MAINNET,
+        account: int | None = None,
+        minor: int | None = None,
+        payment_id: bytes | None = None,
+        chunkify: bool | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.show_display = show_display
         self.network_type = network_type
         self.account = account
         self.minor = minor
         self.payment_id = payment_id
+        self.chunkify = chunkify
 
 
 class MoneroAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 541
     FIELDS = {
-        1: protobuf.Field("address", "bytes", repeated=False, required=False),
+        1: protobuf.Field("address", "bytes", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        address: Optional["bytes"] = None,
+        address: bytes,
     ) -> None:
         self.address = address
 
@@ -4977,32 +6047,32 @@ class MoneroAddress(protobuf.MessageType):
 class MoneroGetWatchKey(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 542
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False, default=MoneroNetworkType.MAINNET),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        network_type: Optional["MoneroNetworkType"] = MoneroNetworkType.MAINNET,
+        address_n: Sequence[int] | None = None,
+        network_type: MoneroNetworkType | None = MoneroNetworkType.MAINNET,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.network_type = network_type
 
 
 class MoneroWatchKey(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 543
     FIELDS = {
-        1: protobuf.Field("watch_key", "bytes", repeated=False, required=False),
-        2: protobuf.Field("address", "bytes", repeated=False, required=False),
+        1: protobuf.Field("watch_key", "bytes", repeated=False, required=True),
+        2: protobuf.Field("address", "bytes", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        watch_key: Optional["bytes"] = None,
-        address: Optional["bytes"] = None,
+        watch_key: bytes,
+        address: bytes,
     ) -> None:
         self.watch_key = watch_key
         self.address = address
@@ -5011,21 +6081,21 @@ class MoneroWatchKey(protobuf.MessageType):
 class MoneroTransactionInitRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 501
     FIELDS = {
-        1: protobuf.Field("version", "uint32", repeated=False, required=False),
-        2: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        3: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False),
-        4: protobuf.Field("tsx_data", "MoneroTransactionData", repeated=False, required=False),
+        1: protobuf.Field("version", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        3: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False, default=MoneroNetworkType.MAINNET),
+        4: protobuf.Field("tsx_data", "MoneroTransactionData", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        version: Optional["int"] = None,
-        network_type: Optional["MoneroNetworkType"] = MoneroNetworkType.MAINNET,
-        tsx_data: Optional["MoneroTransactionData"] = None,
+        address_n: Sequence[int] | None = None,
+        version: int | None = None,
+        network_type: MoneroNetworkType | None = MoneroNetworkType.MAINNET,
+        tsx_data: MoneroTransactionData | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.version = version
         self.network_type = network_type
         self.tsx_data = tsx_data
@@ -5034,30 +6104,30 @@ class MoneroTransactionInitRequest(protobuf.MessageType):
 class MoneroTransactionInitAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 502
     FIELDS = {
-        1: protobuf.Field("hmacs", "bytes", repeated=True, required=False),
-        2: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False),
+        1: protobuf.Field("hmacs", "bytes", repeated=True, required=False, default=None),
+        2: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        hmacs: Optional[Sequence["bytes"]] = None,
-        rsig_data: Optional["MoneroTransactionRsigData"] = None,
+        hmacs: Sequence[bytes] | None = None,
+        rsig_data: MoneroTransactionRsigData | None = None,
     ) -> None:
-        self.hmacs: Sequence["bytes"] = hmacs if hmacs is not None else []
+        self.hmacs: Sequence[bytes] = hmacs if hmacs is not None else []
         self.rsig_data = rsig_data
 
 
 class MoneroTransactionSetInputRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 503
     FIELDS = {
-        1: protobuf.Field("src_entr", "MoneroTransactionSourceEntry", repeated=False, required=False),
+        1: protobuf.Field("src_entr", "MoneroTransactionSourceEntry", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        src_entr: Optional["MoneroTransactionSourceEntry"] = None,
+        src_entr: MoneroTransactionSourceEntry | None = None,
     ) -> None:
         self.src_entr = src_entr
 
@@ -5065,23 +6135,23 @@ class MoneroTransactionSetInputRequest(protobuf.MessageType):
 class MoneroTransactionSetInputAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 504
     FIELDS = {
-        1: protobuf.Field("vini", "bytes", repeated=False, required=False),
-        2: protobuf.Field("vini_hmac", "bytes", repeated=False, required=False),
-        3: protobuf.Field("pseudo_out", "bytes", repeated=False, required=False),
-        4: protobuf.Field("pseudo_out_hmac", "bytes", repeated=False, required=False),
-        5: protobuf.Field("pseudo_out_alpha", "bytes", repeated=False, required=False),
-        6: protobuf.Field("spend_key", "bytes", repeated=False, required=False),
+        1: protobuf.Field("vini", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("vini_hmac", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("pseudo_out", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("pseudo_out_hmac", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("pseudo_out_alpha", "bytes", repeated=False, required=False, default=None),
+        6: protobuf.Field("spend_key", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        vini: Optional["bytes"] = None,
-        vini_hmac: Optional["bytes"] = None,
-        pseudo_out: Optional["bytes"] = None,
-        pseudo_out_hmac: Optional["bytes"] = None,
-        pseudo_out_alpha: Optional["bytes"] = None,
-        spend_key: Optional["bytes"] = None,
+        vini: bytes | None = None,
+        vini_hmac: bytes | None = None,
+        pseudo_out: bytes | None = None,
+        pseudo_out_hmac: bytes | None = None,
+        pseudo_out_alpha: bytes | None = None,
+        spend_key: bytes | None = None,
     ) -> None:
         self.vini = vini
         self.vini_hmac = vini_hmac
@@ -5094,23 +6164,23 @@ class MoneroTransactionSetInputAck(protobuf.MessageType):
 class MoneroTransactionInputViniRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 507
     FIELDS = {
-        1: protobuf.Field("src_entr", "MoneroTransactionSourceEntry", repeated=False, required=False),
-        2: protobuf.Field("vini", "bytes", repeated=False, required=False),
-        3: protobuf.Field("vini_hmac", "bytes", repeated=False, required=False),
-        4: protobuf.Field("pseudo_out", "bytes", repeated=False, required=False),
-        5: protobuf.Field("pseudo_out_hmac", "bytes", repeated=False, required=False),
-        6: protobuf.Field("orig_idx", "uint32", repeated=False, required=False),
+        1: protobuf.Field("src_entr", "MoneroTransactionSourceEntry", repeated=False, required=False, default=None),
+        2: protobuf.Field("vini", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("vini_hmac", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("pseudo_out", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("pseudo_out_hmac", "bytes", repeated=False, required=False, default=None),
+        6: protobuf.Field("orig_idx", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        src_entr: Optional["MoneroTransactionSourceEntry"] = None,
-        vini: Optional["bytes"] = None,
-        vini_hmac: Optional["bytes"] = None,
-        pseudo_out: Optional["bytes"] = None,
-        pseudo_out_hmac: Optional["bytes"] = None,
-        orig_idx: Optional["int"] = None,
+        src_entr: MoneroTransactionSourceEntry | None = None,
+        vini: bytes | None = None,
+        vini_hmac: bytes | None = None,
+        pseudo_out: bytes | None = None,
+        pseudo_out_hmac: bytes | None = None,
+        orig_idx: int | None = None,
     ) -> None:
         self.src_entr = src_entr
         self.vini = vini
@@ -5131,13 +6201,13 @@ class MoneroTransactionAllInputsSetRequest(protobuf.MessageType):
 class MoneroTransactionAllInputsSetAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 510
     FIELDS = {
-        1: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False),
+        1: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        rsig_data: Optional["MoneroTransactionRsigData"] = None,
+        rsig_data: MoneroTransactionRsigData | None = None,
     ) -> None:
         self.rsig_data = rsig_data
 
@@ -5145,19 +6215,19 @@ class MoneroTransactionAllInputsSetAck(protobuf.MessageType):
 class MoneroTransactionSetOutputRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 511
     FIELDS = {
-        1: protobuf.Field("dst_entr", "MoneroTransactionDestinationEntry", repeated=False, required=False),
-        2: protobuf.Field("dst_entr_hmac", "bytes", repeated=False, required=False),
-        3: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False),
-        4: protobuf.Field("is_offloaded_bp", "bool", repeated=False, required=False),
+        1: protobuf.Field("dst_entr", "MoneroTransactionDestinationEntry", repeated=False, required=False, default=None),
+        2: protobuf.Field("dst_entr_hmac", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False, default=None),
+        4: protobuf.Field("is_offloaded_bp", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        dst_entr: Optional["MoneroTransactionDestinationEntry"] = None,
-        dst_entr_hmac: Optional["bytes"] = None,
-        rsig_data: Optional["MoneroTransactionRsigData"] = None,
-        is_offloaded_bp: Optional["bool"] = None,
+        dst_entr: MoneroTransactionDestinationEntry | None = None,
+        dst_entr_hmac: bytes | None = None,
+        rsig_data: MoneroTransactionRsigData | None = None,
+        is_offloaded_bp: bool | None = None,
     ) -> None:
         self.dst_entr = dst_entr
         self.dst_entr_hmac = dst_entr_hmac
@@ -5168,21 +6238,21 @@ class MoneroTransactionSetOutputRequest(protobuf.MessageType):
 class MoneroTransactionSetOutputAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 512
     FIELDS = {
-        1: protobuf.Field("tx_out", "bytes", repeated=False, required=False),
-        2: protobuf.Field("vouti_hmac", "bytes", repeated=False, required=False),
-        3: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False),
-        4: protobuf.Field("out_pk", "bytes", repeated=False, required=False),
-        5: protobuf.Field("ecdh_info", "bytes", repeated=False, required=False),
+        1: protobuf.Field("tx_out", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("vouti_hmac", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False, default=None),
+        4: protobuf.Field("out_pk", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("ecdh_info", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        tx_out: Optional["bytes"] = None,
-        vouti_hmac: Optional["bytes"] = None,
-        rsig_data: Optional["MoneroTransactionRsigData"] = None,
-        out_pk: Optional["bytes"] = None,
-        ecdh_info: Optional["bytes"] = None,
+        tx_out: bytes | None = None,
+        vouti_hmac: bytes | None = None,
+        rsig_data: MoneroTransactionRsigData | None = None,
+        out_pk: bytes | None = None,
+        ecdh_info: bytes | None = None,
     ) -> None:
         self.tx_out = tx_out
         self.vouti_hmac = vouti_hmac
@@ -5194,13 +6264,13 @@ class MoneroTransactionSetOutputAck(protobuf.MessageType):
 class MoneroTransactionAllOutSetRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 513
     FIELDS = {
-        1: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False),
+        1: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        rsig_data: Optional["MoneroTransactionRsigData"] = None,
+        rsig_data: MoneroTransactionRsigData | None = None,
     ) -> None:
         self.rsig_data = rsig_data
 
@@ -5208,19 +6278,19 @@ class MoneroTransactionAllOutSetRequest(protobuf.MessageType):
 class MoneroTransactionAllOutSetAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 514
     FIELDS = {
-        1: protobuf.Field("extra", "bytes", repeated=False, required=False),
-        2: protobuf.Field("tx_prefix_hash", "bytes", repeated=False, required=False),
-        4: protobuf.Field("rv", "MoneroRingCtSig", repeated=False, required=False),
-        5: protobuf.Field("full_message_hash", "bytes", repeated=False, required=False),
+        1: protobuf.Field("extra", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("tx_prefix_hash", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("rv", "MoneroRingCtSig", repeated=False, required=False, default=None),
+        5: protobuf.Field("full_message_hash", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        extra: Optional["bytes"] = None,
-        tx_prefix_hash: Optional["bytes"] = None,
-        rv: Optional["MoneroRingCtSig"] = None,
-        full_message_hash: Optional["bytes"] = None,
+        extra: bytes | None = None,
+        tx_prefix_hash: bytes | None = None,
+        rv: MoneroRingCtSig | None = None,
+        full_message_hash: bytes | None = None,
     ) -> None:
         self.extra = extra
         self.tx_prefix_hash = tx_prefix_hash
@@ -5231,27 +6301,27 @@ class MoneroTransactionAllOutSetAck(protobuf.MessageType):
 class MoneroTransactionSignInputRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 515
     FIELDS = {
-        1: protobuf.Field("src_entr", "MoneroTransactionSourceEntry", repeated=False, required=False),
-        2: protobuf.Field("vini", "bytes", repeated=False, required=False),
-        3: protobuf.Field("vini_hmac", "bytes", repeated=False, required=False),
-        4: protobuf.Field("pseudo_out", "bytes", repeated=False, required=False),
-        5: protobuf.Field("pseudo_out_hmac", "bytes", repeated=False, required=False),
-        6: protobuf.Field("pseudo_out_alpha", "bytes", repeated=False, required=False),
-        7: protobuf.Field("spend_key", "bytes", repeated=False, required=False),
-        8: protobuf.Field("orig_idx", "uint32", repeated=False, required=False),
+        1: protobuf.Field("src_entr", "MoneroTransactionSourceEntry", repeated=False, required=False, default=None),
+        2: protobuf.Field("vini", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("vini_hmac", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("pseudo_out", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("pseudo_out_hmac", "bytes", repeated=False, required=False, default=None),
+        6: protobuf.Field("pseudo_out_alpha", "bytes", repeated=False, required=False, default=None),
+        7: protobuf.Field("spend_key", "bytes", repeated=False, required=False, default=None),
+        8: protobuf.Field("orig_idx", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        src_entr: Optional["MoneroTransactionSourceEntry"] = None,
-        vini: Optional["bytes"] = None,
-        vini_hmac: Optional["bytes"] = None,
-        pseudo_out: Optional["bytes"] = None,
-        pseudo_out_hmac: Optional["bytes"] = None,
-        pseudo_out_alpha: Optional["bytes"] = None,
-        spend_key: Optional["bytes"] = None,
-        orig_idx: Optional["int"] = None,
+        src_entr: MoneroTransactionSourceEntry | None = None,
+        vini: bytes | None = None,
+        vini_hmac: bytes | None = None,
+        pseudo_out: bytes | None = None,
+        pseudo_out_hmac: bytes | None = None,
+        pseudo_out_alpha: bytes | None = None,
+        spend_key: bytes | None = None,
+        orig_idx: int | None = None,
     ) -> None:
         self.src_entr = src_entr
         self.vini = vini
@@ -5266,15 +6336,15 @@ class MoneroTransactionSignInputRequest(protobuf.MessageType):
 class MoneroTransactionSignInputAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 516
     FIELDS = {
-        1: protobuf.Field("signature", "bytes", repeated=False, required=False),
-        2: protobuf.Field("pseudo_out", "bytes", repeated=False, required=False),
+        1: protobuf.Field("signature", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("pseudo_out", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        signature: Optional["bytes"] = None,
-        pseudo_out: Optional["bytes"] = None,
+        signature: bytes | None = None,
+        pseudo_out: bytes | None = None,
     ) -> None:
         self.signature = signature
         self.pseudo_out = pseudo_out
@@ -5287,21 +6357,21 @@ class MoneroTransactionFinalRequest(protobuf.MessageType):
 class MoneroTransactionFinalAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 518
     FIELDS = {
-        1: protobuf.Field("cout_key", "bytes", repeated=False, required=False),
-        2: protobuf.Field("salt", "bytes", repeated=False, required=False),
-        3: protobuf.Field("rand_mult", "bytes", repeated=False, required=False),
-        4: protobuf.Field("tx_enc_keys", "bytes", repeated=False, required=False),
-        5: protobuf.Field("opening_key", "bytes", repeated=False, required=False),
+        1: protobuf.Field("cout_key", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("salt", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("rand_mult", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("tx_enc_keys", "bytes", repeated=False, required=False, default=None),
+        5: protobuf.Field("opening_key", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        cout_key: Optional["bytes"] = None,
-        salt: Optional["bytes"] = None,
-        rand_mult: Optional["bytes"] = None,
-        tx_enc_keys: Optional["bytes"] = None,
-        opening_key: Optional["bytes"] = None,
+        cout_key: bytes | None = None,
+        salt: bytes | None = None,
+        rand_mult: bytes | None = None,
+        tx_enc_keys: bytes | None = None,
+        opening_key: bytes | None = None,
     ) -> None:
         self.cout_key = cout_key
         self.salt = salt
@@ -5315,22 +6385,22 @@ class MoneroKeyImageExportInitRequest(protobuf.MessageType):
     FIELDS = {
         1: protobuf.Field("num", "uint64", repeated=False, required=True),
         2: protobuf.Field("hash", "bytes", repeated=False, required=True),
-        3: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        4: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False),
-        5: protobuf.Field("subs", "MoneroSubAddressIndicesList", repeated=True, required=False),
+        3: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        4: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False, default=MoneroNetworkType.MAINNET),
+        5: protobuf.Field("subs", "MoneroSubAddressIndicesList", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        num: "int",
-        hash: "bytes",
-        address_n: Optional[Sequence["int"]] = None,
-        subs: Optional[Sequence["MoneroSubAddressIndicesList"]] = None,
-        network_type: Optional["MoneroNetworkType"] = MoneroNetworkType.MAINNET,
+        num: int,
+        hash: bytes,
+        address_n: Sequence[int] | None = None,
+        subs: Sequence[MoneroSubAddressIndicesList] | None = None,
+        network_type: MoneroNetworkType | None = MoneroNetworkType.MAINNET,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.subs: Sequence["MoneroSubAddressIndicesList"] = subs if subs is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.subs: Sequence[MoneroSubAddressIndicesList] = subs if subs is not None else []
         self.num = num
         self.hash = hash
         self.network_type = network_type
@@ -5343,29 +6413,29 @@ class MoneroKeyImageExportInitAck(protobuf.MessageType):
 class MoneroKeyImageSyncStepRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 532
     FIELDS = {
-        1: protobuf.Field("tdis", "MoneroTransferDetails", repeated=True, required=False),
+        1: protobuf.Field("tdis", "MoneroTransferDetails", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        tdis: Optional[Sequence["MoneroTransferDetails"]] = None,
+        tdis: Sequence[MoneroTransferDetails] | None = None,
     ) -> None:
-        self.tdis: Sequence["MoneroTransferDetails"] = tdis if tdis is not None else []
+        self.tdis: Sequence[MoneroTransferDetails] = tdis if tdis is not None else []
 
 
 class MoneroKeyImageSyncStepAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 533
     FIELDS = {
-        1: protobuf.Field("kis", "MoneroExportedKeyImage", repeated=True, required=False),
+        1: protobuf.Field("kis", "MoneroExportedKeyImage", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        kis: Optional[Sequence["MoneroExportedKeyImage"]] = None,
+        kis: Sequence[MoneroExportedKeyImage] | None = None,
     ) -> None:
-        self.kis: Sequence["MoneroExportedKeyImage"] = kis if kis is not None else []
+        self.kis: Sequence[MoneroExportedKeyImage] = kis if kis is not None else []
 
 
 class MoneroKeyImageSyncFinalRequest(protobuf.MessageType):
@@ -5375,13 +6445,13 @@ class MoneroKeyImageSyncFinalRequest(protobuf.MessageType):
 class MoneroKeyImageSyncFinalAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 535
     FIELDS = {
-        1: protobuf.Field("enc_key", "bytes", repeated=False, required=False),
+        1: protobuf.Field("enc_key", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        enc_key: Optional["bytes"] = None,
+        enc_key: bytes | None = None,
     ) -> None:
         self.enc_key = enc_key
 
@@ -5389,29 +6459,29 @@ class MoneroKeyImageSyncFinalAck(protobuf.MessageType):
 class MoneroGetTxKeyRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 550
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False, default=MoneroNetworkType.MAINNET),
         3: protobuf.Field("salt1", "bytes", repeated=False, required=True),
         4: protobuf.Field("salt2", "bytes", repeated=False, required=True),
         5: protobuf.Field("tx_enc_keys", "bytes", repeated=False, required=True),
         6: protobuf.Field("tx_prefix_hash", "bytes", repeated=False, required=True),
-        7: protobuf.Field("reason", "uint32", repeated=False, required=False),
-        8: protobuf.Field("view_public_key", "bytes", repeated=False, required=False),
+        7: protobuf.Field("reason", "uint32", repeated=False, required=False, default=None),
+        8: protobuf.Field("view_public_key", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        salt1: "bytes",
-        salt2: "bytes",
-        tx_enc_keys: "bytes",
-        tx_prefix_hash: "bytes",
-        address_n: Optional[Sequence["int"]] = None,
-        network_type: Optional["MoneroNetworkType"] = MoneroNetworkType.MAINNET,
-        reason: Optional["int"] = None,
-        view_public_key: Optional["bytes"] = None,
+        salt1: bytes,
+        salt2: bytes,
+        tx_enc_keys: bytes,
+        tx_prefix_hash: bytes,
+        address_n: Sequence[int] | None = None,
+        network_type: MoneroNetworkType | None = MoneroNetworkType.MAINNET,
+        reason: int | None = None,
+        view_public_key: bytes | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.salt1 = salt1
         self.salt2 = salt2
         self.tx_enc_keys = tx_enc_keys
@@ -5424,17 +6494,17 @@ class MoneroGetTxKeyRequest(protobuf.MessageType):
 class MoneroGetTxKeyAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 551
     FIELDS = {
-        1: protobuf.Field("salt", "bytes", repeated=False, required=False),
-        2: protobuf.Field("tx_keys", "bytes", repeated=False, required=False),
-        3: protobuf.Field("tx_derivations", "bytes", repeated=False, required=False),
+        1: protobuf.Field("salt", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("tx_keys", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("tx_derivations", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        salt: Optional["bytes"] = None,
-        tx_keys: Optional["bytes"] = None,
-        tx_derivations: Optional["bytes"] = None,
+        salt: bytes | None = None,
+        tx_keys: bytes | None = None,
+        tx_derivations: bytes | None = None,
     ) -> None:
         self.salt = salt
         self.tx_keys = tx_keys
@@ -5444,17 +6514,17 @@ class MoneroGetTxKeyAck(protobuf.MessageType):
 class MoneroLiveRefreshStartRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 552
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("network_type", "MoneroNetworkType", repeated=False, required=False, default=MoneroNetworkType.MAINNET),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        network_type: Optional["MoneroNetworkType"] = MoneroNetworkType.MAINNET,
+        address_n: Sequence[int] | None = None,
+        network_type: MoneroNetworkType | None = MoneroNetworkType.MAINNET,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.network_type = network_type
 
 
@@ -5475,11 +6545,11 @@ class MoneroLiveRefreshStepRequest(protobuf.MessageType):
     def __init__(
         self,
         *,
-        out_key: "bytes",
-        recv_deriv: "bytes",
-        real_out_idx: "int",
-        sub_addr_major: "int",
-        sub_addr_minor: "int",
+        out_key: bytes,
+        recv_deriv: bytes,
+        real_out_idx: int,
+        sub_addr_major: int,
+        sub_addr_minor: int,
     ) -> None:
         self.out_key = out_key
         self.recv_deriv = recv_deriv
@@ -5491,15 +6561,15 @@ class MoneroLiveRefreshStepRequest(protobuf.MessageType):
 class MoneroLiveRefreshStepAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 555
     FIELDS = {
-        1: protobuf.Field("salt", "bytes", repeated=False, required=False),
-        2: protobuf.Field("key_image", "bytes", repeated=False, required=False),
+        1: protobuf.Field("salt", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("key_image", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        salt: Optional["bytes"] = None,
-        key_image: Optional["bytes"] = None,
+        salt: bytes | None = None,
+        key_image: bytes | None = None,
     ) -> None:
         self.salt = salt
         self.key_image = key_image
@@ -5516,25 +6586,25 @@ class MoneroLiveRefreshFinalAck(protobuf.MessageType):
 class DebugMoneroDiagRequest(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 546
     FIELDS = {
-        1: protobuf.Field("ins", "uint64", repeated=False, required=False),
-        2: protobuf.Field("p1", "uint64", repeated=False, required=False),
-        3: protobuf.Field("p2", "uint64", repeated=False, required=False),
-        4: protobuf.Field("pd", "uint64", repeated=True, required=False),
-        5: protobuf.Field("data1", "bytes", repeated=False, required=False),
-        6: protobuf.Field("data2", "bytes", repeated=False, required=False),
+        1: protobuf.Field("ins", "uint64", repeated=False, required=False, default=None),
+        2: protobuf.Field("p1", "uint64", repeated=False, required=False, default=None),
+        3: protobuf.Field("p2", "uint64", repeated=False, required=False, default=None),
+        4: protobuf.Field("pd", "uint64", repeated=True, required=False, default=None),
+        5: protobuf.Field("data1", "bytes", repeated=False, required=False, default=None),
+        6: protobuf.Field("data2", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        pd: Optional[Sequence["int"]] = None,
-        ins: Optional["int"] = None,
-        p1: Optional["int"] = None,
-        p2: Optional["int"] = None,
-        data1: Optional["bytes"] = None,
-        data2: Optional["bytes"] = None,
+        pd: Sequence[int] | None = None,
+        ins: int | None = None,
+        p1: int | None = None,
+        p2: int | None = None,
+        data1: bytes | None = None,
+        data2: bytes | None = None,
     ) -> None:
-        self.pd: Sequence["int"] = pd if pd is not None else []
+        self.pd: Sequence[int] = pd if pd is not None else []
         self.ins = ins
         self.p1 = p1
         self.p2 = p2
@@ -5545,25 +6615,25 @@ class DebugMoneroDiagRequest(protobuf.MessageType):
 class DebugMoneroDiagAck(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 547
     FIELDS = {
-        1: protobuf.Field("ins", "uint64", repeated=False, required=False),
-        2: protobuf.Field("p1", "uint64", repeated=False, required=False),
-        3: protobuf.Field("p2", "uint64", repeated=False, required=False),
-        4: protobuf.Field("pd", "uint64", repeated=True, required=False),
-        5: protobuf.Field("data1", "bytes", repeated=False, required=False),
-        6: protobuf.Field("data2", "bytes", repeated=False, required=False),
+        1: protobuf.Field("ins", "uint64", repeated=False, required=False, default=None),
+        2: protobuf.Field("p1", "uint64", repeated=False, required=False, default=None),
+        3: protobuf.Field("p2", "uint64", repeated=False, required=False, default=None),
+        4: protobuf.Field("pd", "uint64", repeated=True, required=False, default=None),
+        5: protobuf.Field("data1", "bytes", repeated=False, required=False, default=None),
+        6: protobuf.Field("data2", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        pd: Optional[Sequence["int"]] = None,
-        ins: Optional["int"] = None,
-        p1: Optional["int"] = None,
-        p2: Optional["int"] = None,
-        data1: Optional["bytes"] = None,
-        data2: Optional["bytes"] = None,
+        pd: Sequence[int] | None = None,
+        ins: int | None = None,
+        p1: int | None = None,
+        p2: int | None = None,
+        data1: bytes | None = None,
+        data2: bytes | None = None,
     ) -> None:
-        self.pd: Sequence["int"] = pd if pd is not None else []
+        self.pd: Sequence[int] = pd if pd is not None else []
         self.ins = ins
         self.p1 = p1
         self.p2 = p2
@@ -5574,15 +6644,15 @@ class DebugMoneroDiagAck(protobuf.MessageType):
 class MoneroOutputEntry(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("idx", "uint64", repeated=False, required=False),
-        2: protobuf.Field("key", "MoneroRctKeyPublic", repeated=False, required=False),
+        1: protobuf.Field("idx", "uint64", repeated=False, required=False, default=None),
+        2: protobuf.Field("key", "MoneroRctKeyPublic", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        idx: Optional["int"] = None,
-        key: Optional["MoneroRctKeyPublic"] = None,
+        idx: int | None = None,
+        key: MoneroRctKeyPublic | None = None,
     ) -> None:
         self.idx = idx
         self.key = key
@@ -5591,19 +6661,19 @@ class MoneroOutputEntry(protobuf.MessageType):
 class MoneroMultisigKLRki(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("K", "bytes", repeated=False, required=False),
-        2: protobuf.Field("L", "bytes", repeated=False, required=False),
-        3: protobuf.Field("R", "bytes", repeated=False, required=False),
-        4: protobuf.Field("ki", "bytes", repeated=False, required=False),
+        1: protobuf.Field("K", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("L", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("R", "bytes", repeated=False, required=False, default=None),
+        4: protobuf.Field("ki", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        K: Optional["bytes"] = None,
-        L: Optional["bytes"] = None,
-        R: Optional["bytes"] = None,
-        ki: Optional["bytes"] = None,
+        K: bytes | None = None,
+        L: bytes | None = None,
+        R: bytes | None = None,
+        ki: bytes | None = None,
     ) -> None:
         self.K = K
         self.L = L
@@ -5621,8 +6691,8 @@ class MoneroRctKeyPublic(protobuf.MessageType):
     def __init__(
         self,
         *,
-        dest: "bytes",
-        commitment: "bytes",
+        dest: bytes,
+        commitment: bytes,
     ) -> None:
         self.dest = dest
         self.commitment = commitment
@@ -5631,15 +6701,15 @@ class MoneroRctKeyPublic(protobuf.MessageType):
 class MoneroAccountPublicAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("spend_public_key", "bytes", repeated=False, required=False),
-        2: protobuf.Field("view_public_key", "bytes", repeated=False, required=False),
+        1: protobuf.Field("spend_public_key", "bytes", repeated=False, required=False, default=None),
+        2: protobuf.Field("view_public_key", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        spend_public_key: Optional["bytes"] = None,
-        view_public_key: Optional["bytes"] = None,
+        spend_public_key: bytes | None = None,
+        view_public_key: bytes | None = None,
     ) -> None:
         self.spend_public_key = spend_public_key
         self.view_public_key = view_public_key
@@ -5648,45 +6718,47 @@ class MoneroAccountPublicAddress(protobuf.MessageType):
 class MoneroTransactionData(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("version", "uint32", repeated=False, required=False),
-        2: protobuf.Field("payment_id", "bytes", repeated=False, required=False),
-        3: protobuf.Field("unlock_time", "uint64", repeated=False, required=False),
-        4: protobuf.Field("outputs", "MoneroTransactionDestinationEntry", repeated=True, required=False),
-        5: protobuf.Field("change_dts", "MoneroTransactionDestinationEntry", repeated=False, required=False),
-        6: protobuf.Field("num_inputs", "uint32", repeated=False, required=False),
-        7: protobuf.Field("mixin", "uint32", repeated=False, required=False),
-        8: protobuf.Field("fee", "uint64", repeated=False, required=False),
-        9: protobuf.Field("account", "uint32", repeated=False, required=False),
-        10: protobuf.Field("minor_indices", "uint32", repeated=True, required=False),
-        11: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False),
-        12: protobuf.Field("integrated_indices", "uint32", repeated=True, required=False),
-        13: protobuf.Field("client_version", "uint32", repeated=False, required=False),
-        14: protobuf.Field("hard_fork", "uint32", repeated=False, required=False),
-        15: protobuf.Field("monero_version", "bytes", repeated=False, required=False),
+        1: protobuf.Field("version", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("payment_id", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("unlock_time", "uint64", repeated=False, required=False, default=None),
+        4: protobuf.Field("outputs", "MoneroTransactionDestinationEntry", repeated=True, required=False, default=None),
+        5: protobuf.Field("change_dts", "MoneroTransactionDestinationEntry", repeated=False, required=False, default=None),
+        6: protobuf.Field("num_inputs", "uint32", repeated=False, required=False, default=None),
+        7: protobuf.Field("mixin", "uint32", repeated=False, required=False, default=None),
+        8: protobuf.Field("fee", "uint64", repeated=False, required=False, default=None),
+        9: protobuf.Field("account", "uint32", repeated=False, required=False, default=None),
+        10: protobuf.Field("minor_indices", "uint32", repeated=True, required=False, default=None),
+        11: protobuf.Field("rsig_data", "MoneroTransactionRsigData", repeated=False, required=False, default=None),
+        12: protobuf.Field("integrated_indices", "uint32", repeated=True, required=False, default=None),
+        13: protobuf.Field("client_version", "uint32", repeated=False, required=False, default=None),
+        14: protobuf.Field("hard_fork", "uint32", repeated=False, required=False, default=None),
+        15: protobuf.Field("monero_version", "bytes", repeated=False, required=False, default=None),
+        16: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        outputs: Optional[Sequence["MoneroTransactionDestinationEntry"]] = None,
-        minor_indices: Optional[Sequence["int"]] = None,
-        integrated_indices: Optional[Sequence["int"]] = None,
-        version: Optional["int"] = None,
-        payment_id: Optional["bytes"] = None,
-        unlock_time: Optional["int"] = None,
-        change_dts: Optional["MoneroTransactionDestinationEntry"] = None,
-        num_inputs: Optional["int"] = None,
-        mixin: Optional["int"] = None,
-        fee: Optional["int"] = None,
-        account: Optional["int"] = None,
-        rsig_data: Optional["MoneroTransactionRsigData"] = None,
-        client_version: Optional["int"] = None,
-        hard_fork: Optional["int"] = None,
-        monero_version: Optional["bytes"] = None,
+        outputs: Sequence[MoneroTransactionDestinationEntry] | None = None,
+        minor_indices: Sequence[int] | None = None,
+        integrated_indices: Sequence[int] | None = None,
+        version: int | None = None,
+        payment_id: bytes | None = None,
+        unlock_time: int | None = None,
+        change_dts: MoneroTransactionDestinationEntry | None = None,
+        num_inputs: int | None = None,
+        mixin: int | None = None,
+        fee: int | None = None,
+        account: int | None = None,
+        rsig_data: MoneroTransactionRsigData | None = None,
+        client_version: int | None = None,
+        hard_fork: int | None = None,
+        monero_version: bytes | None = None,
+        chunkify: bool | None = None,
     ) -> None:
-        self.outputs: Sequence["MoneroTransactionDestinationEntry"] = outputs if outputs is not None else []
-        self.minor_indices: Sequence["int"] = minor_indices if minor_indices is not None else []
-        self.integrated_indices: Sequence["int"] = integrated_indices if integrated_indices is not None else []
+        self.outputs: Sequence[MoneroTransactionDestinationEntry] = outputs if outputs is not None else []
+        self.minor_indices: Sequence[int] = minor_indices if minor_indices is not None else []
+        self.integrated_indices: Sequence[int] = integrated_indices if integrated_indices is not None else []
         self.version = version
         self.payment_id = payment_id
         self.unlock_time = unlock_time
@@ -5699,22 +6771,23 @@ class MoneroTransactionData(protobuf.MessageType):
         self.client_version = client_version
         self.hard_fork = hard_fork
         self.monero_version = monero_version
+        self.chunkify = chunkify
 
 
 class MoneroRingCtSig(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("txn_fee", "uint64", repeated=False, required=False),
-        2: protobuf.Field("message", "bytes", repeated=False, required=False),
-        3: protobuf.Field("rv_type", "uint32", repeated=False, required=False),
+        1: protobuf.Field("txn_fee", "uint64", repeated=False, required=False, default=None),
+        2: protobuf.Field("message", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("rv_type", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        txn_fee: Optional["int"] = None,
-        message: Optional["bytes"] = None,
-        rv_type: Optional["int"] = None,
+        txn_fee: int | None = None,
+        message: bytes | None = None,
+        rv_type: int | None = None,
     ) -> None:
         self.txn_fee = txn_fee
         self.message = message
@@ -5725,16 +6798,16 @@ class MoneroSubAddressIndicesList(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
         1: protobuf.Field("account", "uint32", repeated=False, required=True),
-        2: protobuf.Field("minor_indices", "uint32", repeated=True, required=False),
+        2: protobuf.Field("minor_indices", "uint32", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        account: "int",
-        minor_indices: Optional[Sequence["int"]] = None,
+        account: int,
+        minor_indices: Sequence[int] | None = None,
     ) -> None:
-        self.minor_indices: Sequence["int"] = minor_indices if minor_indices is not None else []
+        self.minor_indices: Sequence[int] = minor_indices if minor_indices is not None else []
         self.account = account
 
 
@@ -5743,23 +6816,23 @@ class MoneroTransferDetails(protobuf.MessageType):
     FIELDS = {
         1: protobuf.Field("out_key", "bytes", repeated=False, required=True),
         2: protobuf.Field("tx_pub_key", "bytes", repeated=False, required=True),
-        3: protobuf.Field("additional_tx_pub_keys", "bytes", repeated=True, required=False),
+        3: protobuf.Field("additional_tx_pub_keys", "bytes", repeated=True, required=False, default=None),
         4: protobuf.Field("internal_output_index", "uint64", repeated=False, required=True),
-        5: protobuf.Field("sub_addr_major", "uint32", repeated=False, required=False),
-        6: protobuf.Field("sub_addr_minor", "uint32", repeated=False, required=False),
+        5: protobuf.Field("sub_addr_major", "uint32", repeated=False, required=False, default=None),
+        6: protobuf.Field("sub_addr_minor", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        out_key: "bytes",
-        tx_pub_key: "bytes",
-        internal_output_index: "int",
-        additional_tx_pub_keys: Optional[Sequence["bytes"]] = None,
-        sub_addr_major: Optional["int"] = None,
-        sub_addr_minor: Optional["int"] = None,
+        out_key: bytes,
+        tx_pub_key: bytes,
+        internal_output_index: int,
+        additional_tx_pub_keys: Sequence[bytes] | None = None,
+        sub_addr_major: int | None = None,
+        sub_addr_minor: int | None = None,
     ) -> None:
-        self.additional_tx_pub_keys: Sequence["bytes"] = additional_tx_pub_keys if additional_tx_pub_keys is not None else []
+        self.additional_tx_pub_keys: Sequence[bytes] = additional_tx_pub_keys if additional_tx_pub_keys is not None else []
         self.out_key = out_key
         self.tx_pub_key = tx_pub_key
         self.internal_output_index = internal_output_index
@@ -5770,452 +6843,187 @@ class MoneroTransferDetails(protobuf.MessageType):
 class MoneroExportedKeyImage(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("iv", "bytes", repeated=False, required=False),
-        3: protobuf.Field("blob", "bytes", repeated=False, required=False),
+        1: protobuf.Field("iv", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("blob", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        iv: Optional["bytes"] = None,
-        blob: Optional["bytes"] = None,
+        iv: bytes | None = None,
+        blob: bytes | None = None,
     ) -> None:
         self.iv = iv
         self.blob = blob
 
 
-class NEMGetAddress(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 67
+class NostrGetPubkey(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2001
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("network", "uint32", repeated=False, required=False),
-        3: protobuf.Field("show_display", "bool", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        network: Optional["int"] = 104,
-        show_display: Optional["bool"] = None,
+        address_n: Sequence[int] | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.network = network
-        self.show_display = show_display
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
 
 
-class NEMAddress(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 68
+class NostrPubkey(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2002
     FIELDS = {
-        1: protobuf.Field("address", "string", repeated=False, required=True),
+        1: protobuf.Field("pubkey", "bytes", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        address: "str",
+        pubkey: bytes,
     ) -> None:
-        self.address = address
+        self.pubkey = pubkey
 
 
-class NEMSignTx(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 69
+class NostrTag(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("transaction", "NEMTransactionCommon", repeated=False, required=True),
-        2: protobuf.Field("multisig", "NEMTransactionCommon", repeated=False, required=False),
-        3: protobuf.Field("transfer", "NEMTransfer", repeated=False, required=False),
-        4: protobuf.Field("cosigning", "bool", repeated=False, required=False),
-        5: protobuf.Field("provision_namespace", "NEMProvisionNamespace", repeated=False, required=False),
-        6: protobuf.Field("mosaic_creation", "NEMMosaicCreation", repeated=False, required=False),
-        7: protobuf.Field("supply_change", "NEMMosaicSupplyChange", repeated=False, required=False),
-        8: protobuf.Field("aggregate_modification", "NEMAggregateModification", repeated=False, required=False),
-        9: protobuf.Field("importance_transfer", "NEMImportanceTransfer", repeated=False, required=False),
+        1: protobuf.Field("key", "string", repeated=False, required=True),
+        2: protobuf.Field("value", "string", repeated=False, required=False, default=None),
+        3: protobuf.Field("extra", "string", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        transaction: "NEMTransactionCommon",
-        multisig: Optional["NEMTransactionCommon"] = None,
-        transfer: Optional["NEMTransfer"] = None,
-        cosigning: Optional["bool"] = None,
-        provision_namespace: Optional["NEMProvisionNamespace"] = None,
-        mosaic_creation: Optional["NEMMosaicCreation"] = None,
-        supply_change: Optional["NEMMosaicSupplyChange"] = None,
-        aggregate_modification: Optional["NEMAggregateModification"] = None,
-        importance_transfer: Optional["NEMImportanceTransfer"] = None,
+        key: str,
+        extra: Sequence[str] | None = None,
+        value: str | None = None,
     ) -> None:
-        self.transaction = transaction
-        self.multisig = multisig
-        self.transfer = transfer
-        self.cosigning = cosigning
-        self.provision_namespace = provision_namespace
-        self.mosaic_creation = mosaic_creation
-        self.supply_change = supply_change
-        self.aggregate_modification = aggregate_modification
-        self.importance_transfer = importance_transfer
+        self.extra: Sequence[str] = extra if extra is not None else []
+        self.key = key
+        self.value = value
 
 
-class NEMSignedTx(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 70
+class NostrSignEvent(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2003
     FIELDS = {
-        1: protobuf.Field("data", "bytes", repeated=False, required=True),
-        2: protobuf.Field("signature", "bytes", repeated=False, required=True),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("created_at", "uint32", repeated=False, required=True),
+        3: protobuf.Field("kind", "uint32", repeated=False, required=True),
+        4: protobuf.Field("tags", "NostrTag", repeated=True, required=False, default=None),
+        5: protobuf.Field("content", "string", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        data: "bytes",
-        signature: "bytes",
+        created_at: int,
+        kind: int,
+        content: str,
+        address_n: Sequence[int] | None = None,
+        tags: Sequence[NostrTag] | None = None,
     ) -> None:
-        self.data = data
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.tags: Sequence[NostrTag] = tags if tags is not None else []
+        self.created_at = created_at
+        self.kind = kind
+        self.content = content
+
+
+class NostrEventSignature(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2004
+    FIELDS = {
+        1: protobuf.Field("pubkey", "bytes", repeated=False, required=True),
+        2: protobuf.Field("id", "bytes", repeated=False, required=True),
+        3: protobuf.Field("signature", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        pubkey: bytes,
+        id: bytes,
+        signature: bytes,
+    ) -> None:
+        self.pubkey = pubkey
+        self.id = id
         self.signature = signature
-
-
-class NEMDecryptMessage(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 75
-    FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("network", "uint32", repeated=False, required=False),
-        3: protobuf.Field("public_key", "bytes", repeated=False, required=False),
-        4: protobuf.Field("payload", "bytes", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        address_n: Optional[Sequence["int"]] = None,
-        network: Optional["int"] = None,
-        public_key: Optional["bytes"] = None,
-        payload: Optional["bytes"] = None,
-    ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.network = network
-        self.public_key = public_key
-        self.payload = payload
-
-
-class NEMDecryptedMessage(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 76
-    FIELDS = {
-        1: protobuf.Field("payload", "bytes", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        payload: "bytes",
-    ) -> None:
-        self.payload = payload
-
-
-class NEMTransactionCommon(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("network", "uint32", repeated=False, required=False),
-        3: protobuf.Field("timestamp", "uint32", repeated=False, required=True),
-        4: protobuf.Field("fee", "uint64", repeated=False, required=True),
-        5: protobuf.Field("deadline", "uint32", repeated=False, required=True),
-        6: protobuf.Field("signer", "bytes", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        timestamp: "int",
-        fee: "int",
-        deadline: "int",
-        address_n: Optional[Sequence["int"]] = None,
-        network: Optional["int"] = 104,
-        signer: Optional["bytes"] = None,
-    ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.timestamp = timestamp
-        self.fee = fee
-        self.deadline = deadline
-        self.network = network
-        self.signer = signer
-
-
-class NEMTransfer(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("recipient", "string", repeated=False, required=True),
-        2: protobuf.Field("amount", "uint64", repeated=False, required=True),
-        3: protobuf.Field("payload", "bytes", repeated=False, required=False),
-        4: protobuf.Field("public_key", "bytes", repeated=False, required=False),
-        5: protobuf.Field("mosaics", "NEMMosaic", repeated=True, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        recipient: "str",
-        amount: "int",
-        mosaics: Optional[Sequence["NEMMosaic"]] = None,
-        payload: Optional["bytes"] = b'',
-        public_key: Optional["bytes"] = None,
-    ) -> None:
-        self.mosaics: Sequence["NEMMosaic"] = mosaics if mosaics is not None else []
-        self.recipient = recipient
-        self.amount = amount
-        self.payload = payload
-        self.public_key = public_key
-
-
-class NEMProvisionNamespace(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("namespace", "string", repeated=False, required=True),
-        2: protobuf.Field("parent", "string", repeated=False, required=False),
-        3: protobuf.Field("sink", "string", repeated=False, required=True),
-        4: protobuf.Field("fee", "uint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        namespace: "str",
-        sink: "str",
-        fee: "int",
-        parent: Optional["str"] = None,
-    ) -> None:
-        self.namespace = namespace
-        self.sink = sink
-        self.fee = fee
-        self.parent = parent
-
-
-class NEMMosaicCreation(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("definition", "NEMMosaicDefinition", repeated=False, required=True),
-        2: protobuf.Field("sink", "string", repeated=False, required=True),
-        3: protobuf.Field("fee", "uint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        definition: "NEMMosaicDefinition",
-        sink: "str",
-        fee: "int",
-    ) -> None:
-        self.definition = definition
-        self.sink = sink
-        self.fee = fee
-
-
-class NEMMosaicSupplyChange(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("namespace", "string", repeated=False, required=True),
-        2: protobuf.Field("mosaic", "string", repeated=False, required=True),
-        3: protobuf.Field("type", "NEMSupplyChangeType", repeated=False, required=True),
-        4: protobuf.Field("delta", "uint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        namespace: "str",
-        mosaic: "str",
-        type: "NEMSupplyChangeType",
-        delta: "int",
-    ) -> None:
-        self.namespace = namespace
-        self.mosaic = mosaic
-        self.type = type
-        self.delta = delta
-
-
-class NEMAggregateModification(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("modifications", "NEMCosignatoryModification", repeated=True, required=False),
-        2: protobuf.Field("relative_change", "sint32", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        modifications: Optional[Sequence["NEMCosignatoryModification"]] = None,
-        relative_change: Optional["int"] = None,
-    ) -> None:
-        self.modifications: Sequence["NEMCosignatoryModification"] = modifications if modifications is not None else []
-        self.relative_change = relative_change
-
-
-class NEMImportanceTransfer(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("mode", "NEMImportanceTransferMode", repeated=False, required=True),
-        2: protobuf.Field("public_key", "bytes", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        mode: "NEMImportanceTransferMode",
-        public_key: "bytes",
-    ) -> None:
-        self.mode = mode
-        self.public_key = public_key
-
-
-class NEMMosaic(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("namespace", "string", repeated=False, required=True),
-        2: protobuf.Field("mosaic", "string", repeated=False, required=True),
-        3: protobuf.Field("quantity", "uint64", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        namespace: "str",
-        mosaic: "str",
-        quantity: "int",
-    ) -> None:
-        self.namespace = namespace
-        self.mosaic = mosaic
-        self.quantity = quantity
-
-
-class NEMMosaicDefinition(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("name", "string", repeated=False, required=False),
-        2: protobuf.Field("ticker", "string", repeated=False, required=False),
-        3: protobuf.Field("namespace", "string", repeated=False, required=True),
-        4: protobuf.Field("mosaic", "string", repeated=False, required=True),
-        5: protobuf.Field("divisibility", "uint32", repeated=False, required=False),
-        6: protobuf.Field("levy", "NEMMosaicLevy", repeated=False, required=False),
-        7: protobuf.Field("fee", "uint64", repeated=False, required=False),
-        8: protobuf.Field("levy_address", "string", repeated=False, required=False),
-        9: protobuf.Field("levy_namespace", "string", repeated=False, required=False),
-        10: protobuf.Field("levy_mosaic", "string", repeated=False, required=False),
-        11: protobuf.Field("supply", "uint64", repeated=False, required=False),
-        12: protobuf.Field("mutable_supply", "bool", repeated=False, required=False),
-        13: protobuf.Field("transferable", "bool", repeated=False, required=False),
-        14: protobuf.Field("description", "string", repeated=False, required=True),
-        15: protobuf.Field("networks", "uint32", repeated=True, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        namespace: "str",
-        mosaic: "str",
-        description: "str",
-        networks: Optional[Sequence["int"]] = None,
-        name: Optional["str"] = None,
-        ticker: Optional["str"] = None,
-        divisibility: Optional["int"] = None,
-        levy: Optional["NEMMosaicLevy"] = None,
-        fee: Optional["int"] = None,
-        levy_address: Optional["str"] = None,
-        levy_namespace: Optional["str"] = None,
-        levy_mosaic: Optional["str"] = None,
-        supply: Optional["int"] = None,
-        mutable_supply: Optional["bool"] = None,
-        transferable: Optional["bool"] = None,
-    ) -> None:
-        self.networks: Sequence["int"] = networks if networks is not None else []
-        self.namespace = namespace
-        self.mosaic = mosaic
-        self.description = description
-        self.name = name
-        self.ticker = ticker
-        self.divisibility = divisibility
-        self.levy = levy
-        self.fee = fee
-        self.levy_address = levy_address
-        self.levy_namespace = levy_namespace
-        self.levy_mosaic = levy_mosaic
-        self.supply = supply
-        self.mutable_supply = mutable_supply
-        self.transferable = transferable
-
-
-class NEMCosignatoryModification(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
-    FIELDS = {
-        1: protobuf.Field("type", "NEMModificationType", repeated=False, required=True),
-        2: protobuf.Field("public_key", "bytes", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        type: "NEMModificationType",
-        public_key: "bytes",
-    ) -> None:
-        self.type = type
-        self.public_key = public_key
 
 
 class RippleGetAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 400
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        show_display: Optional["bool"] = None,
+        address_n: Sequence[int] | None = None,
+        show_display: bool | None = None,
+        chunkify: bool | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.show_display = show_display
+        self.chunkify = chunkify
 
 
 class RippleAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 401
     FIELDS = {
         1: protobuf.Field("address", "string", repeated=False, required=True),
+        2: protobuf.Field("mac", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address: "str",
+        address: str,
+        mac: bytes | None = None,
     ) -> None:
         self.address = address
+        self.mac = mac
 
 
 class RippleSignTx(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 402
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
         2: protobuf.Field("fee", "uint64", repeated=False, required=True),
-        3: protobuf.Field("flags", "uint32", repeated=False, required=False),
+        3: protobuf.Field("flags", "uint32", repeated=False, required=False, default=0),
         4: protobuf.Field("sequence", "uint32", repeated=False, required=True),
-        5: protobuf.Field("last_ledger_sequence", "uint32", repeated=False, required=False),
-        6: protobuf.Field("payment", "RipplePayment", repeated=False, required=True),
+        5: protobuf.Field("last_ledger_sequence", "uint32", repeated=False, required=False, default=None),
+        6: protobuf.Field("payment", "RipplePayment", repeated=False, required=False, default=None),
+        7: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
+        8: protobuf.Field("payment_req", "PaymentRequest", repeated=False, required=False, default=None),
+        9: protobuf.Field("account_delete", "RippleAccountDelete", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        fee: "int",
-        sequence: "int",
-        payment: "RipplePayment",
-        address_n: Optional[Sequence["int"]] = None,
-        flags: Optional["int"] = 0,
-        last_ledger_sequence: Optional["int"] = None,
+        fee: int,
+        sequence: int,
+        address_n: Sequence[int] | None = None,
+        flags: int | None = 0,
+        last_ledger_sequence: int | None = None,
+        payment: RipplePayment | None = None,
+        chunkify: bool | None = None,
+        payment_req: PaymentRequest | None = None,
+        account_delete: RippleAccountDelete | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.fee = fee
         self.sequence = sequence
-        self.payment = payment
         self.flags = flags
         self.last_ledger_sequence = last_ledger_sequence
+        self.payment = payment
+        self.chunkify = chunkify
+        self.payment_req = payment_req
+        self.account_delete = account_delete
 
 
 class RippleSignedTx(protobuf.MessageType):
@@ -6228,8 +7036,8 @@ class RippleSignedTx(protobuf.MessageType):
     def __init__(
         self,
         *,
-        signature: "bytes",
-        serialized_tx: "bytes",
+        signature: bytes,
+        serialized_tx: bytes,
     ) -> None:
         self.signature = signature
         self.serialized_tx = serialized_tx
@@ -6240,35 +7048,271 @@ class RipplePayment(protobuf.MessageType):
     FIELDS = {
         1: protobuf.Field("amount", "uint64", repeated=False, required=True),
         2: protobuf.Field("destination", "string", repeated=False, required=True),
-        3: protobuf.Field("destination_tag", "uint32", repeated=False, required=False),
+        3: protobuf.Field("destination_tag", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        amount: "int",
-        destination: "str",
-        destination_tag: Optional["int"] = None,
+        amount: int,
+        destination: str,
+        destination_tag: int | None = None,
     ) -> None:
         self.amount = amount
         self.destination = destination
         self.destination_tag = destination_tag
 
 
-class StellarAsset(protobuf.MessageType):
+class RippleAccountDelete(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("type", "StellarAssetType", repeated=False, required=True),
-        2: protobuf.Field("code", "string", repeated=False, required=False),
-        3: protobuf.Field("issuer", "string", repeated=False, required=False),
+        1: protobuf.Field("destination", "string", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        type: "StellarAssetType",
-        code: Optional["str"] = None,
-        issuer: Optional["str"] = None,
+        destination: str,
+    ) -> None:
+        self.destination = destination
+
+
+class SolanaGetPublicKey(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 900
+    FIELDS = {
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        address_n: Sequence[int] | None = None,
+        show_display: bool | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.show_display = show_display
+
+
+class SolanaPublicKey(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 901
+    FIELDS = {
+        1: protobuf.Field("public_key", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        public_key: bytes,
+    ) -> None:
+        self.public_key = public_key
+
+
+class SolanaGetAddress(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 902
+    FIELDS = {
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        address_n: Sequence[int] | None = None,
+        show_display: bool | None = None,
+        chunkify: bool | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.show_display = show_display
+        self.chunkify = chunkify
+
+
+class SolanaAddress(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 903
+    FIELDS = {
+        1: protobuf.Field("address", "string", repeated=False, required=True),
+        2: protobuf.Field("mac", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        address: str,
+        mac: bytes | None = None,
+    ) -> None:
+        self.address = address
+        self.mac = mac
+
+
+class SolanaTxTokenAccountInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("base_address", "string", repeated=False, required=True),
+        2: protobuf.Field("token_program", "string", repeated=False, required=True),
+        3: protobuf.Field("token_mint", "string", repeated=False, required=True),
+        4: protobuf.Field("token_account", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        base_address: str,
+        token_program: str,
+        token_mint: str,
+        token_account: str,
+    ) -> None:
+        self.base_address = base_address
+        self.token_program = token_program
+        self.token_mint = token_mint
+        self.token_account = token_account
+
+
+class SolanaTxAdditionalInfo(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("token_accounts_infos", "SolanaTxTokenAccountInfo", repeated=True, required=False, default=None),
+        2: protobuf.Field("encoded_token", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        token_accounts_infos: Sequence[SolanaTxTokenAccountInfo] | None = None,
+        encoded_token: bytes | None = None,
+    ) -> None:
+        self.token_accounts_infos: Sequence[SolanaTxTokenAccountInfo] = token_accounts_infos if token_accounts_infos is not None else []
+        self.encoded_token = encoded_token
+
+
+class SolanaSignTx(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 904
+    FIELDS = {
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("serialized_tx", "bytes", repeated=False, required=True),
+        3: protobuf.Field("additional_info", "SolanaTxAdditionalInfo", repeated=False, required=False, default=None),
+        4: protobuf.Field("payment_req", "PaymentRequest", repeated=False, required=False, default=None),
+        5: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        serialized_tx: bytes,
+        address_n: Sequence[int] | None = None,
+        additional_info: SolanaTxAdditionalInfo | None = None,
+        payment_req: PaymentRequest | None = None,
+        chunkify: bool | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.serialized_tx = serialized_tx
+        self.additional_info = additional_info
+        self.payment_req = payment_req
+        self.chunkify = chunkify
+
+
+class SolanaTxSignature(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 905
+    FIELDS = {
+        1: protobuf.Field("signature", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        signature: bytes,
+    ) -> None:
+        self.signature = signature
+
+
+class SolanaOffchainMessageV1(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("message", "string", repeated=False, required=True),
+        2: protobuf.Field("signers", "bytes", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        message: str,
+        signers: Sequence[bytes] | None = None,
+    ) -> None:
+        self.signers: Sequence[bytes] = signers if signers is not None else []
+        self.message = message
+
+
+class SolanaSignMessage(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 906
+    FIELDS = {
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        3: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
+        4: protobuf.Field("message", "SolanaOffchainMessageV1", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        message: SolanaOffchainMessageV1,
+        address_n: Sequence[int] | None = None,
+        chunkify: bool | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.message = message
+        self.chunkify = chunkify
+
+
+class SolanaMessageSignature(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 907
+    FIELDS = {
+        1: protobuf.Field("signature", "bytes", repeated=False, required=True),
+        2: protobuf.Field("signed_data", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        signature: bytes,
+        signed_data: bytes | None = None,
+    ) -> None:
+        self.signature = signature
+        self.signed_data = signed_data
+
+
+class SolanaVerifyMessage(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 908
+    FIELDS = {
+        2: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("message", "SolanaOffchainMessageV1", repeated=False, required=True),
+        4: protobuf.Field("signatures", "bytes", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        message: SolanaOffchainMessageV1,
+        signatures: Sequence[bytes] | None = None,
+        chunkify: bool | None = None,
+    ) -> None:
+        self.signatures: Sequence[bytes] = signatures if signatures is not None else []
+        self.message = message
+        self.chunkify = chunkify
+
+
+class StellarAsset(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("type", "StellarAssetType", repeated=False, required=True),
+        2: protobuf.Field("code", "string", repeated=False, required=False, default=None),
+        3: protobuf.Field("issuer", "string", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        type: StellarAssetType,
+        code: str | None = None,
+        issuer: str | None = None,
     ) -> None:
         self.type = type
         self.code = code
@@ -6278,38 +7322,44 @@ class StellarAsset(protobuf.MessageType):
 class StellarGetAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 207
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        show_display: Optional["bool"] = None,
+        address_n: Sequence[int] | None = None,
+        show_display: bool | None = None,
+        chunkify: bool | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.show_display = show_display
+        self.chunkify = chunkify
 
 
 class StellarAddress(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 208
     FIELDS = {
         1: protobuf.Field("address", "string", repeated=False, required=True),
+        2: protobuf.Field("mac", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address: "str",
+        address: str,
+        mac: bytes | None = None,
     ) -> None:
         self.address = address
+        self.mac = mac
 
 
 class StellarSignTx(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 202
     FIELDS = {
-        2: protobuf.Field("address_n", "uint32", repeated=True, required=False),
+        2: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
         3: protobuf.Field("network_passphrase", "string", repeated=False, required=True),
         4: protobuf.Field("source_account", "string", repeated=False, required=True),
         5: protobuf.Field("fee", "uint32", repeated=False, required=True),
@@ -6317,29 +7367,31 @@ class StellarSignTx(protobuf.MessageType):
         8: protobuf.Field("timebounds_start", "uint32", repeated=False, required=True),
         9: protobuf.Field("timebounds_end", "uint32", repeated=False, required=True),
         10: protobuf.Field("memo_type", "StellarMemoType", repeated=False, required=True),
-        11: protobuf.Field("memo_text", "string", repeated=False, required=False),
-        12: protobuf.Field("memo_id", "uint64", repeated=False, required=False),
-        13: protobuf.Field("memo_hash", "bytes", repeated=False, required=False),
+        11: protobuf.Field("memo_text", "string", repeated=False, required=False, default=None),
+        12: protobuf.Field("memo_id", "uint64", repeated=False, required=False, default=None),
+        13: protobuf.Field("memo_hash", "bytes", repeated=False, required=False, default=None),
         14: protobuf.Field("num_operations", "uint32", repeated=False, required=True),
+        15: protobuf.Field("payment_req", "PaymentRequest", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        network_passphrase: "str",
-        source_account: "str",
-        fee: "int",
-        sequence_number: "int",
-        timebounds_start: "int",
-        timebounds_end: "int",
-        memo_type: "StellarMemoType",
-        num_operations: "int",
-        address_n: Optional[Sequence["int"]] = None,
-        memo_text: Optional["str"] = None,
-        memo_id: Optional["int"] = None,
-        memo_hash: Optional["bytes"] = None,
+        network_passphrase: str,
+        source_account: str,
+        fee: int,
+        sequence_number: int,
+        timebounds_start: int,
+        timebounds_end: int,
+        memo_type: StellarMemoType,
+        num_operations: int,
+        address_n: Sequence[int] | None = None,
+        memo_text: str | None = None,
+        memo_id: int | None = None,
+        memo_hash: bytes | None = None,
+        payment_req: PaymentRequest | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
         self.network_passphrase = network_passphrase
         self.source_account = source_account
         self.fee = fee
@@ -6351,6 +7403,7 @@ class StellarSignTx(protobuf.MessageType):
         self.memo_text = memo_text
         self.memo_id = memo_id
         self.memo_hash = memo_hash
+        self.payment_req = payment_req
 
 
 class StellarTxOpRequest(protobuf.MessageType):
@@ -6360,7 +7413,7 @@ class StellarTxOpRequest(protobuf.MessageType):
 class StellarPaymentOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 211
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("destination_account", "string", repeated=False, required=True),
         3: protobuf.Field("asset", "StellarAsset", repeated=False, required=True),
         4: protobuf.Field("amount", "sint64", repeated=False, required=True),
@@ -6369,10 +7422,10 @@ class StellarPaymentOp(protobuf.MessageType):
     def __init__(
         self,
         *,
-        destination_account: "str",
-        asset: "StellarAsset",
-        amount: "int",
-        source_account: Optional["str"] = None,
+        destination_account: str,
+        asset: StellarAsset,
+        amount: int,
+        source_account: str | None = None,
     ) -> None:
         self.destination_account = destination_account
         self.asset = asset
@@ -6383,7 +7436,7 @@ class StellarPaymentOp(protobuf.MessageType):
 class StellarCreateAccountOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 210
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("new_account", "string", repeated=False, required=True),
         3: protobuf.Field("starting_balance", "sint64", repeated=False, required=True),
     }
@@ -6391,9 +7444,9 @@ class StellarCreateAccountOp(protobuf.MessageType):
     def __init__(
         self,
         *,
-        new_account: "str",
-        starting_balance: "int",
-        source_account: Optional["str"] = None,
+        new_account: str,
+        starting_balance: int,
+        source_account: str | None = None,
     ) -> None:
         self.new_account = new_account
         self.starting_balance = starting_balance
@@ -6403,27 +7456,27 @@ class StellarCreateAccountOp(protobuf.MessageType):
 class StellarPathPaymentStrictReceiveOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 212
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("send_asset", "StellarAsset", repeated=False, required=True),
         3: protobuf.Field("send_max", "sint64", repeated=False, required=True),
         4: protobuf.Field("destination_account", "string", repeated=False, required=True),
         5: protobuf.Field("destination_asset", "StellarAsset", repeated=False, required=True),
         6: protobuf.Field("destination_amount", "sint64", repeated=False, required=True),
-        7: protobuf.Field("paths", "StellarAsset", repeated=True, required=False),
+        7: protobuf.Field("paths", "StellarAsset", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        send_asset: "StellarAsset",
-        send_max: "int",
-        destination_account: "str",
-        destination_asset: "StellarAsset",
-        destination_amount: "int",
-        paths: Optional[Sequence["StellarAsset"]] = None,
-        source_account: Optional["str"] = None,
+        send_asset: StellarAsset,
+        send_max: int,
+        destination_account: str,
+        destination_asset: StellarAsset,
+        destination_amount: int,
+        paths: Sequence[StellarAsset] | None = None,
+        source_account: str | None = None,
     ) -> None:
-        self.paths: Sequence["StellarAsset"] = paths if paths is not None else []
+        self.paths: Sequence[StellarAsset] = paths if paths is not None else []
         self.send_asset = send_asset
         self.send_max = send_max
         self.destination_account = destination_account
@@ -6435,27 +7488,27 @@ class StellarPathPaymentStrictReceiveOp(protobuf.MessageType):
 class StellarPathPaymentStrictSendOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 223
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("send_asset", "StellarAsset", repeated=False, required=True),
         3: protobuf.Field("send_amount", "sint64", repeated=False, required=True),
         4: protobuf.Field("destination_account", "string", repeated=False, required=True),
         5: protobuf.Field("destination_asset", "StellarAsset", repeated=False, required=True),
         6: protobuf.Field("destination_min", "sint64", repeated=False, required=True),
-        7: protobuf.Field("paths", "StellarAsset", repeated=True, required=False),
+        7: protobuf.Field("paths", "StellarAsset", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        send_asset: "StellarAsset",
-        send_amount: "int",
-        destination_account: "str",
-        destination_asset: "StellarAsset",
-        destination_min: "int",
-        paths: Optional[Sequence["StellarAsset"]] = None,
-        source_account: Optional["str"] = None,
+        send_asset: StellarAsset,
+        send_amount: int,
+        destination_account: str,
+        destination_asset: StellarAsset,
+        destination_min: int,
+        paths: Sequence[StellarAsset] | None = None,
+        source_account: str | None = None,
     ) -> None:
-        self.paths: Sequence["StellarAsset"] = paths if paths is not None else []
+        self.paths: Sequence[StellarAsset] = paths if paths is not None else []
         self.send_asset = send_asset
         self.send_amount = send_amount
         self.destination_account = destination_account
@@ -6467,7 +7520,7 @@ class StellarPathPaymentStrictSendOp(protobuf.MessageType):
 class StellarManageSellOfferOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 213
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("selling_asset", "StellarAsset", repeated=False, required=True),
         3: protobuf.Field("buying_asset", "StellarAsset", repeated=False, required=True),
         4: protobuf.Field("amount", "sint64", repeated=False, required=True),
@@ -6479,13 +7532,13 @@ class StellarManageSellOfferOp(protobuf.MessageType):
     def __init__(
         self,
         *,
-        selling_asset: "StellarAsset",
-        buying_asset: "StellarAsset",
-        amount: "int",
-        price_n: "int",
-        price_d: "int",
-        offer_id: "int",
-        source_account: Optional["str"] = None,
+        selling_asset: StellarAsset,
+        buying_asset: StellarAsset,
+        amount: int,
+        price_n: int,
+        price_d: int,
+        offer_id: int,
+        source_account: str | None = None,
     ) -> None:
         self.selling_asset = selling_asset
         self.buying_asset = buying_asset
@@ -6499,7 +7552,7 @@ class StellarManageSellOfferOp(protobuf.MessageType):
 class StellarManageBuyOfferOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 222
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("selling_asset", "StellarAsset", repeated=False, required=True),
         3: protobuf.Field("buying_asset", "StellarAsset", repeated=False, required=True),
         4: protobuf.Field("amount", "sint64", repeated=False, required=True),
@@ -6511,13 +7564,13 @@ class StellarManageBuyOfferOp(protobuf.MessageType):
     def __init__(
         self,
         *,
-        selling_asset: "StellarAsset",
-        buying_asset: "StellarAsset",
-        amount: "int",
-        price_n: "int",
-        price_d: "int",
-        offer_id: "int",
-        source_account: Optional["str"] = None,
+        selling_asset: StellarAsset,
+        buying_asset: StellarAsset,
+        amount: int,
+        price_n: int,
+        price_d: int,
+        offer_id: int,
+        source_account: str | None = None,
     ) -> None:
         self.selling_asset = selling_asset
         self.buying_asset = buying_asset
@@ -6531,7 +7584,7 @@ class StellarManageBuyOfferOp(protobuf.MessageType):
 class StellarCreatePassiveSellOfferOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 214
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("selling_asset", "StellarAsset", repeated=False, required=True),
         3: protobuf.Field("buying_asset", "StellarAsset", repeated=False, required=True),
         4: protobuf.Field("amount", "sint64", repeated=False, required=True),
@@ -6542,12 +7595,12 @@ class StellarCreatePassiveSellOfferOp(protobuf.MessageType):
     def __init__(
         self,
         *,
-        selling_asset: "StellarAsset",
-        buying_asset: "StellarAsset",
-        amount: "int",
-        price_n: "int",
-        price_d: "int",
-        source_account: Optional["str"] = None,
+        selling_asset: StellarAsset,
+        buying_asset: StellarAsset,
+        amount: int,
+        price_n: int,
+        price_d: int,
+        source_account: str | None = None,
     ) -> None:
         self.selling_asset = selling_asset
         self.buying_asset = buying_asset
@@ -6560,35 +7613,35 @@ class StellarCreatePassiveSellOfferOp(protobuf.MessageType):
 class StellarSetOptionsOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 215
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
-        2: protobuf.Field("inflation_destination_account", "string", repeated=False, required=False),
-        3: protobuf.Field("clear_flags", "uint32", repeated=False, required=False),
-        4: protobuf.Field("set_flags", "uint32", repeated=False, required=False),
-        5: protobuf.Field("master_weight", "uint32", repeated=False, required=False),
-        6: protobuf.Field("low_threshold", "uint32", repeated=False, required=False),
-        7: protobuf.Field("medium_threshold", "uint32", repeated=False, required=False),
-        8: protobuf.Field("high_threshold", "uint32", repeated=False, required=False),
-        9: protobuf.Field("home_domain", "string", repeated=False, required=False),
-        10: protobuf.Field("signer_type", "StellarSignerType", repeated=False, required=False),
-        11: protobuf.Field("signer_key", "bytes", repeated=False, required=False),
-        12: protobuf.Field("signer_weight", "uint32", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
+        2: protobuf.Field("inflation_destination_account", "string", repeated=False, required=False, default=None),
+        3: protobuf.Field("clear_flags", "uint32", repeated=False, required=False, default=None),
+        4: protobuf.Field("set_flags", "uint32", repeated=False, required=False, default=None),
+        5: protobuf.Field("master_weight", "uint32", repeated=False, required=False, default=None),
+        6: protobuf.Field("low_threshold", "uint32", repeated=False, required=False, default=None),
+        7: protobuf.Field("medium_threshold", "uint32", repeated=False, required=False, default=None),
+        8: protobuf.Field("high_threshold", "uint32", repeated=False, required=False, default=None),
+        9: protobuf.Field("home_domain", "string", repeated=False, required=False, default=None),
+        10: protobuf.Field("signer_type", "StellarSignerType", repeated=False, required=False, default=None),
+        11: protobuf.Field("signer_key", "bytes", repeated=False, required=False, default=None),
+        12: protobuf.Field("signer_weight", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        source_account: Optional["str"] = None,
-        inflation_destination_account: Optional["str"] = None,
-        clear_flags: Optional["int"] = None,
-        set_flags: Optional["int"] = None,
-        master_weight: Optional["int"] = None,
-        low_threshold: Optional["int"] = None,
-        medium_threshold: Optional["int"] = None,
-        high_threshold: Optional["int"] = None,
-        home_domain: Optional["str"] = None,
-        signer_type: Optional["StellarSignerType"] = None,
-        signer_key: Optional["bytes"] = None,
-        signer_weight: Optional["int"] = None,
+        source_account: str | None = None,
+        inflation_destination_account: str | None = None,
+        clear_flags: int | None = None,
+        set_flags: int | None = None,
+        master_weight: int | None = None,
+        low_threshold: int | None = None,
+        medium_threshold: int | None = None,
+        high_threshold: int | None = None,
+        home_domain: str | None = None,
+        signer_type: StellarSignerType | None = None,
+        signer_key: bytes | None = None,
+        signer_weight: int | None = None,
     ) -> None:
         self.source_account = source_account
         self.inflation_destination_account = inflation_destination_account
@@ -6607,7 +7660,7 @@ class StellarSetOptionsOp(protobuf.MessageType):
 class StellarChangeTrustOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 216
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("asset", "StellarAsset", repeated=False, required=True),
         3: protobuf.Field("limit", "uint64", repeated=False, required=True),
     }
@@ -6615,9 +7668,9 @@ class StellarChangeTrustOp(protobuf.MessageType):
     def __init__(
         self,
         *,
-        asset: "StellarAsset",
-        limit: "int",
-        source_account: Optional["str"] = None,
+        asset: StellarAsset,
+        limit: int,
+        source_account: str | None = None,
     ) -> None:
         self.asset = asset
         self.limit = limit
@@ -6627,21 +7680,21 @@ class StellarChangeTrustOp(protobuf.MessageType):
 class StellarAllowTrustOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 217
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("trusted_account", "string", repeated=False, required=True),
         3: protobuf.Field("asset_type", "StellarAssetType", repeated=False, required=True),
-        4: protobuf.Field("asset_code", "string", repeated=False, required=False),
+        4: protobuf.Field("asset_code", "string", repeated=False, required=False, default=None),
         5: protobuf.Field("is_authorized", "bool", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        trusted_account: "str",
-        asset_type: "StellarAssetType",
-        is_authorized: "bool",
-        source_account: Optional["str"] = None,
-        asset_code: Optional["str"] = None,
+        trusted_account: str,
+        asset_type: StellarAssetType,
+        is_authorized: bool,
+        source_account: str | None = None,
+        asset_code: str | None = None,
     ) -> None:
         self.trusted_account = trusted_account
         self.asset_type = asset_type
@@ -6653,15 +7706,15 @@ class StellarAllowTrustOp(protobuf.MessageType):
 class StellarAccountMergeOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 218
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("destination_account", "string", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        destination_account: "str",
-        source_account: Optional["str"] = None,
+        destination_account: str,
+        source_account: str | None = None,
     ) -> None:
         self.destination_account = destination_account
         self.source_account = source_account
@@ -6670,17 +7723,17 @@ class StellarAccountMergeOp(protobuf.MessageType):
 class StellarManageDataOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 220
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("key", "string", repeated=False, required=True),
-        3: protobuf.Field("value", "bytes", repeated=False, required=False),
+        3: protobuf.Field("value", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        key: "str",
-        source_account: Optional["str"] = None,
-        value: Optional["bytes"] = None,
+        key: str,
+        source_account: str | None = None,
+        value: bytes | None = None,
     ) -> None:
         self.key = key
         self.source_account = source_account
@@ -6690,17 +7743,34 @@ class StellarManageDataOp(protobuf.MessageType):
 class StellarBumpSequenceOp(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 221
     FIELDS = {
-        1: protobuf.Field("source_account", "string", repeated=False, required=False),
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
         2: protobuf.Field("bump_to", "uint64", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        bump_to: "int",
-        source_account: Optional["str"] = None,
+        bump_to: int,
+        source_account: str | None = None,
     ) -> None:
         self.bump_to = bump_to
+        self.source_account = source_account
+
+
+class StellarClaimClaimableBalanceOp(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 225
+    FIELDS = {
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
+        2: protobuf.Field("balance_id", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        balance_id: bytes,
+        source_account: str | None = None,
+    ) -> None:
+        self.balance_id = balance_id
         self.source_account = source_account
 
 
@@ -6714,381 +7784,1292 @@ class StellarSignedTx(protobuf.MessageType):
     def __init__(
         self,
         *,
-        public_key: "bytes",
-        signature: "bytes",
+        public_key: bytes,
+        signature: bytes,
     ) -> None:
         self.public_key = public_key
         self.signature = signature
 
 
-class TezosGetAddress(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 150
+class StellarSCVal(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
+        1: protobuf.Field("type", "StellarSCValType", repeated=False, required=True),
+        2: protobuf.Field("b", "bool", repeated=False, required=False, default=None),
+        4: protobuf.Field("u32", "uint32", repeated=False, required=False, default=None),
+        5: protobuf.Field("i32", "sint32", repeated=False, required=False, default=None),
+        6: protobuf.Field("u64", "uint64", repeated=False, required=False, default=None),
+        7: protobuf.Field("i64", "sint64", repeated=False, required=False, default=None),
+        8: protobuf.Field("timepoint", "uint64", repeated=False, required=False, default=None),
+        9: protobuf.Field("duration", "uint64", repeated=False, required=False, default=None),
+        10: protobuf.Field("u128", "StellarUInt128Parts", repeated=False, required=False, default=None),
+        11: protobuf.Field("i128", "StellarInt128Parts", repeated=False, required=False, default=None),
+        12: protobuf.Field("u256", "StellarUInt256Parts", repeated=False, required=False, default=None),
+        13: protobuf.Field("i256", "StellarInt256Parts", repeated=False, required=False, default=None),
+        14: protobuf.Field("bytes", "bytes", repeated=False, required=False, default=None),
+        15: protobuf.Field("string", "bytes", repeated=False, required=False, default=None),
+        16: protobuf.Field("symbol", "string", repeated=False, required=False, default=None),
+        17: protobuf.Field("vec", "StellarSCVal", repeated=True, required=False, default=None),
+        18: protobuf.Field("map", "StellarSCValMapEntry", repeated=True, required=False, default=None),
+        19: protobuf.Field("address", "string", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        address_n: Optional[Sequence["int"]] = None,
-        show_display: Optional["bool"] = None,
+        type: StellarSCValType,
+        vec: Sequence[StellarSCVal] | None = None,
+        map: Sequence[StellarSCValMapEntry] | None = None,
+        b: bool | None = None,
+        u32: int | None = None,
+        i32: int | None = None,
+        u64: int | None = None,
+        i64: int | None = None,
+        timepoint: int | None = None,
+        duration: int | None = None,
+        u128: StellarUInt128Parts | None = None,
+        i128: StellarInt128Parts | None = None,
+        u256: StellarUInt256Parts | None = None,
+        i256: StellarInt256Parts | None = None,
+        bytes: bytes | None = None,
+        string: bytes | None = None,
+        symbol: str | None = None,
+        address: str | None = None,
     ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.show_display = show_display
-
-
-class TezosAddress(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 151
-    FIELDS = {
-        1: protobuf.Field("address", "string", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        address: "str",
-    ) -> None:
+        self.vec: Sequence[StellarSCVal] = vec if vec is not None else []
+        self.map: Sequence[StellarSCValMapEntry] = map if map is not None else []
+        self.type = type
+        self.b = b
+        self.u32 = u32
+        self.i32 = i32
+        self.u64 = u64
+        self.i64 = i64
+        self.timepoint = timepoint
+        self.duration = duration
+        self.u128 = u128
+        self.i128 = i128
+        self.u256 = u256
+        self.i256 = i256
+        self.bytes = bytes
+        self.string = string
+        self.symbol = symbol
         self.address = address
 
 
-class TezosGetPublicKey(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 154
-    FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("show_display", "bool", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        address_n: Optional[Sequence["int"]] = None,
-        show_display: Optional["bool"] = None,
-    ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.show_display = show_display
-
-
-class TezosPublicKey(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 155
-    FIELDS = {
-        1: protobuf.Field("public_key", "string", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        public_key: "str",
-    ) -> None:
-        self.public_key = public_key
-
-
-class TezosSignTx(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 152
-    FIELDS = {
-        1: protobuf.Field("address_n", "uint32", repeated=True, required=False),
-        2: protobuf.Field("branch", "bytes", repeated=False, required=True),
-        3: protobuf.Field("reveal", "TezosRevealOp", repeated=False, required=False),
-        4: protobuf.Field("transaction", "TezosTransactionOp", repeated=False, required=False),
-        5: protobuf.Field("origination", "TezosOriginationOp", repeated=False, required=False),
-        6: protobuf.Field("delegation", "TezosDelegationOp", repeated=False, required=False),
-        7: protobuf.Field("proposal", "TezosProposalOp", repeated=False, required=False),
-        8: protobuf.Field("ballot", "TezosBallotOp", repeated=False, required=False),
-    }
-
-    def __init__(
-        self,
-        *,
-        branch: "bytes",
-        address_n: Optional[Sequence["int"]] = None,
-        reveal: Optional["TezosRevealOp"] = None,
-        transaction: Optional["TezosTransactionOp"] = None,
-        origination: Optional["TezosOriginationOp"] = None,
-        delegation: Optional["TezosDelegationOp"] = None,
-        proposal: Optional["TezosProposalOp"] = None,
-        ballot: Optional["TezosBallotOp"] = None,
-    ) -> None:
-        self.address_n: Sequence["int"] = address_n if address_n is not None else []
-        self.branch = branch
-        self.reveal = reveal
-        self.transaction = transaction
-        self.origination = origination
-        self.delegation = delegation
-        self.proposal = proposal
-        self.ballot = ballot
-
-
-class TezosSignedTx(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = 153
-    FIELDS = {
-        1: protobuf.Field("signature", "string", repeated=False, required=True),
-        2: protobuf.Field("sig_op_contents", "bytes", repeated=False, required=True),
-        3: protobuf.Field("operation_hash", "string", repeated=False, required=True),
-    }
-
-    def __init__(
-        self,
-        *,
-        signature: "str",
-        sig_op_contents: "bytes",
-        operation_hash: "str",
-    ) -> None:
-        self.signature = signature
-        self.sig_op_contents = sig_op_contents
-        self.operation_hash = operation_hash
-
-
-class TezosContractID(protobuf.MessageType):
+class StellarInvokeContractArgs(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("tag", "TezosContractType", repeated=False, required=True),
-        2: protobuf.Field("hash", "bytes", repeated=False, required=True),
+        1: protobuf.Field("contract_address", "string", repeated=False, required=True),
+        2: protobuf.Field("function_name", "string", repeated=False, required=True),
+        3: protobuf.Field("args", "StellarSCVal", repeated=True, required=False, default=None),
+        4: protobuf.Field("asset_hint", "StellarAsset", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        tag: "TezosContractType",
-        hash: "bytes",
+        contract_address: str,
+        function_name: str,
+        args: Sequence[StellarSCVal] | None = None,
+        asset_hint: StellarAsset | None = None,
+    ) -> None:
+        self.args: Sequence[StellarSCVal] = args if args is not None else []
+        self.contract_address = contract_address
+        self.function_name = function_name
+        self.asset_hint = asset_hint
+
+
+class StellarContractIDPreimage(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("type", "StellarContractIDPreimageType", repeated=False, required=True),
+        2: protobuf.Field("from_address", "StellarContractIDPreimageFromAddress", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        type: StellarContractIDPreimageType,
+        from_address: StellarContractIDPreimageFromAddress | None = None,
+    ) -> None:
+        self.type = type
+        self.from_address = from_address
+
+
+class StellarContractExecutable(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("type", "StellarContractExecutableType", repeated=False, required=True),
+        2: protobuf.Field("wasm_hash", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        type: StellarContractExecutableType,
+        wasm_hash: bytes | None = None,
+    ) -> None:
+        self.type = type
+        self.wasm_hash = wasm_hash
+
+
+class StellarCreateContractArgsV2(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("contract_id_preimage", "StellarContractIDPreimage", repeated=False, required=True),
+        2: protobuf.Field("executable", "StellarContractExecutable", repeated=False, required=True),
+        3: protobuf.Field("constructor_args", "StellarSCVal", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        contract_id_preimage: StellarContractIDPreimage,
+        executable: StellarContractExecutable,
+        constructor_args: Sequence[StellarSCVal] | None = None,
+    ) -> None:
+        self.constructor_args: Sequence[StellarSCVal] = constructor_args if constructor_args is not None else []
+        self.contract_id_preimage = contract_id_preimage
+        self.executable = executable
+
+
+class StellarSorobanAuthorizedFunction(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("type", "StellarSorobanAuthorizedFunctionType", repeated=False, required=True),
+        2: protobuf.Field("contract_fn", "StellarInvokeContractArgs", repeated=False, required=False, default=None),
+        3: protobuf.Field("create_contract_v2_host_fn", "StellarCreateContractArgsV2", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        type: StellarSorobanAuthorizedFunctionType,
+        contract_fn: StellarInvokeContractArgs | None = None,
+        create_contract_v2_host_fn: StellarCreateContractArgsV2 | None = None,
+    ) -> None:
+        self.type = type
+        self.contract_fn = contract_fn
+        self.create_contract_v2_host_fn = create_contract_v2_host_fn
+
+
+class StellarSorobanAuthorizedInvocation(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("function", "StellarSorobanAuthorizedFunction", repeated=False, required=True),
+        2: protobuf.Field("sub_invocations", "StellarSorobanAuthorizedInvocation", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        function: StellarSorobanAuthorizedFunction,
+        sub_invocations: Sequence[StellarSorobanAuthorizedInvocation] | None = None,
+    ) -> None:
+        self.sub_invocations: Sequence[StellarSorobanAuthorizedInvocation] = sub_invocations if sub_invocations is not None else []
+        self.function = function
+
+
+class StellarHostFunction(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("type", "StellarHostFunctionType", repeated=False, required=True),
+        2: protobuf.Field("invoke_contract", "StellarInvokeContractArgs", repeated=False, required=False, default=None),
+        3: protobuf.Field("create_contract_v2", "StellarCreateContractArgsV2", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        type: StellarHostFunctionType,
+        invoke_contract: StellarInvokeContractArgs | None = None,
+        create_contract_v2: StellarCreateContractArgsV2 | None = None,
+    ) -> None:
+        self.type = type
+        self.invoke_contract = invoke_contract
+        self.create_contract_v2 = create_contract_v2
+
+
+class StellarSorobanAddressCredentials(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("address", "string", repeated=False, required=True),
+        2: protobuf.Field("nonce", "sint64", repeated=False, required=True),
+        3: protobuf.Field("signature_expiration_ledger", "uint32", repeated=False, required=True),
+        4: protobuf.Field("signature", "StellarSCVal", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        address: str,
+        nonce: int,
+        signature_expiration_ledger: int,
+        signature: StellarSCVal,
+    ) -> None:
+        self.address = address
+        self.nonce = nonce
+        self.signature_expiration_ledger = signature_expiration_ledger
+        self.signature = signature
+
+
+class StellarSorobanDelegateSignature(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("address", "string", repeated=False, required=True),
+        2: protobuf.Field("signature", "StellarSCVal", repeated=False, required=True),
+        3: protobuf.Field("nested_delegates", "StellarSorobanDelegateSignature", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        address: str,
+        signature: StellarSCVal,
+        nested_delegates: Sequence[StellarSorobanDelegateSignature] | None = None,
+    ) -> None:
+        self.nested_delegates: Sequence[StellarSorobanDelegateSignature] = nested_delegates if nested_delegates is not None else []
+        self.address = address
+        self.signature = signature
+
+
+class StellarSorobanAddressCredentialsWithDelegates(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("address_credentials", "StellarSorobanAddressCredentials", repeated=False, required=True),
+        2: protobuf.Field("delegates", "StellarSorobanDelegateSignature", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        address_credentials: StellarSorobanAddressCredentials,
+        delegates: Sequence[StellarSorobanDelegateSignature] | None = None,
+    ) -> None:
+        self.delegates: Sequence[StellarSorobanDelegateSignature] = delegates if delegates is not None else []
+        self.address_credentials = address_credentials
+
+
+class StellarSorobanCredentials(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("type", "StellarSorobanCredentialsType", repeated=False, required=True),
+        2: protobuf.Field("address_v2", "StellarSorobanAddressCredentials", repeated=False, required=False, default=None),
+        3: protobuf.Field("address_with_delegates", "StellarSorobanAddressCredentialsWithDelegates", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        type: StellarSorobanCredentialsType,
+        address_v2: StellarSorobanAddressCredentials | None = None,
+        address_with_delegates: StellarSorobanAddressCredentialsWithDelegates | None = None,
+    ) -> None:
+        self.type = type
+        self.address_v2 = address_v2
+        self.address_with_delegates = address_with_delegates
+
+
+class StellarSorobanAuthorizationEntry(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("credentials", "StellarSorobanCredentials", repeated=False, required=True),
+        2: protobuf.Field("root_invocation", "StellarSorobanAuthorizedInvocation", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        credentials: StellarSorobanCredentials,
+        root_invocation: StellarSorobanAuthorizedInvocation,
+    ) -> None:
+        self.credentials = credentials
+        self.root_invocation = root_invocation
+
+
+class StellarInvokeHostFunctionOp(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 235
+    FIELDS = {
+        1: protobuf.Field("source_account", "string", repeated=False, required=False, default=None),
+        2: protobuf.Field("function", "StellarHostFunction", repeated=False, required=True),
+        3: protobuf.Field("auth", "StellarSorobanAuthorizationEntry", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        function: StellarHostFunction,
+        auth: Sequence[StellarSorobanAuthorizationEntry] | None = None,
+        source_account: str | None = None,
+    ) -> None:
+        self.auth: Sequence[StellarSorobanAuthorizationEntry] = auth if auth is not None else []
+        self.function = function
+        self.source_account = source_account
+
+
+class StellarSignSorobanAuthorization(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 240
+    FIELDS = {
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("network_passphrase", "string", repeated=False, required=True),
+        3: protobuf.Field("envelope_type", "StellarSorobanAuthorizationEnvelopeType", repeated=False, required=True),
+        4: protobuf.Field("soroban_authorization_with_address", "StellarSorobanAuthorizationWithAddress", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        network_passphrase: str,
+        envelope_type: StellarSorobanAuthorizationEnvelopeType,
+        address_n: Sequence[int] | None = None,
+        soroban_authorization_with_address: StellarSorobanAuthorizationWithAddress | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.network_passphrase = network_passphrase
+        self.envelope_type = envelope_type
+        self.soroban_authorization_with_address = soroban_authorization_with_address
+
+
+class StellarSorobanAuthorizationSignature(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 241
+    FIELDS = {
+        1: protobuf.Field("public_key", "bytes", repeated=False, required=True),
+        2: protobuf.Field("signature", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        public_key: bytes,
+        signature: bytes,
+    ) -> None:
+        self.public_key = public_key
+        self.signature = signature
+
+
+class StellarTxExtRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 238
+
+
+class StellarTxExt(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 239
+    FIELDS = {
+        1: protobuf.Field("v", "sint32", repeated=False, required=True),
+        2: protobuf.Field("soroban_data", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        v: int,
+        soroban_data: bytes | None = None,
+    ) -> None:
+        self.v = v
+        self.soroban_data = soroban_data
+
+
+class StellarUInt128Parts(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("hi", "uint64", repeated=False, required=True),
+        2: protobuf.Field("lo", "uint64", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        hi: int,
+        lo: int,
+    ) -> None:
+        self.hi = hi
+        self.lo = lo
+
+
+class StellarInt128Parts(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("hi", "sint64", repeated=False, required=True),
+        2: protobuf.Field("lo", "uint64", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        hi: int,
+        lo: int,
+    ) -> None:
+        self.hi = hi
+        self.lo = lo
+
+
+class StellarUInt256Parts(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("hi_hi", "uint64", repeated=False, required=True),
+        2: protobuf.Field("hi_lo", "uint64", repeated=False, required=True),
+        3: protobuf.Field("lo_hi", "uint64", repeated=False, required=True),
+        4: protobuf.Field("lo_lo", "uint64", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        hi_hi: int,
+        hi_lo: int,
+        lo_hi: int,
+        lo_lo: int,
+    ) -> None:
+        self.hi_hi = hi_hi
+        self.hi_lo = hi_lo
+        self.lo_hi = lo_hi
+        self.lo_lo = lo_lo
+
+
+class StellarInt256Parts(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("hi_hi", "sint64", repeated=False, required=True),
+        2: protobuf.Field("hi_lo", "uint64", repeated=False, required=True),
+        3: protobuf.Field("lo_hi", "uint64", repeated=False, required=True),
+        4: protobuf.Field("lo_lo", "uint64", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        hi_hi: int,
+        hi_lo: int,
+        lo_hi: int,
+        lo_lo: int,
+    ) -> None:
+        self.hi_hi = hi_hi
+        self.hi_lo = hi_lo
+        self.lo_hi = lo_hi
+        self.lo_lo = lo_lo
+
+
+class StellarSCValMapEntry(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("key", "StellarSCVal", repeated=False, required=True),
+        2: protobuf.Field("value", "StellarSCVal", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        key: StellarSCVal,
+        value: StellarSCVal,
+    ) -> None:
+        self.key = key
+        self.value = value
+
+
+class StellarContractIDPreimageFromAddress(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("address", "string", repeated=False, required=True),
+        2: protobuf.Field("salt", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        address: str,
+        salt: bytes,
+    ) -> None:
+        self.address = address
+        self.salt = salt
+
+
+class StellarSorobanAuthorizationWithAddress(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("nonce", "sint64", repeated=False, required=True),
+        2: protobuf.Field("signature_expiration_ledger", "uint32", repeated=False, required=True),
+        3: protobuf.Field("address", "string", repeated=False, required=True),
+        4: protobuf.Field("invocation", "StellarSorobanAuthorizedInvocation", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        nonce: int,
+        signature_expiration_ledger: int,
+        address: str,
+        invocation: StellarSorobanAuthorizedInvocation,
+    ) -> None:
+        self.nonce = nonce
+        self.signature_expiration_ledger = signature_expiration_ledger
+        self.address = address
+        self.invocation = invocation
+
+
+class TelemetryGet(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1100
+
+
+class Telemetry(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1101
+    FIELDS = {
+        1: protobuf.Field("min_temp_c", "sint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("max_temp_c", "sint32", repeated=False, required=False, default=None),
+        3: protobuf.Field("battery_errors", "uint32", repeated=False, required=False, default=None),
+        4: protobuf.Field("battery_cycles", "uint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        min_temp_c: int | None = None,
+        max_temp_c: int | None = None,
+        battery_errors: int | None = None,
+        battery_cycles: int | None = None,
+    ) -> None:
+        self.min_temp_c = min_temp_c
+        self.max_temp_c = max_temp_c
+        self.battery_errors = battery_errors
+        self.battery_cycles = battery_cycles
+
+
+class ThpDeviceProperties(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("internal_model", "string", repeated=False, required=True),
+        2: protobuf.Field("model_variant", "uint32", repeated=False, required=False, default=0),
+        3: protobuf.Field("protocol_version_major", "uint32", repeated=False, required=True),
+        4: protobuf.Field("protocol_version_minor", "uint32", repeated=False, required=True),
+        5: protobuf.Field("pairing_methods", "ThpPairingMethod", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        internal_model: str,
+        protocol_version_major: int,
+        protocol_version_minor: int,
+        pairing_methods: Sequence[ThpPairingMethod] | None = None,
+        model_variant: int | None = 0,
+    ) -> None:
+        self.pairing_methods: Sequence[ThpPairingMethod] = pairing_methods if pairing_methods is not None else []
+        self.internal_model = internal_model
+        self.protocol_version_major = protocol_version_major
+        self.protocol_version_minor = protocol_version_minor
+        self.model_variant = model_variant
+
+
+class ThpHandshakeCompletionReqNoisePayload(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("host_pairing_credential", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        host_pairing_credential: bytes | None = None,
+    ) -> None:
+        self.host_pairing_credential = host_pairing_credential
+
+
+class ThpCreateNewSession(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1000
+    FIELDS = {
+        1: protobuf.Field("passphrase", "string", repeated=False, required=False, default=None),
+        2: protobuf.Field("on_device", "bool", repeated=False, required=False, default=False),
+        3: protobuf.Field("derive_cardano", "bool", repeated=False, required=False, default=False),
+    }
+
+    def __init__(
+        self,
+        *,
+        passphrase: str | None = None,
+        on_device: bool | None = False,
+        derive_cardano: bool | None = False,
+    ) -> None:
+        self.passphrase = passphrase
+        self.on_device = on_device
+        self.derive_cardano = derive_cardano
+
+
+class ThpPairingRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1008
+    FIELDS = {
+        1: protobuf.Field("host_name", "string", repeated=False, required=True),
+        2: protobuf.Field("app_name", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        host_name: str,
+        app_name: str,
+    ) -> None:
+        self.host_name = host_name
+        self.app_name = app_name
+
+
+class ThpPairingRequestApproved(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1009
+
+
+class ThpSelectMethod(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1010
+    FIELDS = {
+        1: protobuf.Field("selected_pairing_method", "ThpPairingMethod", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        selected_pairing_method: ThpPairingMethod,
+    ) -> None:
+        self.selected_pairing_method = selected_pairing_method
+
+
+class ThpPairingPreparationsFinished(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1011
+
+
+class ThpCodeEntryCommitment(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1024
+    FIELDS = {
+        1: protobuf.Field("commitment", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        commitment: bytes,
+    ) -> None:
+        self.commitment = commitment
+
+
+class ThpCodeEntryChallenge(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1025
+    FIELDS = {
+        1: protobuf.Field("challenge", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        challenge: bytes,
+    ) -> None:
+        self.challenge = challenge
+
+
+class ThpCodeEntryCpaceTrezor(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1026
+    FIELDS = {
+        1: protobuf.Field("cpace_trezor_public_key", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        cpace_trezor_public_key: bytes,
+    ) -> None:
+        self.cpace_trezor_public_key = cpace_trezor_public_key
+
+
+class ThpCodeEntryCpaceHostTag(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1027
+    FIELDS = {
+        1: protobuf.Field("cpace_host_public_key", "bytes", repeated=False, required=True),
+        2: protobuf.Field("tag", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        cpace_host_public_key: bytes,
+        tag: bytes,
+    ) -> None:
+        self.cpace_host_public_key = cpace_host_public_key
+        self.tag = tag
+
+
+class ThpCodeEntrySecret(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1028
+    FIELDS = {
+        1: protobuf.Field("secret", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        secret: bytes,
+    ) -> None:
+        self.secret = secret
+
+
+class ThpQrCodeTag(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1032
+    FIELDS = {
+        1: protobuf.Field("tag", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        tag: bytes,
     ) -> None:
         self.tag = tag
-        self.hash = hash
 
 
-class TezosRevealOp(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
+class ThpQrCodeSecret(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1033
     FIELDS = {
-        7: protobuf.Field("source", "bytes", repeated=False, required=True),
-        2: protobuf.Field("fee", "uint64", repeated=False, required=True),
-        3: protobuf.Field("counter", "uint64", repeated=False, required=True),
-        4: protobuf.Field("gas_limit", "uint64", repeated=False, required=True),
-        5: protobuf.Field("storage_limit", "uint64", repeated=False, required=True),
-        6: protobuf.Field("public_key", "bytes", repeated=False, required=True),
+        1: protobuf.Field("secret", "bytes", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        source: "bytes",
-        fee: "int",
-        counter: "int",
-        gas_limit: "int",
-        storage_limit: "int",
-        public_key: "bytes",
+        secret: bytes,
     ) -> None:
-        self.source = source
-        self.fee = fee
-        self.counter = counter
-        self.gas_limit = gas_limit
-        self.storage_limit = storage_limit
-        self.public_key = public_key
+        self.secret = secret
 
 
-class TezosTransactionOp(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
+class ThpNfcTagHost(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1040
     FIELDS = {
-        9: protobuf.Field("source", "bytes", repeated=False, required=True),
-        2: protobuf.Field("fee", "uint64", repeated=False, required=True),
-        3: protobuf.Field("counter", "uint64", repeated=False, required=True),
-        4: protobuf.Field("gas_limit", "uint64", repeated=False, required=True),
-        5: protobuf.Field("storage_limit", "uint64", repeated=False, required=True),
-        6: protobuf.Field("amount", "uint64", repeated=False, required=True),
-        7: protobuf.Field("destination", "TezosContractID", repeated=False, required=True),
-        8: protobuf.Field("parameters", "bytes", repeated=False, required=False),
-        10: protobuf.Field("parameters_manager", "TezosParametersManager", repeated=False, required=False),
+        1: protobuf.Field("tag", "bytes", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        source: "bytes",
-        fee: "int",
-        counter: "int",
-        gas_limit: "int",
-        storage_limit: "int",
-        amount: "int",
-        destination: "TezosContractID",
-        parameters: Optional["bytes"] = None,
-        parameters_manager: Optional["TezosParametersManager"] = None,
+        tag: bytes,
     ) -> None:
-        self.source = source
-        self.fee = fee
-        self.counter = counter
-        self.gas_limit = gas_limit
-        self.storage_limit = storage_limit
+        self.tag = tag
+
+
+class ThpNfcTagTrezor(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1041
+    FIELDS = {
+        1: protobuf.Field("tag", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        tag: bytes,
+    ) -> None:
+        self.tag = tag
+
+
+class ThpCredentialRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1016
+    FIELDS = {
+        1: protobuf.Field("host_static_public_key", "bytes", repeated=False, required=True),
+        2: protobuf.Field("autoconnect", "bool", repeated=False, required=False, default=False),
+        3: protobuf.Field("credential", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        host_static_public_key: bytes,
+        autoconnect: bool | None = False,
+        credential: bytes | None = None,
+    ) -> None:
+        self.host_static_public_key = host_static_public_key
+        self.autoconnect = autoconnect
+        self.credential = credential
+
+
+class ThpCredentialResponse(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1017
+    FIELDS = {
+        1: protobuf.Field("trezor_static_public_key", "bytes", repeated=False, required=True),
+        2: protobuf.Field("credential", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        trezor_static_public_key: bytes,
+        credential: bytes,
+    ) -> None:
+        self.trezor_static_public_key = trezor_static_public_key
+        self.credential = credential
+
+
+class ThpEndRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1018
+
+
+class ThpEndResponse(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 1019
+
+
+class ThpCredentialMetadata(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("host_name", "string", repeated=False, required=True),
+        2: protobuf.Field("autoconnect", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("app_name", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        host_name: str,
+        app_name: str,
+        autoconnect: bool | None = None,
+    ) -> None:
+        self.host_name = host_name
+        self.app_name = app_name
+        self.autoconnect = autoconnect
+
+
+class ThpPairingCredential(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("cred_metadata", "ThpCredentialMetadata", repeated=False, required=True),
+        2: protobuf.Field("mac", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        cred_metadata: ThpCredentialMetadata,
+        mac: bytes,
+    ) -> None:
+        self.cred_metadata = cred_metadata
+        self.mac = mac
+
+
+class ThpAuthenticatedCredentialData(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("host_static_public_key", "bytes", repeated=False, required=True),
+        2: protobuf.Field("cred_metadata", "ThpCredentialMetadata", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        host_static_public_key: bytes,
+        cred_metadata: ThpCredentialMetadata,
+    ) -> None:
+        self.host_static_public_key = host_static_public_key
+        self.cred_metadata = cred_metadata
+
+
+class ThpPairedCache(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("entries", "ThpPairedCacheEntry", repeated=True, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        entries: Sequence[ThpPairedCacheEntry] | None = None,
+    ) -> None:
+        self.entries: Sequence[ThpPairedCacheEntry] = entries if entries is not None else []
+
+
+class ThpPairedCacheEntry(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("mac_addr", "bytes", repeated=False, required=True),
+        2: protobuf.Field("host_name", "string", repeated=False, required=True),
+        3: protobuf.Field("app_name", "string", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        mac_addr: bytes,
+        host_name: str,
+        app_name: str,
+    ) -> None:
+        self.mac_addr = mac_addr
+        self.host_name = host_name
+        self.app_name = app_name
+
+
+class TronGetAddress(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2200
+    FIELDS = {
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("show_display", "bool", repeated=False, required=False, default=None),
+        3: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        address_n: Sequence[int] | None = None,
+        show_display: bool | None = None,
+        chunkify: bool | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.show_display = show_display
+        self.chunkify = chunkify
+
+
+class TronAddress(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2201
+    FIELDS = {
+        1: protobuf.Field("address", "string", repeated=False, required=True),
+        2: protobuf.Field("mac", "bytes", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        address: str,
+        mac: bytes | None = None,
+    ) -> None:
+        self.address = address
+        self.mac = mac
+
+
+class TronSignTx(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2202
+    FIELDS = {
+        1: protobuf.Field("address_n", "uint32", repeated=True, required=False, default=None),
+        2: protobuf.Field("ref_block_bytes", "bytes", repeated=False, required=True),
+        3: protobuf.Field("ref_block_hash", "bytes", repeated=False, required=True),
+        4: protobuf.Field("expiration", "uint64", repeated=False, required=True),
+        5: protobuf.Field("data", "bytes", repeated=False, required=False, default=None),
+        6: protobuf.Field("timestamp", "uint64", repeated=False, required=True),
+        7: protobuf.Field("fee_limit", "uint64", repeated=False, required=False, default=None),
+        8: protobuf.Field("chunkify", "bool", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        ref_block_bytes: bytes,
+        ref_block_hash: bytes,
+        expiration: int,
+        timestamp: int,
+        address_n: Sequence[int] | None = None,
+        data: bytes | None = None,
+        fee_limit: int | None = None,
+        chunkify: bool | None = None,
+    ) -> None:
+        self.address_n: Sequence[int] = address_n if address_n is not None else []
+        self.ref_block_bytes = ref_block_bytes
+        self.ref_block_hash = ref_block_hash
+        self.expiration = expiration
+        self.timestamp = timestamp
+        self.data = data
+        self.fee_limit = fee_limit
+        self.chunkify = chunkify
+
+
+class TronContractRequest(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2204
+
+
+class TronTransferContract(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2205
+    FIELDS = {
+        1: protobuf.Field("owner_address", "bytes", repeated=False, required=True),
+        2: protobuf.Field("to_address", "bytes", repeated=False, required=True),
+        3: protobuf.Field("amount", "uint64", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        owner_address: bytes,
+        to_address: bytes,
+        amount: int,
+    ) -> None:
+        self.owner_address = owner_address
+        self.to_address = to_address
         self.amount = amount
-        self.destination = destination
-        self.parameters = parameters
-        self.parameters_manager = parameters_manager
 
 
-class TezosOriginationOp(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
+class TronVoteWitnessContract(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2210
     FIELDS = {
-        12: protobuf.Field("source", "bytes", repeated=False, required=True),
-        2: protobuf.Field("fee", "uint64", repeated=False, required=True),
-        3: protobuf.Field("counter", "uint64", repeated=False, required=True),
-        4: protobuf.Field("gas_limit", "uint64", repeated=False, required=True),
-        5: protobuf.Field("storage_limit", "uint64", repeated=False, required=True),
-        6: protobuf.Field("manager_pubkey", "bytes", repeated=False, required=False),
-        7: protobuf.Field("balance", "uint64", repeated=False, required=True),
-        8: protobuf.Field("spendable", "bool", repeated=False, required=False),
-        9: protobuf.Field("delegatable", "bool", repeated=False, required=False),
-        10: protobuf.Field("delegate", "bytes", repeated=False, required=False),
-        11: protobuf.Field("script", "bytes", repeated=False, required=True),
+        1: protobuf.Field("owner_address", "bytes", repeated=False, required=True),
+        2: protobuf.Field("votes", "TronVote", repeated=True, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        source: "bytes",
-        fee: "int",
-        counter: "int",
-        gas_limit: "int",
-        storage_limit: "int",
-        balance: "int",
-        script: "bytes",
-        manager_pubkey: Optional["bytes"] = None,
-        spendable: Optional["bool"] = None,
-        delegatable: Optional["bool"] = None,
-        delegate: Optional["bytes"] = None,
+        owner_address: bytes,
+        votes: Sequence[TronVote] | None = None,
     ) -> None:
-        self.source = source
-        self.fee = fee
-        self.counter = counter
-        self.gas_limit = gas_limit
-        self.storage_limit = storage_limit
+        self.votes: Sequence[TronVote] = votes if votes is not None else []
+        self.owner_address = owner_address
+
+
+class TronTriggerSmartContract(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2206
+    FIELDS = {
+        1: protobuf.Field("owner_address", "bytes", repeated=False, required=True),
+        2: protobuf.Field("contract_address", "bytes", repeated=False, required=True),
+        3: protobuf.Field("call_value", "uint64", repeated=False, required=False, default=None),
+        4: protobuf.Field("data", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        owner_address: bytes,
+        contract_address: bytes,
+        data: bytes,
+        call_value: int | None = None,
+    ) -> None:
+        self.owner_address = owner_address
+        self.contract_address = contract_address
+        self.data = data
+        self.call_value = call_value
+
+
+class TronFreezeBalanceV2Contract(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2207
+    FIELDS = {
+        1: protobuf.Field("owner_address", "bytes", repeated=False, required=True),
+        2: protobuf.Field("balance", "uint64", repeated=False, required=True),
+        3: protobuf.Field("resource", "TronResourceCode", repeated=False, required=False, default=TronResourceCode.BANDWIDTH),
+    }
+
+    def __init__(
+        self,
+        *,
+        owner_address: bytes,
+        balance: int,
+        resource: TronResourceCode | None = TronResourceCode.BANDWIDTH,
+    ) -> None:
+        self.owner_address = owner_address
         self.balance = balance
-        self.script = script
-        self.manager_pubkey = manager_pubkey
-        self.spendable = spendable
-        self.delegatable = delegatable
-        self.delegate = delegate
+        self.resource = resource
 
 
-class TezosDelegationOp(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
+class TronUnfreezeBalanceV2Contract(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2208
     FIELDS = {
-        7: protobuf.Field("source", "bytes", repeated=False, required=True),
-        2: protobuf.Field("fee", "uint64", repeated=False, required=True),
-        3: protobuf.Field("counter", "uint64", repeated=False, required=True),
-        4: protobuf.Field("gas_limit", "uint64", repeated=False, required=True),
-        5: protobuf.Field("storage_limit", "uint64", repeated=False, required=True),
-        6: protobuf.Field("delegate", "bytes", repeated=False, required=True),
+        1: protobuf.Field("owner_address", "bytes", repeated=False, required=True),
+        2: protobuf.Field("balance", "uint64", repeated=False, required=True),
+        3: protobuf.Field("resource", "TronResourceCode", repeated=False, required=False, default=TronResourceCode.BANDWIDTH),
     }
 
     def __init__(
         self,
         *,
-        source: "bytes",
-        fee: "int",
-        counter: "int",
-        gas_limit: "int",
-        storage_limit: "int",
-        delegate: "bytes",
+        owner_address: bytes,
+        balance: int,
+        resource: TronResourceCode | None = TronResourceCode.BANDWIDTH,
     ) -> None:
-        self.source = source
-        self.fee = fee
-        self.counter = counter
-        self.gas_limit = gas_limit
-        self.storage_limit = storage_limit
-        self.delegate = delegate
+        self.owner_address = owner_address
+        self.balance = balance
+        self.resource = resource
 
 
-class TezosProposalOp(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
+class TronWithdrawUnfreeze(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2209
     FIELDS = {
-        1: protobuf.Field("source", "bytes", repeated=False, required=True),
-        2: protobuf.Field("period", "uint64", repeated=False, required=True),
-        4: protobuf.Field("proposals", "bytes", repeated=True, required=False),
+        1: protobuf.Field("owner_address", "bytes", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        source: "bytes",
-        period: "int",
-        proposals: Optional[Sequence["bytes"]] = None,
+        owner_address: bytes,
     ) -> None:
-        self.proposals: Sequence["bytes"] = proposals if proposals is not None else []
-        self.source = source
-        self.period = period
+        self.owner_address = owner_address
 
 
-class TezosBallotOp(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
+class TronWithdrawBalance(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2213
     FIELDS = {
-        1: protobuf.Field("source", "bytes", repeated=False, required=True),
-        2: protobuf.Field("period", "uint64", repeated=False, required=True),
-        3: protobuf.Field("proposal", "bytes", repeated=False, required=True),
-        4: protobuf.Field("ballot", "TezosBallotType", repeated=False, required=True),
+        1: protobuf.Field("owner_address", "bytes", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        source: "bytes",
-        period: "int",
-        proposal: "bytes",
-        ballot: "TezosBallotType",
+        owner_address: bytes,
     ) -> None:
-        self.source = source
-        self.period = period
-        self.proposal = proposal
-        self.ballot = ballot
+        self.owner_address = owner_address
 
 
-class TezosParametersManager(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
+class TronDelegateResourceContract(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2211
     FIELDS = {
-        1: protobuf.Field("set_delegate", "bytes", repeated=False, required=False),
-        2: protobuf.Field("cancel_delegate", "bool", repeated=False, required=False),
-        3: protobuf.Field("transfer", "TezosManagerTransfer", repeated=False, required=False),
+        1: protobuf.Field("owner_address", "bytes", repeated=False, required=True),
+        2: protobuf.Field("resource", "TronResourceCode", repeated=False, required=False, default=TronResourceCode.BANDWIDTH),
+        3: protobuf.Field("balance", "uint64", repeated=False, required=True),
+        4: protobuf.Field("receiver_address", "bytes", repeated=False, required=True),
+        5: protobuf.Field("lock", "bool", repeated=False, required=False, default=None),
+        6: protobuf.Field("lock_period", "uint64", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        set_delegate: Optional["bytes"] = None,
-        cancel_delegate: Optional["bool"] = None,
-        transfer: Optional["TezosManagerTransfer"] = None,
+        owner_address: bytes,
+        balance: int,
+        receiver_address: bytes,
+        resource: TronResourceCode | None = TronResourceCode.BANDWIDTH,
+        lock: bool | None = None,
+        lock_period: int | None = None,
     ) -> None:
-        self.set_delegate = set_delegate
-        self.cancel_delegate = cancel_delegate
-        self.transfer = transfer
+        self.owner_address = owner_address
+        self.balance = balance
+        self.receiver_address = receiver_address
+        self.resource = resource
+        self.lock = lock
+        self.lock_period = lock_period
 
 
-class TezosManagerTransfer(protobuf.MessageType):
-    MESSAGE_WIRE_TYPE = None
+class TronUnDelegateResourceContract(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2212
     FIELDS = {
-        1: protobuf.Field("destination", "TezosContractID", repeated=False, required=True),
-        2: protobuf.Field("amount", "uint64", repeated=False, required=True),
+        1: protobuf.Field("owner_address", "bytes", repeated=False, required=True),
+        2: protobuf.Field("resource", "TronResourceCode", repeated=False, required=False, default=TronResourceCode.BANDWIDTH),
+        3: protobuf.Field("balance", "uint64", repeated=False, required=True),
+        4: protobuf.Field("receiver_address", "bytes", repeated=False, required=True),
     }
 
     def __init__(
         self,
         *,
-        destination: "TezosContractID",
-        amount: "int",
+        owner_address: bytes,
+        balance: int,
+        receiver_address: bytes,
+        resource: TronResourceCode | None = TronResourceCode.BANDWIDTH,
     ) -> None:
-        self.destination = destination
-        self.amount = amount
+        self.owner_address = owner_address
+        self.balance = balance
+        self.receiver_address = receiver_address
+        self.resource = resource
+
+
+class TronSignature(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 2203
+    FIELDS = {
+        1: protobuf.Field("signature", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        signature: bytes,
+    ) -> None:
+        self.signature = signature
+
+
+class TronRawTransaction(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("ref_block_bytes", "bytes", repeated=False, required=True),
+        4: protobuf.Field("ref_block_hash", "bytes", repeated=False, required=True),
+        8: protobuf.Field("expiration", "uint64", repeated=False, required=True),
+        10: protobuf.Field("data", "bytes", repeated=False, required=False, default=None),
+        11: protobuf.Field("contract", "TronRawContract", repeated=True, required=False, default=None),
+        14: protobuf.Field("timestamp", "uint64", repeated=False, required=True),
+        18: protobuf.Field("fee_limit", "uint64", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        ref_block_bytes: bytes,
+        ref_block_hash: bytes,
+        expiration: int,
+        timestamp: int,
+        contract: Sequence[TronRawContract] | None = None,
+        data: bytes | None = None,
+        fee_limit: int | None = None,
+    ) -> None:
+        self.contract: Sequence[TronRawContract] = contract if contract is not None else []
+        self.ref_block_bytes = ref_block_bytes
+        self.ref_block_hash = ref_block_hash
+        self.expiration = expiration
+        self.timestamp = timestamp
+        self.data = data
+        self.fee_limit = fee_limit
+
+
+class TronVote(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("address", "bytes", repeated=False, required=True),
+        2: protobuf.Field("count", "uint64", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        address: bytes,
+        count: int,
+    ) -> None:
+        self.address = address
+        self.count = count
+
+
+class TronRawContract(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("type", "TronRawContractType", repeated=False, required=True),
+        2: protobuf.Field("parameter", "TronRawParameter", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        type: TronRawContractType,
+        parameter: TronRawParameter,
+    ) -> None:
+        self.type = type
+        self.parameter = parameter
+
+
+class TronRawParameter(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = None
+    FIELDS = {
+        1: protobuf.Field("type_url", "string", repeated=False, required=True),
+        2: protobuf.Field("value", "bytes", repeated=False, required=True),
+    }
+
+    def __init__(
+        self,
+        *,
+        type_url: str,
+        value: bytes,
+    ) -> None:
+        self.type_url = type_url
+        self.value = value
 
 
 class WebAuthnListResidentCredentials(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 800
+    FIELDS = {
+        1: protobuf.Field("batch_size", "uint32", repeated=False, required=False, default=None),
+    }
+
+    def __init__(
+        self,
+        *,
+        batch_size: int | None = None,
+    ) -> None:
+        self.batch_size = batch_size
 
 
 class WebAuthnAddResidentCredential(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 802
     FIELDS = {
-        1: protobuf.Field("credential_id", "bytes", repeated=False, required=False),
+        1: protobuf.Field("credential_id", "bytes", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        credential_id: Optional["bytes"] = None,
+        credential_id: bytes | None = None,
     ) -> None:
         self.credential_id = credential_id
 
@@ -7096,13 +9077,13 @@ class WebAuthnAddResidentCredential(protobuf.MessageType):
 class WebAuthnRemoveResidentCredential(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 803
     FIELDS = {
-        1: protobuf.Field("index", "uint32", repeated=False, required=False),
+        1: protobuf.Field("index", "uint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        index: Optional["int"] = None,
+        index: int | None = None,
     ) -> None:
         self.index = index
 
@@ -7110,49 +9091,56 @@ class WebAuthnRemoveResidentCredential(protobuf.MessageType):
 class WebAuthnCredentials(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = 801
     FIELDS = {
-        1: protobuf.Field("credentials", "WebAuthnCredential", repeated=True, required=False),
+        1: protobuf.Field("credentials", "WebAuthnCredential", repeated=True, required=False, default=None),
+        2: protobuf.Field("is_done", "bool", repeated=False, required=False, default=True),
     }
 
     def __init__(
         self,
         *,
-        credentials: Optional[Sequence["WebAuthnCredential"]] = None,
+        credentials: Sequence[WebAuthnCredential] | None = None,
+        is_done: bool | None = True,
     ) -> None:
-        self.credentials: Sequence["WebAuthnCredential"] = credentials if credentials is not None else []
+        self.credentials: Sequence[WebAuthnCredential] = credentials if credentials is not None else []
+        self.is_done = is_done
+
+
+class WebAuthnCredentialsAck(protobuf.MessageType):
+    MESSAGE_WIRE_TYPE = 804
 
 
 class WebAuthnCredential(protobuf.MessageType):
     MESSAGE_WIRE_TYPE = None
     FIELDS = {
-        1: protobuf.Field("index", "uint32", repeated=False, required=False),
-        2: protobuf.Field("id", "bytes", repeated=False, required=False),
-        3: protobuf.Field("rp_id", "string", repeated=False, required=False),
-        4: protobuf.Field("rp_name", "string", repeated=False, required=False),
-        5: protobuf.Field("user_id", "bytes", repeated=False, required=False),
-        6: protobuf.Field("user_name", "string", repeated=False, required=False),
-        7: protobuf.Field("user_display_name", "string", repeated=False, required=False),
-        8: protobuf.Field("creation_time", "uint32", repeated=False, required=False),
-        9: protobuf.Field("hmac_secret", "bool", repeated=False, required=False),
-        10: protobuf.Field("use_sign_count", "bool", repeated=False, required=False),
-        11: protobuf.Field("algorithm", "sint32", repeated=False, required=False),
-        12: protobuf.Field("curve", "sint32", repeated=False, required=False),
+        1: protobuf.Field("index", "uint32", repeated=False, required=False, default=None),
+        2: protobuf.Field("id", "bytes", repeated=False, required=False, default=None),
+        3: protobuf.Field("rp_id", "string", repeated=False, required=False, default=None),
+        4: protobuf.Field("rp_name", "string", repeated=False, required=False, default=None),
+        5: protobuf.Field("user_id", "bytes", repeated=False, required=False, default=None),
+        6: protobuf.Field("user_name", "string", repeated=False, required=False, default=None),
+        7: protobuf.Field("user_display_name", "string", repeated=False, required=False, default=None),
+        8: protobuf.Field("creation_time", "uint32", repeated=False, required=False, default=None),
+        9: protobuf.Field("hmac_secret", "bool", repeated=False, required=False, default=None),
+        10: protobuf.Field("use_sign_count", "bool", repeated=False, required=False, default=None),
+        11: protobuf.Field("algorithm", "sint32", repeated=False, required=False, default=None),
+        12: protobuf.Field("curve", "sint32", repeated=False, required=False, default=None),
     }
 
     def __init__(
         self,
         *,
-        index: Optional["int"] = None,
-        id: Optional["bytes"] = None,
-        rp_id: Optional["str"] = None,
-        rp_name: Optional["str"] = None,
-        user_id: Optional["bytes"] = None,
-        user_name: Optional["str"] = None,
-        user_display_name: Optional["str"] = None,
-        creation_time: Optional["int"] = None,
-        hmac_secret: Optional["bool"] = None,
-        use_sign_count: Optional["bool"] = None,
-        algorithm: Optional["int"] = None,
-        curve: Optional["int"] = None,
+        index: int | None = None,
+        id: bytes | None = None,
+        rp_id: str | None = None,
+        rp_name: str | None = None,
+        user_id: bytes | None = None,
+        user_name: str | None = None,
+        user_display_name: str | None = None,
+        creation_time: int | None = None,
+        hmac_secret: bool | None = None,
+        use_sign_count: bool | None = None,
+        algorithm: int | None = None,
+        curve: int | None = None,
     ) -> None:
         self.index = index
         self.id = id

@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,167 +14,114 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from typing import Any
+
 import pytest
 
-from trezorlib import device, exceptions, messages
-from trezorlib.debuglink import TrezorClientDebugLink as Client
+from trezorlib import device, exceptions, messages, models
+from trezorlib.debuglink import DebugSession as Session
 
-from ... import buttons
 from ...common import MNEMONIC12
+from ...input_flows import (
+    InputFlowBip39RecoveryDryRun,
+    InputFlowBip39RecoveryDryRunInvalid,
+)
 
 
-def do_recover_legacy(client: Client, mnemonic, **kwargs):
+def do_recover_legacy(session: Session, mnemonic: list[str]) -> None:
     def input_callback(_):
-        word, pos = client.debug.read_recovery_word()
-        if pos != 0:
+        word, pos = session.debug.read_recovery_word()
+        if pos != 0 and pos is not None:
             word = mnemonic[pos - 1]
             mnemonic[pos - 1] = None
             assert word is not None
 
         return word
 
-    ret = device.recover(
-        client,
-        dry_run=True,
-        word_count=len(mnemonic),
-        type=messages.RecoveryDeviceType.ScrambledWords,
+    word_count = len(mnemonic)
+    if word_count < 24:
+        # `ScrambledWords` is disabled by default for shorter mnemonics.
+        device.apply_settings(
+            session, safety_checks=messages.SafetyCheckLevel.PromptTemporarily
+        )
+
+    device.recover(
+        session,
+        type=messages.RecoveryType.DryRun,
+        word_count=word_count,
+        input_method=messages.RecoveryDeviceInputMethod.ScrambledWords,
         input_callback=input_callback,
-        **kwargs
     )
     # if the call succeeded, check that all words have been used
     assert all(m is None for m in mnemonic)
-    return ret
 
 
-def do_recover_core(client: Client, mnemonic, **kwargs):
-    def input_flow():
-        yield
-        layout = client.debug.wait_layout()
-        assert "check the recovery seed" in layout.text.replace("\n", " ")
-        client.debug.click(buttons.OK)
-
-        yield
-        layout = client.debug.wait_layout()
-        assert "Select number of words" in layout.text
-        client.debug.click(buttons.OK)
-
-        yield
-        layout = client.debug.wait_layout()
-        assert layout.text == "WordSelector"
-        # click the number
-        word_option_offset = 6
-        word_options = (12, 18, 20, 24, 33)
-        index = word_option_offset + word_options.index(len(mnemonic))
-        client.debug.click(buttons.grid34(index % 3, index // 3))
-
-        yield
-        layout = client.debug.wait_layout()
-        assert "Enter recovery seed" in layout.text
-        client.debug.click(buttons.OK)
-
-        yield
-        for word in mnemonic:
-            client.debug.wait_layout()
-            client.debug.input(word)
-
-        yield
-        client.debug.wait_layout()
-        client.debug.click(buttons.OK)
-
-    with client:
-        client.watch_layout()
-        client.set_input_flow(input_flow)
-        return device.recover(client, dry_run=True, **kwargs)
+def do_recover_core(
+    session: Session, mnemonic: list[str], mismatch: bool = False
+) -> None:
+    with session.test_ctx as client:
+        IF = InputFlowBip39RecoveryDryRun(session, mnemonic, mismatch=mismatch)
+        client.set_input_flow(IF.get())
+        return device.recover(
+            session,
+            type=messages.RecoveryType.DryRun,
+            backup_method=messages.BackupMethod.Display,
+        )
 
 
-def do_recover(client: Client, mnemonic):
-    if client.features.model == "1":
-        return do_recover_legacy(client, mnemonic)
+def do_recover(session: Session, mnemonic: list[str], mismatch: bool = False) -> None:
+    if session.model is models.T1B1:
+        return do_recover_legacy(session, mnemonic)
     else:
-        return do_recover_core(client, mnemonic)
+        return do_recover_core(session, mnemonic, mismatch)
 
 
 @pytest.mark.setup_client(mnemonic=MNEMONIC12)
-def test_dry_run(client: Client):
-    ret = do_recover(client, MNEMONIC12.split(" "))
-    assert isinstance(ret, messages.Success)
+def test_dry_run(session: Session):
+    do_recover(session, MNEMONIC12.split(" "))
 
 
 @pytest.mark.setup_client(mnemonic=MNEMONIC12)
-def test_seed_mismatch(client: Client):
+def test_seed_mismatch(session: Session):
     with pytest.raises(
         exceptions.TrezorFailure, match="does not match the one in the device"
     ):
-        do_recover(client, ["all"] * 12)
+        do_recover(session, ["all"] * 12, mismatch=True)
 
 
-@pytest.mark.skip_t2
-def test_invalid_seed_t1(client: Client):
+@pytest.mark.models("legacy")
+def test_invalid_seed_t1(session: Session):
     with pytest.raises(exceptions.TrezorFailure, match="Invalid seed"):
-        do_recover(client, ["stick"] * 12)
+        do_recover(session, ["stick"] * 12)
 
 
-@pytest.mark.skip_t1
-def test_invalid_seed_core(client: Client):
-    def input_flow():
-        yield
-        layout = client.debug.wait_layout()
-        assert "check the recovery seed" in layout.text.replace("\n", " ")
-        client.debug.click(buttons.OK)
-
-        yield
-        layout = client.debug.wait_layout()
-        assert "Select number of words" in layout.text
-        client.debug.click(buttons.OK)
-
-        yield
-        layout = client.debug.wait_layout()
-        assert layout.text == "WordSelector"
-        # select 12 words
-        client.debug.click(buttons.grid34(0, 2))
-
-        yield
-        layout = client.debug.wait_layout()
-        assert "Enter recovery seed" in layout.text
-        client.debug.click(buttons.OK)
-
-        yield
-        for _ in range(12):
-            layout = client.debug.wait_layout()
-            assert layout.text == "Bip39Keyboard"
-            client.debug.input("stick")
-
-        br = yield
-        layout = client.debug.wait_layout()
-        assert br.code == messages.ButtonRequestType.Warning
-        assert "invalid recovery seed" in layout.text
-        client.debug.click(buttons.OK)
-
-        yield
-        # retry screen
-        layout = client.debug.wait_layout()
-        assert "Select number of words" in layout.text
-        client.debug.click(buttons.CANCEL)
-
-        yield
-        layout = client.debug.wait_layout()
-        assert "abort" in layout.text
-        client.debug.click(buttons.OK)
-
-    with client:
-        client.watch_layout()
-        client.set_input_flow(input_flow)
+@pytest.mark.models("core")
+def test_invalid_seed_core(session: Session):
+    with session.test_ctx as client:
+        IF = InputFlowBip39RecoveryDryRunInvalid(session)
+        client.set_input_flow(IF.get())
         with pytest.raises(exceptions.Cancelled):
-            return device.recover(client, dry_run=True)
+            return device.recover(
+                session,
+                type=messages.RecoveryType.DryRun,
+                backup_method=messages.BackupMethod.Display,
+            )
 
 
 @pytest.mark.setup_client(uninitialized=True)
-def test_uninitialized(client: Client):
+def test_uninitialized(session: Session):
     with pytest.raises(exceptions.TrezorFailure, match="not initialized"):
-        do_recover(client, ["all"] * 12)
+        do_recover(session, ["all"] * 12)
 
 
-DRY_RUN_ALLOWED_FIELDS = ("dry_run", "word_count", "enforce_wordlist", "type")
+DRY_RUN_ALLOWED_FIELDS = (
+    "type",
+    "word_count",
+    "enforce_wordlist",
+    "input_method",
+    "show_tutorial",
+    "backup_method",
+)
 
 
 def _make_bad_params():
@@ -182,15 +129,21 @@ def _make_bad_params():
     and default values of the appropriate type.
     """
     for field in messages.RecoveryDevice.FIELDS.values():
+        # language is not supported anymore:
+        if field.name == "language":
+            continue
+
         if field.name in DRY_RUN_ALLOWED_FIELDS:
             continue
 
-        if "int" in field.type:
+        if field.py_type is int:
             yield field.name, 1
-        elif field.type == "bool":
+        elif field.py_type is bool:
             yield field.name, True
-        elif field.type == "string":
+        elif field.py_type is str:
             yield field.name, "test"
+        elif field.py_type is messages.RecoveryType:
+            yield field.name, 1
         else:
             # Someone added a field to RecoveryDevice of a type that has no assigned
             # default value. This test must be fixed.
@@ -198,15 +151,57 @@ def _make_bad_params():
 
 
 @pytest.mark.parametrize("field_name, field_value", _make_bad_params())
-def test_bad_parameters(client: Client, field_name, field_value):
+def test_bad_parameters(session: Session, field_name: str, field_value: Any):
     msg = messages.RecoveryDevice(
-        dry_run=True,
+        type=messages.RecoveryType.DryRun,
         word_count=12,
         enforce_wordlist=True,
-        type=messages.RecoveryDeviceType.ScrambledWords,
+        input_method=messages.RecoveryDeviceInputMethod.ScrambledWords,
     )
     setattr(msg, field_name, field_value)
     with pytest.raises(
-        exceptions.TrezorFailure, match="Forbidden field set in dry-run"
+        exceptions.TrezorFailure,
+        match="Forbidden field set in dry-run",
     ):
-        client.call(msg)
+        session.call(msg)
+
+
+@pytest.mark.setup_client(no_backup=True)
+@pytest.mark.models("core")
+def test_no_backup_fails(session: Session):
+    session.ensure_unlocked()
+    assert session.features.initialized is True
+    assert session.features.no_backup is True
+    assert (
+        session.features.backup_availability == messages.BackupAvailability.NotAvailable
+    )
+
+    msg = messages.RecoveryDevice(
+        type=messages.RecoveryType.DryRun,
+        word_count=12,
+        enforce_wordlist=True,
+        input_method=messages.RecoveryDeviceInputMethod.ScrambledWords,
+    )
+    with pytest.raises(
+        exceptions.TrezorFailure,
+        match="not available for seedless devices",
+    ):
+        session.call(msg)
+
+
+@pytest.mark.setup_client(needs_backup=True)
+@pytest.mark.models("core")
+def test_backup_needed_fails(session: Session):
+    assert session.features.backup_availability == messages.BackupAvailability.Required
+
+    msg = messages.RecoveryDevice(
+        type=messages.RecoveryType.DryRun,
+        word_count=12,
+        enforce_wordlist=True,
+        input_method=messages.RecoveryDeviceInputMethod.ScrambledWords,
+    )
+    with pytest.raises(
+        exceptions.TrezorFailure,
+        match="Cannot do dry-run without backed-up seed",
+    ):
+        session.call(msg)

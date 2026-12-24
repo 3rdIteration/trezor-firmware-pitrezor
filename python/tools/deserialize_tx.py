@@ -2,7 +2,7 @@
 
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -16,9 +16,11 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from __future__ import annotations
+
 import os
 import sys
-from typing import Any, Optional
+from typing import Any
 
 try:
     import construct as c
@@ -48,11 +50,11 @@ class CompactUintAdapter(c.Adapter):
     def _encode(self, obj: int, context: Any, path: Any) -> dict:
         if obj < 0xFD:
             return {"base": obj}
-        if obj < 2 ** 16:
+        if obj < 2**16:
             return {"base": 0xFD, "ext": obj}
-        if obj < 2 ** 32:
+        if obj < 2**32:
             return {"base": 0xFE, "ext": obj}
-        if obj < 2 ** 64:
+        if obj < 2**64:
             return {"base": 0xFF, "ext": obj}
         raise ValueError("Value too big for compact uint")
 
@@ -65,7 +67,7 @@ class ConstFlag(c.Adapter):
         self.const = const
         super().__init__(c.Optional(c.Const(const)))
 
-    def _encode(self, obj: Any, context: Any, path: Any) -> Optional[bytes]:
+    def _encode(self, obj: Any, context: Any, path: Any) -> bytes | None:
         return self.const if obj else None
 
     def _decode(self, obj: Any, context: Any, path: Any) -> bool:

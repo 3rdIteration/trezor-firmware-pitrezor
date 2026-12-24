@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
+# pyright: reportAttributeAccessIssue=false, reportGeneralTypeIssues=false
+
+from __future__ import annotations
+
 import json
 import sys
-
+from collections.abc import Iterator
+from typing import Any, TypeGuard
 
 if len(sys.argv) < 2:
     print("""\
-USAGE: ./analyze-memory-dump.py somefile.json
+USAGE: ./analyze-memory-dump.py somefile.json [memorymap.html]
 
 Where "somefile.json" was produced by using `trezor.utils.mem_dump("somefile.json")`
 somewhere in emulator source code.
@@ -28,9 +33,9 @@ Generators and closures are painful :(
 """)
 
 
-
 with open(sys.argv[1]) as f:
-    MEMMAP = json.load(f)
+    MEMMAP = iter(json.load(f))
+    min_ptr, max_ptr, bytes_per_block = next(MEMMAP)
 
 
 # filter out notices and comments
@@ -39,15 +44,15 @@ MEMMAP = [m for m in MEMMAP if isinstance(m, dict)]
 MEMORY = {}
 
 
-def is_ptr(maybe_ptr):
+def is_ptr(maybe_ptr: Any) -> TypeGuard[str]:
     return isinstance(maybe_ptr, str) and maybe_ptr.startswith("0x")
 
 
-def is_gc_ptr(maybe_ptr):
+def is_gc_ptr(maybe_ptr: Any) -> bool:
     return is_ptr(maybe_ptr) and maybe_ptr.startswith("0x7f")
 
 
-def ptr_or_shortval(maybe_ptr):
+def ptr_or_shortval(maybe_ptr: Any) -> str:
     if is_ptr(maybe_ptr):
         return maybe_ptr
     else:
@@ -56,11 +61,17 @@ def ptr_or_shortval(maybe_ptr):
         return maybe_ptr["shortval"]
 
 
-def is_ignored_ptr(ptr):
-    return (ptr == "(nil)" or ptr.startswith("0x5") or ptr.startswith("0x6"))
+def is_ignored_ptr(ptr: Any) -> bool:
+    if ptr == "(nil)":
+        return True
+
+    if isinstance(ptr, str):
+        ptr = int(ptr, 16)
+
+    return not min_ptr <= ptr < max_ptr
 
 
-def deref_or_shortval(maybe_ptr):
+def deref_or_shortval(maybe_ptr: Any) -> Any:
     if is_ptr(maybe_ptr) and maybe_ptr in MEMORY:
         return MEMORY[maybe_ptr]
     else:
@@ -68,7 +79,7 @@ def deref_or_shortval(maybe_ptr):
 
 
 class Item:
-    def __init__(self, item):
+    def __init__(self, item: Any) -> None:
         self.item = item
         self.backlinks = []
         self.dict = {}
@@ -76,7 +87,7 @@ class Item:
         self.type = item["type"]
         self.ptr = item["ptr"]
 
-    def backlinkify(self):
+    def backlinkify(self) -> None:
         if "children" in self.item:
             for child in self.item["children"]:
                 key_str = ptr_or_shortval(child["key"])
@@ -88,7 +99,7 @@ class Item:
                 continue
             MEMORY[ptr].backlinks.append(self)
 
-    def find_pointers(self):
+    def find_pointers(self) -> Iterator[str]:
         if "children" in self.item:
             for child in self.item["children"]:
                 if is_ptr(child["key"]):
@@ -106,15 +117,15 @@ class Item:
             if is_ptr(v):
                 yield v
 
-    def __getattr__(self, key):
+    def __getattr__(self, key: str) -> Any:
         if key not in self.item:
             raise AttributeError
         return self.item[key]
 
-    def find_modules(self):
+    def find_modules(self) -> list[Item]:
         return [it for it in self.backlinks if it.type == "module"]
 
-    def name(self):
+    def name(self) -> str | None:
         if "__name__" in self.dict:
             return self.dict["__name__"]
 
@@ -141,7 +152,7 @@ class Item:
 
         return None
 
-    def ptrval(self):
+    def ptrval(self) -> int:
         return int(self.ptr[2:], 16)
 
 
@@ -155,13 +166,6 @@ for item in MEMORY.values():
 
 allobjs = list(MEMORY.values())
 allobjs.sort(key=lambda x: x.ptr)
-min_ptr = min(
-    item.ptrval()
-    for item in allobjs
-    if not is_ignored_ptr(item.ptr)
-)
-max_ptr = max(item.ptrval() for item in allobjs if item.ptr != "(nil)")
-
 
 types = {
     "anystr": "S",
@@ -201,12 +205,13 @@ types = {
 pixels_per_line = len(
     "................................................................"
 )
-pixelsize = 0x800 // pixels_per_line
-maxline = ((max_ptr - min_ptr) & ~0x7FF) + (0x800 * 2)
-pixelmap = [None] * (maxline // pixelsize)
+pixelsize = bytes_per_block
+bytes_per_line = bytes_per_block * pixels_per_line
+maxline = ((max_ptr - min_ptr) & ~(bytes_per_line - 1)) + (bytes_per_line * 2)
+pixelmap = [None] * 2 * (maxline // pixelsize)
 
 
-def pixel_index(ptrval):
+def pixel_index(ptrval: int) -> int:
     ptridx = ptrval - min_ptr
     # assert ptridx >= 0
     return ptridx // pixelsize
@@ -258,8 +263,7 @@ import dominate.tags as t
 doc = dominate.document(title="memory map")
 with doc.head:
     t.meta(charset="utf-8")
-    t.style(
-        """\
+    t.style("""\
 span, a {
     font-family: monospace;
     color: black;
@@ -288,8 +292,7 @@ dl { border-left: 1px solid grey; padding-left: 0.4rem; }
 dt { font-weight: bold }
 
 div.
-"""
-    )
+""")
 
 ctr = 0
 newline = True
@@ -313,7 +316,7 @@ for pixel in pixelmap:
     previtem = pixel
 
 
-def text_or_ptr(s):
+def text_or_ptr(s: str) -> Any:
     if s.startswith("0x7"):
         sp = t.span()
         sp.add(t.a(s, href=f"#{s}"))
@@ -325,7 +328,7 @@ def text_or_ptr(s):
         return t.span(s)
 
 
-def dump_single_val(value):
+def dump_single_val(value: Any) -> Any:
     if isinstance(value, str):
         return text_or_ptr(value)
     elif isinstance(value, dict):
@@ -345,7 +348,7 @@ def dump_single_val(value):
         return str(value)
 
 
-def dump_dict(dl, d):
+def dump_dict(dl: Any, d: dict[str, Any]) -> None:
     for key, value in d.items():
         dl.add(t.dt(key))
         dl.add(t.dd(dump_single_val(value)))
@@ -367,6 +370,7 @@ for item in allobjs:
     div.add(dl)
     doc.add(div)
 
-print("Writing to memorymap.html...")
-with open("memorymap.html", "w") as f:
+fname = "memorymap.html" if len(sys.argv) < 3 else sys.argv[2]
+print(f"Writing to {fname}...")
+with open(fname, "w") as f:
     f.write(doc.render(pretty=False))

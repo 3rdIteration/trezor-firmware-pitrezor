@@ -1,6 +1,11 @@
 from micropython import const
+from typing import TYPE_CHECKING
 
 from storage import common
+
+if TYPE_CHECKING:
+    from trezor.crypto import slip39
+    from trezor.enums import RecoveryType
 
 # Namespace:
 _NAMESPACE = common.APP_RECOVERY
@@ -8,15 +13,16 @@ _NAMESPACE = common.APP_RECOVERY
 # fmt: off
 # Keys:
 _IN_PROGRESS               = const(0x00)  # bool
-_DRY_RUN                   = const(0x01)  # bool
+_TYPE                      = const(0x01)  # int
 _SLIP39_IDENTIFIER         = const(0x03)  # bytes
-_SLIP39_THRESHOLD          = const(0x04)  # int
 _REMAINING                 = const(0x05)  # int
 _SLIP39_ITERATION_EXPONENT = const(0x06)  # int
 _SLIP39_GROUP_COUNT        = const(0x07)  # int
+_SLIP39_EXTENDABLE         = const(0x08)  # bool
 
 # Deprecated Keys:
 # _WORD_COUNT                = const(0x02)  # int
+# _SLIP39_THRESHOLD          = const(0x04)  # int
 # fmt: on
 
 # Default values:
@@ -36,14 +42,27 @@ def is_in_progress() -> bool:
     return common.get_bool(_NAMESPACE, _IN_PROGRESS)
 
 
-def set_dry_run(val: bool) -> None:
+def set_type(val: int) -> None:
     _require_progress()
-    common.set_bool(_NAMESPACE, _DRY_RUN, val)
+    common.set_uint8(_NAMESPACE, _TYPE, val)
 
 
-def is_dry_run() -> bool:
+def get_type() -> RecoveryType:
+    from trezor.enums import RecoveryType
+
     _require_progress()
-    return common.get_bool(_NAMESPACE, _DRY_RUN)
+    recovery_type = common.get_uint8(_NAMESPACE, _TYPE)
+    if recovery_type is None:
+        recovery_type = RecoveryType.NormalRecovery
+
+    if recovery_type not in (
+        RecoveryType.NormalRecovery,
+        RecoveryType.DryRun,
+        RecoveryType.UnlockRepeatedBackup,
+    ):
+        # Invalid recovery type
+        raise RuntimeError
+    return recovery_type
 
 
 def set_slip39_identifier(identifier: int) -> None:
@@ -99,13 +118,15 @@ def set_slip39_remaining_shares(shares_remaining: int, group_index: int) -> None
     common.set(_NAMESPACE, _REMAINING, remaining)
 
 
-def get_slip39_remaining_shares(group_index: int) -> int | None:
+def get_slip39_remaining_shares(share: slip39.Share) -> int:
+    """Return number of remaining shares in this group."""
     from trezor.crypto.slip39 import MAX_SHARE_COUNT
 
     _require_progress()
+    group_index = share.group_index  # local_cache_attribute
     remaining = common.get(_NAMESPACE, _REMAINING)
     if remaining is None or remaining[group_index] == MAX_SHARE_COUNT:
-        return None
+        return share.threshold
     else:
         return remaining[group_index]
 
@@ -126,11 +147,14 @@ def end_progress() -> None:
     from . import recovery_shares
 
     _require_progress()
-    common.delete(_NAMESPACE, _IN_PROGRESS)
-    common.delete(_NAMESPACE, _DRY_RUN)
-    common.delete(_NAMESPACE, _SLIP39_IDENTIFIER)
-    common.delete(_NAMESPACE, _SLIP39_THRESHOLD)
-    common.delete(_NAMESPACE, _REMAINING)
-    common.delete(_NAMESPACE, _SLIP39_ITERATION_EXPONENT)
-    common.delete(_NAMESPACE, _SLIP39_GROUP_COUNT)
+    for key in (
+        _IN_PROGRESS,
+        _TYPE,
+        _SLIP39_IDENTIFIER,
+        _REMAINING,
+        _SLIP39_ITERATION_EXPONENT,
+        _SLIP39_GROUP_COUNT,
+    ):
+        common.delete(_NAMESPACE, key)
+
     recovery_shares.delete()

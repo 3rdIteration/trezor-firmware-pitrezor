@@ -1,6 +1,11 @@
 from micropython import const
+from typing import TYPE_CHECKING
 
 from trezor import config
+
+if TYPE_CHECKING:
+    from buffer_types import AnyBytes
+
 
 # Namespaces:
 # fmt: off
@@ -8,16 +13,18 @@ APP_DEVICE             = const(0x01)
 APP_RECOVERY           = const(0x02)
 APP_RECOVERY_SHARES    = const(0x03)
 APP_WEBAUTHN           = const(0x04)
+APP_WARD               = const(0x05)
 # fmt: on
 
 _FALSE_BYTE = b"\x00"
 _TRUE_BYTE = b"\x01"
 
 STORAGE_VERSION_01 = b"\x01"
-STORAGE_VERSION_CURRENT = b"\x02"
+STORAGE_VERSION_02 = b"\x02"
+STORAGE_VERSION_CURRENT = b"\x03"
 
 
-def set(app: int, key: int, data: bytes, public: bool = False) -> None:
+def set(app: int, key: int, data: AnyBytes, public: bool = False) -> None:
     config.set(app, key, data, public)
 
 
@@ -31,11 +38,11 @@ def delete(
     config.delete(app, key, public, writable_locked)
 
 
-def set_true_or_delete(app: int, key: int, value: bool) -> None:
+def set_true_or_delete(app: int, key: int, value: bool, public: bool = False) -> None:
     if value:
-        set_bool(app, key, value)
+        set_bool(app, key, value, public)
     else:
-        delete(app, key)
+        delete(app, key, public)
 
 
 def set_bool(app: int, key: int, value: bool, public: bool = False) -> None:
@@ -49,12 +56,12 @@ def get_bool(app: int, key: int, public: bool = False) -> bool:
     return get(app, key, public) == _TRUE_BYTE
 
 
-def set_uint8(app: int, key: int, val: int) -> None:
-    set(app, key, val.to_bytes(1, "big"))
+def set_uint8(app: int, key: int, val: int, public: bool = False) -> None:
+    set(app, key, val.to_bytes(1, "big"), public)
 
 
-def get_uint8(app: int, key: int) -> int | None:
-    val = get(app, key)
+def get_uint8(app: int, key: int, public: bool = False) -> int | None:
+    val = get(app, key, public)
     if not val:
         return None
     return int.from_bytes(val, "big")

@@ -1,10 +1,13 @@
 # generated from coininfo.py.mako
 # (by running `make templates` in `core`)
 # do not edit manually!
+
+# NOTE: using positional arguments saves 4500 bytes of flash size
+
 from typing import Any
 
 from trezor import utils
-from trezor.crypto.base58 import blake256d_32, groestl512d_32, keccak_32, sha256d_32
+from trezor.crypto.base58 import blake256d_32, sha256d_32
 from trezor.crypto.scripts import blake256_ripemd160, sha256_ripemd160
 
 # flake8: noqa
@@ -38,7 +41,6 @@ class CoinInfo:
         extra_data: bool,
         timestamp: bool,
         overwintered: bool,
-        confidential_assets: dict[str, Any] | None,
     ) -> None:
         self.coin_name = coin_name
         self.coin_shortcut = coin_shortcut
@@ -65,19 +67,10 @@ class CoinInfo:
         self.extra_data = extra_data
         self.timestamp = timestamp
         self.overwintered = overwintered
-        self.confidential_assets = confidential_assets
-        if curve_name == "secp256k1-groestl":
-            self.b58_hash = groestl512d_32
-            self.sign_hash_double = False
-            self.script_hash: type[utils.HashContextInitable] = sha256_ripemd160
-        elif curve_name == "secp256k1-decred":
+        if curve_name == "secp256k1-decred":
             self.b58_hash = blake256d_32
             self.sign_hash_double = False
-            self.script_hash = blake256_ripemd160
-        elif curve_name == "secp256k1-smart":
-            self.b58_hash = keccak_32
-            self.sign_hash_double = False
-            self.script_hash = sha256_ripemd160
+            self.script_hash: type[utils.HashContextInitable] = blake256_ripemd160
         else:
             self.b58_hash = sha256d_32
             self.sign_hash_double = True
@@ -128,31 +121,35 @@ ATTRIBUTES = (
     ("extra_data", bool),
     ("timestamp", bool),
     ("overwintered", bool),
-    ("confidential_assets", optional_dict),
 )
 
-btc_names = ["Bitcoin", "Testnet", "Regtest"]
+btc_names = ["Bitcoin", "Testnet", "Regtest", "Signet"]
 
-coins_btc = [c for c in supported_on("trezor2", bitcoin) if c.name in btc_names]
-coins_alt = [c for c in supported_on("trezor2", bitcoin) if c.name not in btc_names]
-
+coins = {}
+for model in ALL_MODELS:
+    coins.setdefault('btc', {})[model] = [c for c in supported_on(model, bitcoin) if c.name in btc_names]
+    coins.setdefault('alt', {})[model] = [c for c in supported_on(model, bitcoin) if c.name not in btc_names]
 %>\
 def by_name(name: str) -> CoinInfo:
-% for coin in coins_btc:
-    if name == ${black_repr(coin["coin_name"])}:
-        return CoinInfo(
-            % for attr, func in ATTRIBUTES:
-            ${attr}=${func(coin[attr])},
-            % endfor
-        )
-% endfor
-    if not utils.BITCOIN_ONLY:
-% for coin in coins_alt:
+% for model in ALL_MODELS:
+    if utils.INTERNAL_MODEL == "${model}":
+% for coin in coins['btc'][model]:
         if name == ${black_repr(coin["coin_name"])}:
             return CoinInfo(
                 % for attr, func in ATTRIBUTES:
-                ${attr}=${func(coin[attr])},
+                ${func(coin[attr])},  # ${attr}
                 % endfor
             )
 % endfor
-    raise ValueError  # Unknown coin name
+        if not utils.BITCOIN_ONLY:
+% for coin in coins['alt'][model]:
+            if name == ${black_repr(coin["coin_name"])}:
+                return CoinInfo(
+                    % for attr, func in ATTRIBUTES:
+                    ${func(coin[attr])},  # ${attr}
+                    % endfor
+                )
+% endfor
+        raise ValueError  # Unknown coin name
+% endfor
+    raise ValueError  # Unknown model

@@ -31,7 +31,6 @@
 #include "gettext.h"
 #include "layout2.h"
 #include "memzero.h"
-#include "nem2.h"
 #include "oled.h"
 #include "qrcodegen.h"
 #include "secp256k1.h"
@@ -50,8 +49,6 @@ static const char *slip44_extras(uint32_t coin_type) {
   switch (coin_type & PATH_UNHARDEN_MASK) {
     case 40:
       return "EXP";  // Expanse
-    case 43:
-      return "NEM";  // NEM
     case 60:
       return "ETH";  // Ethereum Mainnet
     case 61:
@@ -68,8 +65,6 @@ static const char *slip44_extras(uint32_t coin_type) {
 
 #endif
 
-#define BIP32_MAX_LAST_ELEMENT 1000000
-
 static const char *address_n_str(const uint32_t *address_n,
                                  size_t address_n_count,
                                  bool address_is_account) {
@@ -80,30 +75,47 @@ static const char *address_n_str(const uint32_t *address_n,
     return _("Path: m");
   }
 
+  enum {
+    ACCOUNT_NONE,
+    ACCOUNT_BIP44,
+    ACCOUNT_BIP49,
+    ACCOUNT_BIP84,
+    ACCOUNT_BIP86,
+    ACCOUNT_SLIP25
+  } account_type = ACCOUNT_NONE;
+
+  if ((address_n[1] & PATH_HARDENED) && (address_n[2] & PATH_HARDENED) &&
+      (address_n[address_n_count - 2] <= PATH_MAX_CHANGE) &&
+      (address_n[address_n_count - 1] <= PATH_MAX_ADDRESS_INDEX)) {
+    if (address_n_count == 5 && address_n[0] == PATH_HARDENED + 44) {
+      account_type = ACCOUNT_BIP44;
+    } else if (address_n_count == 5 && address_n[0] == PATH_HARDENED + 49) {
+      account_type = ACCOUNT_BIP49;
+    } else if (address_n_count == 5 && address_n[0] == PATH_HARDENED + 84) {
+      account_type = ACCOUNT_BIP84;
+    } else if (address_n_count == 5 && address_n[0] == PATH_HARDENED + 86) {
+      account_type = ACCOUNT_BIP86;
+    } else if (address_n_count == 6 && address_n[0] == PATH_SLIP25_PURPOSE &&
+               (address_n[3] & PATH_HARDENED)) {
+      account_type = ACCOUNT_SLIP25;
+    }
+  }
+
   // known BIP44/49/84/86 path
   static char path[100];
-  if (address_n_count == 5 &&
-      (address_n[0] == (PATH_HARDENED + 44) ||
-       address_n[0] == (PATH_HARDENED + 49) ||
-       address_n[0] == (PATH_HARDENED + 84) ||
-       address_n[0] == (PATH_HARDENED + 86)) &&
-      (address_n[1] & PATH_HARDENED) && (address_n[2] & PATH_HARDENED) &&
-      (address_n[3] <= 1) && (address_n[4] <= BIP32_MAX_LAST_ELEMENT)) {
-    bool taproot = (address_n[0] == (PATH_HARDENED + 86));
-    bool native_segwit = (address_n[0] == (PATH_HARDENED + 84));
-    bool p2sh_segwit = (address_n[0] == (PATH_HARDENED + 49));
+  if (account_type != ACCOUNT_NONE) {
     bool legacy = false;
     const CoinInfo *coin = coinBySlip44(address_n[1]);
     const char *abbr = 0;
-    if (taproot) {
+    if (account_type == ACCOUNT_BIP86 || account_type == ACCOUNT_SLIP25) {
       if (coin && coin->has_taproot && coin->bech32_prefix) {
         abbr = coin->coin_shortcut;
       }
-    } else if (native_segwit) {
+    } else if (account_type == ACCOUNT_BIP84) {
       if (coin && coin->has_segwit && coin->bech32_prefix) {
         abbr = coin->coin_shortcut;
       }
-    } else if (p2sh_segwit) {
+    } else if (account_type == ACCOUNT_BIP49) {
       if (coin && coin->has_segwit) {
         abbr = coin->coin_shortcut;
       }
@@ -125,34 +137,41 @@ static const char *address_n_str(const uint32_t *address_n,
     if (abbr && accnum < 100) {
       memzero(path, sizeof(path));
       strlcpy(path, abbr, sizeof(path));
-      // account naming:
-      // "Legacy", "Legacy SegWit", "SegWit" and "Taproot"
-      // for BIP44/P2PKH, BIP49/P2SH-P2WPKH, BIP84/P2WPKH and BIP86/P2TR
-      // respectively.
-      // For non-segwit coins we use only BIP44 with no special naming.
+      // Account naming:
+      // "Legacy", "Legacy SegWit", "SegWit", "Taproot" and "Coinjoin" for
+      // BIP44/P2PKH, BIP49/P2SH-P2WPKH, BIP84/P2WPKH, BIP86/P2TR, SLIP25/P2TR
+      // respectively. For non-segwit coins we use only BIP44 with no special
+      // naming.
       if (legacy) {
         strlcat(path, " Legacy", sizeof(path));
-      } else if (p2sh_segwit) {
+      } else if (account_type == ACCOUNT_BIP49) {
         strlcat(path, " L.SegWit", sizeof(path));
-      } else if (native_segwit) {
+      } else if (account_type == ACCOUNT_BIP84) {
         strlcat(path, " SegWit", sizeof(path));
-      } else if (taproot) {
+      } else if (account_type == ACCOUNT_BIP86) {
         strlcat(path, " Taproot", sizeof(path));
+      } else if (account_type == ACCOUNT_SLIP25) {
+        strlcat(path, " Coinjoin", sizeof(path));
       }
+
       if (address_is_account) {
-        strlcat(path, " address #", sizeof(path));
+        strlcat(path, " address", sizeof(path));
       } else {
-        strlcat(path, " account #", sizeof(path));
+        strlcat(path, " account", sizeof(path));
       }
-      char acc[3] = {0};
-      memzero(acc, sizeof(acc));
-      if (accnum < 10) {
-        acc[0] = '0' + accnum;
-      } else {
-        acc[0] = '0' + (accnum / 10);
-        acc[1] = '0' + (accnum % 10);
+
+      if (!(account_type == ACCOUNT_SLIP25 && accnum == 1)) {
+        char acc[5] = {' ', '#'};
+        if (accnum < 10) {
+          acc[2] = '0' + accnum;
+          acc[3] = '\0';
+        } else {
+          acc[2] = '0' + (accnum / 10);
+          acc[3] = '0' + (accnum % 10);
+          acc[4] = '\0';
+        }
+        strlcat(path, acc, sizeof(path));
       }
-      strlcat(path, acc, sizeof(path));
       return path;
     }
   }
@@ -236,7 +255,17 @@ const char **split_message_hex(const uint8_t *msg, uint32_t len) {
   return split_message((const uint8_t *)hex, size * 2, 16);
 }
 
-void *layoutLast = layoutHome;
+void *layoutLast = NULL;
+
+void layoutDialogSwipeWrapping(const BITMAP *icon, const char *btnNo,
+                               const char *btnYes, const char *heading,
+                               const char *description, const char *wrap_text) {
+  const uint32_t row_len = 18;
+  const char **str =
+      split_message((const uint8_t *)wrap_text, strlen(wrap_text), row_len);
+  layoutDialogSwipe(icon, btnNo, btnYes, NULL, heading, description, str[0],
+                    str[1], str[2], str[3]);
+}
 
 void layoutDialogSwipe(const BITMAP *icon, const char *btnNo,
                        const char *btnYes, const char *desc, const char *line1,
@@ -268,18 +297,36 @@ void layoutProgressSwipe(const char *desc, int permil) {
 }
 
 void layoutScreensaver(void) {
-  layoutLast = layoutScreensaver;
-  oledClear();
-  oledRefresh();
+  if (trezor_is_busy()) {
+    // Busy screen overrides the screensaver.
+    layoutBusyscreen();
+  } else {
+    layoutLast = layoutScreensaver;
+    oledClear();
+    oledRefresh();
+  }
 }
 
 void layoutHome(void) {
-  if (layoutLast == layoutHome || layoutLast == layoutScreensaver) {
+  if (layoutLast != layoutHomescreen && layoutLast != layoutBusyscreen) {
+    // Reset lock screen timeout
+    system_millis_lock_start = timer_ms();
+  }
+
+  if (trezor_is_busy()) {
+    layoutBusyscreen();
+  } else {
+    layoutHomescreen();
+  }
+}
+
+void layoutHomescreen(void) {
+  if (layoutLast == layoutHomescreen || layoutLast == layoutScreensaver) {
     oledClear();
   } else {
     layoutSwipe();
   }
-  layoutLast = layoutHome;
+  layoutLast = layoutHomescreen;
 
   char label[MAX_LABEL_LEN + 1] = _("Go to trezor.io/start");
   if (config_isInitialized()) {
@@ -321,9 +368,19 @@ void layoutHome(void) {
     oledDrawStringCenter(OLED_WIDTH / 2, 0, "NEEDS BACKUP!", FONT_STANDARD);
   }
   oledRefresh();
+}
 
-  // Reset lock screen timeout
-  system_millis_lock_start = timer_ms();
+void layoutBusyscreen(void) {
+  if (layoutLast == layoutBusyscreen || layoutLast == layoutScreensaver) {
+    oledClear();
+  } else {
+    layoutSwipe();
+  }
+  layoutLast = layoutBusyscreen;
+
+  layoutDialog(&bmp_icon_warning, NULL, NULL, NULL, _("Please wait"), NULL,
+               _("Coinjoin in progress."), NULL, _("Do not disconnect"),
+               _("your Trezor."));
 }
 
 static void render_address_dialog(const CoinInfo *coin, const char *address,
@@ -380,8 +437,11 @@ static size_t format_coin_amount(uint64_t amount, const char *prefix,
   switch (amount_unit) {
     case AmountUnit_SATOSHI:
       decimals = 0;
-      strlcpy(suffix + 1, "sat ", sizeof(suffix) - 1);
-      strlcpy(suffix + 5, coin->coin_shortcut, sizeof(suffix) - 5);
+      strlcpy(suffix + 1, "sat", sizeof(suffix) - 1);
+      if (strcmp(coin->coin_shortcut, "BTC") != 0) {
+        strlcpy(suffix + 4, " ", sizeof(suffix) - 4);
+        strlcpy(suffix + 5, coin->coin_shortcut, sizeof(suffix) - 5);
+      }
       break;
     case AmountUnit_MILLIBITCOIN:
       if (decimals >= 6) {
@@ -416,53 +476,11 @@ void layoutConfirmOutput(const CoinInfo *coin, AmountUnit amount_unit,
   strlcat(str_out, " to", sizeof(str_out));
   const char *address = out->address;
   const char *extra_line =
-      (out->address_n_count > 0)
+      (out->address_n_count > 0 && !out->has_multisig)
           ? address_n_str(out->address_n, out->address_n_count, false)
           : 0;
   render_address_dialog(coin, address, _("Confirm sending"), str_out,
                         extra_line);
-}
-
-void layoutConfirmOmni(const uint8_t *data, uint32_t size) {
-  const char *desc = NULL;
-  char str_out[32] = {0};
-  uint32_t tx_type = 0, currency = 0;
-  REVERSE32(*(const uint32_t *)(data + 4), tx_type);
-  if (tx_type == 0x00000000 && size == 20) {  // OMNI simple send
-    desc = _("Simple send of ");
-    REVERSE32(*(const uint32_t *)(data + 8), currency);
-    const char *suffix = " UNKN";
-    bool divisible = false;
-    switch (currency) {
-      case 1:
-        suffix = " OMNI";
-        divisible = true;
-        break;
-      case 2:
-        suffix = " tOMNI";
-        divisible = true;
-        break;
-      case 3:
-        suffix = " MAID";
-        divisible = false;
-        break;
-      case 31:
-        suffix = " USDT";
-        divisible = true;
-        break;
-    }
-    uint64_t amount_be = 0, amount = 0;
-    memcpy(&amount_be, data + 12, sizeof(uint64_t));
-    REVERSE64(amount_be, amount);
-    bn_format_amount(amount, NULL, suffix, divisible ? 8 : 0, str_out,
-                     sizeof(str_out));
-  } else {
-    desc = _("Unknown transaction");
-    str_out[0] = 0;
-  }
-  layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"), NULL,
-                    _("Confirm OMNI Transaction:"), NULL, desc, NULL, str_out,
-                    NULL);
 }
 
 bool is_valid_ascii(const uint8_t *data, uint32_t size) {
@@ -507,45 +525,81 @@ static uint64_t div_round(uint64_t numer, uint64_t denom) {
   return numer / denom + (2 * (numer % denom) >= denom);
 }
 
-static bool formatFeeRate(uint64_t fee, uint64_t tx_weight, char *output,
-                          size_t output_length, bool segwit) {
-  // Convert transaction weight to virtual transaction size, which is is defined
+static bool formatComputedFeeRate(uint64_t fee, uint64_t tx_weight,
+                                  char *output, size_t output_length,
+                                  bool segwit, bool parentheses) {
+  // Convert transaction weight to virtual transaction size, which is defined
   // as tx_weight / 4 rounded up to the next integer.
   // https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki#transaction-size-calculations
   uint64_t tx_size = (tx_weight + 3) / 4;
 
-  // Compute fee rate and modify it in place for the bn_format_uint64()
-  // function. We multiply by 10, because we want bn_format_uint64() to display
-  // one decimal digit.
-  uint64_t fee_rate_multiplied = div_round(10 * fee, tx_size);
+  // Compute fee rate and modify it in place for the bn_format_amount()
+  // function. We multiply by 100, because we want bn_format_amount() to display
+  // two decimal digits.
+  int decimals = 2;
+  int multiplier = 100;
+  if (fee > (UINT64_MAX / multiplier)) {
+    // Value overflow. Omit the decimal digits.
+    decimals = 0;
+    multiplier = 1;
+  }
+  uint64_t fee_rate_multiplied = div_round(multiplier * fee, tx_size);
 
-  return bn_format_amount(fee_rate_multiplied, "(",
-                          segwit ? " sat/vB)" : " sat/B)", 1, output,
-                          output_length) != 0;
+  size_t length = bn_format_amount(
+      fee_rate_multiplied, parentheses ? "(" : NULL,
+      segwit ? " sat/vB" : " sat/B", decimals, output, output_length);
+  if (length == 0) {
+    return false;
+  }
+
+  if (parentheses) {
+    if (length + 2 > output_length) {
+      return false;
+    }
+    output[length] = ')';
+    output[length + 1] = '\0';
+  }
+  return true;
+}
+
+static bool formatFeeRate(uint64_t fee_per_kvbyte, char *output,
+                          size_t output_length, bool segwit) {
+  return formatComputedFeeRate(fee_per_kvbyte, 4000, output, output_length,
+                               segwit, false);
 }
 
 void layoutConfirmTx(const CoinInfo *coin, AmountUnit amount_unit,
-                     uint64_t total_in, uint64_t total_out, uint64_t change_out,
+                     uint64_t total_in, uint64_t external_in,
+                     uint64_t total_out, uint64_t change_out,
                      uint64_t tx_weight) {
   char str_out[32] = {0};
   formatAmountDifference(coin, amount_unit, total_in, change_out, str_out,
                          sizeof(str_out));
 
-  char str_fee[32] = {0};
-  formatAmountDifference(coin, amount_unit, total_in, total_out, str_fee,
-                         sizeof(str_fee));
+  if (external_in == 0) {
+    char str_fee[32] = {0};
+    formatAmountDifference(coin, amount_unit, total_in, total_out, str_fee,
+                           sizeof(str_fee));
 
-  char str_fee_rate[32] = {0};
-  bool show_fee_rate = total_in >= total_out;
+    char str_fee_rate[32] = {0};
+    bool show_fee_rate = total_in >= total_out;
 
-  if (show_fee_rate) {
-    formatFeeRate(total_in - total_out, tx_weight, str_fee_rate,
-                  sizeof(str_fee_rate), coin->has_segwit);
+    if (show_fee_rate) {
+      formatComputedFeeRate(total_in - total_out, tx_weight, str_fee_rate,
+                            sizeof(str_fee_rate), coin->has_segwit, true);
+    }
+
+    layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"), NULL,
+                      _("Confirm sending:"), str_out, _("including fee:"),
+                      str_fee, show_fee_rate ? str_fee_rate : NULL, NULL);
+  } else {
+    char str_spend[32] = {0};
+    formatAmountDifference(coin, amount_unit, total_in - external_in,
+                           change_out, str_spend, sizeof(str_spend));
+    layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"), NULL,
+                      _("You are contributing:"), str_spend,
+                      _("to the total amount:"), str_out, NULL, NULL);
   }
-
-  layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"), NULL,
-                    _("Confirm sending:"), str_out, _("including fee:"),
-                    str_fee, show_fee_rate ? str_fee_rate : NULL, NULL);
 }
 
 void layoutConfirmReplacement(const char *description, uint8_t txid[32]) {
@@ -586,7 +640,8 @@ void layoutConfirmModifyOutput(const CoinInfo *coin, AmountUnit amount_unit,
 }
 
 void layoutConfirmModifyFee(const CoinInfo *coin, AmountUnit amount_unit,
-                            uint64_t fee_old, uint64_t fee_new) {
+                            uint64_t fee_old, uint64_t fee_new,
+                            uint64_t tx_weight) {
   char str_fee_change[32] = {0};
   char str_fee_new[32] = {0};
   char *question = NULL;
@@ -605,9 +660,14 @@ void layoutConfirmModifyFee(const CoinInfo *coin, AmountUnit amount_unit,
   format_coin_amount(fee_new, NULL, coin, amount_unit, str_fee_new,
                      sizeof(str_fee_new));
 
+  char str_fee_rate[32] = {0};
+
+  formatComputedFeeRate(fee_new, tx_weight, str_fee_rate, sizeof(str_fee_rate),
+                        coin->has_segwit, true);
+
   layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"), NULL,
-                    question, str_fee_change, NULL, _("Transaction fee:"),
-                    str_fee_new, NULL);
+                    question, str_fee_change, _("Transaction fee:"),
+                    str_fee_new, str_fee_rate, NULL);
 }
 
 void layoutFeeOverThreshold(const CoinInfo *coin, AmountUnit amount_unit,
@@ -617,6 +677,15 @@ void layoutFeeOverThreshold(const CoinInfo *coin, AmountUnit amount_unit,
   layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"), NULL,
                     _("Fee"), str_fee, _("is unexpectedly high."), NULL,
                     _("Send anyway?"), NULL);
+}
+
+void layoutFeeRateOverThreshold(const CoinInfo *coin, uint32_t fee_per_kvbyte) {
+  char str_fee_rate[32] = {0};
+  formatFeeRate(fee_per_kvbyte, str_fee_rate, sizeof(str_fee_rate),
+                coin->has_segwit);
+  layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"), NULL,
+                    _("Fee rate"), str_fee_rate, _("is unexpectedly high."),
+                    NULL, _("Proceed anyway?"), NULL);
 }
 
 void layoutChangeCountOverThreshold(uint32_t change_count) {
@@ -658,6 +727,37 @@ void layoutConfirmNondefaultLockTime(uint32_t lock_time,
                       _("Locktime for this"), _("transaction is set to"),
                       str_type, str_locktime, _("Continue?"), NULL);
   }
+}
+
+void layoutAuthorizeCoinJoin(const CoinInfo *coin, uint64_t max_rounds,
+                             uint32_t max_fee_per_kvbyte,
+                             uint32_t max_coordinator_fee_rate, int page) {
+  if (page == 0) {
+    char str_max_rounds[32] = {0};
+    char str_fee_rate[32] = {0};
+    bn_format_amount(max_rounds, NULL, NULL, 0, str_max_rounds,
+                     sizeof(str_max_rounds));
+    formatFeeRate(max_fee_per_kvbyte, str_fee_rate, sizeof(str_fee_rate),
+                  coin->has_segwit);
+    layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"),
+                      _("Authorize coinjoin"), _("Maximum rounds:"),
+                      str_max_rounds, _("Maximum mining fee:"), str_fee_rate,
+                      NULL, NULL);
+  } else {
+    char str_coord_fee_rate[32] = {0};
+    // The coordination fee rate is in units of 10^-6 percent.
+    bn_format_amount(max_coordinator_fee_rate, NULL, "%", FEE_RATE_DECIMALS,
+                     str_coord_fee_rate, sizeof(str_coord_fee_rate));
+    layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"),
+                      _("Authorize coinjoin"), _("Maximum coordinator"),
+                      _("fee rate:"), str_coord_fee_rate, NULL, NULL, NULL);
+  }
+}
+
+void layoutConfirmCoinjoinAccess(void) {
+  layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"), NULL,
+                    _("Do you want to allow"), _("access to your"),
+                    _("coinjoin account?"), NULL, NULL, NULL);
 }
 
 void layoutVerifyAddress(const CoinInfo *coin, const char *address) {
@@ -749,6 +849,40 @@ void layoutResetWord(const char *word, int pass, int word_pos, bool last) {
 
 #define QR_MAX_VERSION 9
 
+static void renderQR(const char *text) {
+  uint8_t codedata[qrcodegen_BUFFER_LEN_FOR_VERSION(QR_MAX_VERSION)] = {0};
+  uint8_t tempdata[qrcodegen_BUFFER_LEN_FOR_VERSION(QR_MAX_VERSION)] = {0};
+
+  int side = 0;
+  if (qrcodegen_encodeText(text, tempdata, codedata, qrcodegen_Ecc_LOW,
+                           qrcodegen_VERSION_MIN, QR_MAX_VERSION,
+                           qrcodegen_Mask_AUTO, true)) {
+    side = qrcodegen_getSize(codedata);
+  }
+
+  oledInvert(0, 0, 63, 63);
+  if (side > 0 && side <= 29) {
+    int offset = 32 - side;
+    for (int i = 0; i < side; i++) {
+      for (int j = 0; j < side; j++) {
+        if (qrcodegen_getModule(codedata, i, j)) {
+          oledBox(offset + i * 2, offset + j * 2, offset + 1 + i * 2,
+                  offset + 1 + j * 2, false);
+        }
+      }
+    }
+  } else if (side > 0 && side <= 60) {
+    int offset = 32 - (side / 2);
+    for (int i = 0; i < side; i++) {
+      for (int j = 0; j < side; j++) {
+        if (qrcodegen_getModule(codedata, i, j)) {
+          oledClearPixel(offset + i, offset + j);
+        }
+      }
+    }
+  }
+}
+
 void layoutAddress(const char *address, const char *desc, bool qrcode,
                    bool ignorecase, const uint32_t *address_n,
                    size_t address_n_count, bool address_is_account) {
@@ -770,37 +904,7 @@ void layoutAddress(const char *address, const char *desc, bool qrcode,
                                 : address[i];
       }
     }
-    uint8_t codedata[qrcodegen_BUFFER_LEN_FOR_VERSION(QR_MAX_VERSION)] = {0};
-    uint8_t tempdata[qrcodegen_BUFFER_LEN_FOR_VERSION(QR_MAX_VERSION)] = {0};
-
-    int side = 0;
-    if (qrcodegen_encodeText(ignorecase ? address_upcase : address, tempdata,
-                             codedata, qrcodegen_Ecc_LOW, qrcodegen_VERSION_MIN,
-                             QR_MAX_VERSION, qrcodegen_Mask_AUTO, true)) {
-      side = qrcodegen_getSize(codedata);
-    }
-
-    oledInvert(0, 0, 63, 63);
-    if (side > 0 && side <= 29) {
-      int offset = 32 - side;
-      for (int i = 0; i < side; i++) {
-        for (int j = 0; j < side; j++) {
-          if (qrcodegen_getModule(codedata, i, j)) {
-            oledBox(offset + i * 2, offset + j * 2, offset + 1 + i * 2,
-                    offset + 1 + j * 2, false);
-          }
-        }
-      }
-    } else if (side > 0 && side <= 60) {
-      int offset = 32 - (side / 2);
-      for (int i = 0; i < side; i++) {
-        for (int j = 0; j < side; j++) {
-          if (qrcodegen_getModule(codedata, i, j)) {
-            oledClearPixel(offset + i, offset + j);
-          }
-        }
-      }
-    }
+    renderQR(ignorecase ? address_upcase : address);
   } else {
     if (desc) {
       oledDrawString(0, 0 * 9, desc, FONT_STANDARD);
@@ -836,14 +940,8 @@ void layoutAddress(const char *address, const char *desc, bool qrcode,
 }
 
 void layoutPublicKey(const uint8_t *pubkey) {
-  char desc[16] = {0};
-  strlcpy(desc, "Public Key: 00", sizeof(desc));
-  if (pubkey[0] == 1) {
-    /* ed25519 public key */
-    // pass - leave 00
-  } else {
-    data2hex(pubkey, 1, desc + 12);
-  }
+  char desc[] = "Public Key: 00";
+  data2hex(pubkey, 1, desc + 12);
   const char **str = split_message_hex(pubkey + 1, 32 * 2);
   layoutDialogSwipe(&bmp_icon_question, NULL, _("Continue"), NULL, desc, str[0],
                     str[1], str[2], str[3], NULL);
@@ -860,17 +958,21 @@ static void _layout_xpub(const char *xpub, const char *desc, int page) {
   }
 }
 
-void layoutXPUB(const char *xpub, int page) {
+void layoutXPUB(const char *xpub, int page, bool qrcode) {
   if (layoutLast != layoutAddress && layoutLast != layoutXPUB) {
     layoutSwipe();
   } else {
     oledClear();
   }
   layoutLast = layoutXPUB;
-  char desc[] = "XPUB _/2";
-  desc[5] = '1' + page;
-  _layout_xpub(xpub, desc, page);
-  layoutButtonNo(_("Cancel"), &bmp_btn_cancel);
+  if (qrcode) {
+    renderQR(xpub);
+  } else {
+    char desc[] = "XPUB _/2";
+    desc[5] = '1' + page;
+    _layout_xpub(xpub, desc, page);
+    layoutButtonNo(_("QR Code"), NULL);
+  }
   layoutButtonYes(_("Confirm"), &bmp_btn_confirm);
   oledRefresh();
 }
@@ -1048,203 +1150,6 @@ void layoutShowPassphrase(const char *passphrase) {
   oledRefresh();
 }
 
-#if !BITCOIN_ONLY
-
-void layoutNEMDialog(const BITMAP *icon, const char *btnNo, const char *btnYes,
-                     const char *desc, const char *line1, const char *address) {
-  static char first_third[NEM_ADDRESS_SIZE / 3 + 1];
-  strlcpy(first_third, address, sizeof(first_third));
-
-  static char second_third[NEM_ADDRESS_SIZE / 3 + 1];
-  strlcpy(second_third, &address[NEM_ADDRESS_SIZE / 3], sizeof(second_third));
-
-  const char *third_third = &address[NEM_ADDRESS_SIZE * 2 / 3];
-
-  layoutDialogSwipe(icon, btnNo, btnYes, desc, line1, first_third, second_third,
-                    third_third, NULL, NULL);
-}
-
-void layoutNEMTransferXEM(const char *desc, uint64_t quantity,
-                          const bignum256 *multiplier, uint64_t fee) {
-  char str_out[32] = {0}, str_fee[32] = {0};
-
-  nem_mosaicFormatAmount(NEM_MOSAIC_DEFINITION_XEM, quantity, multiplier,
-                         str_out, sizeof(str_out));
-  nem_mosaicFormatAmount(NEM_MOSAIC_DEFINITION_XEM, fee, NULL, str_fee,
-                         sizeof(str_fee));
-
-  layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Next"), desc,
-                    _("Confirm transfer of"), str_out, _("and network fee of"),
-                    str_fee, NULL, NULL);
-}
-
-void layoutNEMNetworkFee(const char *desc, bool confirm, const char *fee1_desc,
-                         uint64_t fee1, const char *fee2_desc, uint64_t fee2) {
-  char str_fee1[32] = {0}, str_fee2[32] = {0};
-
-  nem_mosaicFormatAmount(NEM_MOSAIC_DEFINITION_XEM, fee1, NULL, str_fee1,
-                         sizeof(str_fee1));
-
-  if (fee2_desc) {
-    nem_mosaicFormatAmount(NEM_MOSAIC_DEFINITION_XEM, fee2, NULL, str_fee2,
-                           sizeof(str_fee2));
-  }
-
-  layoutDialogSwipe(
-      &bmp_icon_question, _("Cancel"), confirm ? _("Confirm") : _("Next"), desc,
-      fee1_desc, str_fee1, fee2_desc, fee2_desc ? str_fee2 : NULL, NULL, NULL);
-}
-
-void layoutNEMTransferMosaic(const NEMMosaicDefinition *definition,
-                             uint64_t quantity, const bignum256 *multiplier,
-                             uint8_t network) {
-  char str_out[32] = {0}, str_levy[32] = {0};
-
-  nem_mosaicFormatAmount(definition, quantity, multiplier, str_out,
-                         sizeof(str_out));
-
-  if (definition->has_levy) {
-    nem_mosaicFormatLevy(definition, quantity, multiplier, network, str_levy,
-                         sizeof(str_levy));
-  }
-
-  layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Next"),
-                    definition->has_name ? definition->name : _("Mosaic"),
-                    _("Confirm transfer of"), str_out,
-                    definition->has_levy ? _("and levy of") : NULL,
-                    definition->has_levy ? str_levy : NULL, NULL, NULL);
-}
-
-void layoutNEMTransferUnknownMosaic(const char *namespace, const char *mosaic,
-                                    uint64_t quantity,
-                                    const bignum256 *multiplier) {
-  char mosaic_name[32] = {0};
-  nem_mosaicFormatName(namespace, mosaic, mosaic_name, sizeof(mosaic_name));
-
-  char str_out[32] = {0};
-  nem_mosaicFormatAmount(NULL, quantity, multiplier, str_out, sizeof(str_out));
-
-  char *decimal = strchr(str_out, '.');
-  if (decimal != NULL) {
-    *decimal = '\0';
-  }
-
-  layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("I take the risk"),
-                    _("Unknown Mosaic"), _("Confirm transfer of"), str_out,
-                    _("raw units of"), mosaic_name, NULL, NULL);
-}
-
-void layoutNEMTransferPayload(const uint8_t *payload, size_t length,
-                              bool encrypted) {
-  if (length >= 1 && payload[0] == 0xFE) {
-    char encoded[(length - 1) * 2 + 1];
-    memset(encoded, 0, sizeof(encoded));
-
-    data2hex(&payload[1], length - 1, encoded);
-
-    const char **str =
-        split_message((uint8_t *)encoded, sizeof(encoded) - 1, 16);
-    layoutDialogSwipe(
-        &bmp_icon_question, _("Cancel"), _("Next"),
-        encrypted ? _("Encrypted hex data") : _("Unencrypted hex data"), str[0],
-        str[1], str[2], str[3], NULL, NULL);
-  } else {
-    const char **str = split_message(payload, length, 16);
-    layoutDialogSwipe(
-        &bmp_icon_question, _("Cancel"), _("Next"),
-        encrypted ? _("Encrypted message") : _("Unencrypted message"), str[0],
-        str[1], str[2], str[3], NULL, NULL);
-  }
-}
-
-void layoutNEMMosaicDescription(const char *description) {
-  const char **str =
-      split_message((uint8_t *)description, strlen(description), 16);
-  layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Next"),
-                    _("Mosaic Description"), str[0], str[1], str[2], str[3],
-                    NULL, NULL);
-}
-
-void layoutNEMLevy(const NEMMosaicDefinition *definition, uint8_t network) {
-  const NEMMosaicDefinition *mosaic = NULL;
-  if (nem_mosaicMatches(definition, definition->levy_namespace,
-                        definition->levy_mosaic, network)) {
-    mosaic = definition;
-  } else {
-    mosaic = nem_mosaicByName(definition->levy_namespace,
-                              definition->levy_mosaic, network);
-  }
-
-  char mosaic_name[32] = {0};
-  if (mosaic == NULL) {
-    nem_mosaicFormatName(definition->levy_namespace, definition->levy_mosaic,
-                         mosaic_name, sizeof(mosaic_name));
-  }
-
-  char str_out[32] = {0};
-
-  switch (definition->levy) {
-    case NEMMosaicLevy_MosaicLevy_Percentile:
-      bn_format_amount(definition->fee, NULL, NULL, 0, str_out,
-                       sizeof(str_out));
-
-      layoutDialogSwipe(
-          &bmp_icon_question, _("Cancel"), _("Next"), _("Percentile Levy"),
-          _("Raw levy value is"), str_out, _("in"),
-          mosaic ? (mosaic == definition ? _("the same mosaic") : mosaic->name)
-                 : mosaic_name,
-          NULL, NULL);
-      break;
-
-    case NEMMosaicLevy_MosaicLevy_Absolute:
-    default:
-      nem_mosaicFormatAmount(mosaic, definition->fee, NULL, str_out,
-                             sizeof(str_out));
-      layoutDialogSwipe(
-          &bmp_icon_question, _("Cancel"), _("Next"), _("Absolute Levy"),
-          _("Levy is"), str_out,
-          mosaic ? (mosaic == definition ? _("in the same mosaic") : NULL)
-                 : _("in raw units of"),
-          mosaic ? NULL : mosaic_name, NULL, NULL);
-      break;
-  }
-}
-
-#endif
-
-static inline bool is_slip18(const uint32_t *address_n,
-                             size_t address_n_count) {
-  // m / 10018' / [0-9]'
-  return address_n_count == 2 && address_n[0] == (PATH_HARDENED + 10018) &&
-         (address_n[1] & PATH_HARDENED) &&
-         (address_n[1] & PATH_UNHARDEN_MASK) <= 9;
-}
-
-void layoutCosiSign(const uint32_t *address_n, size_t address_n_count,
-                    const uint8_t *data, uint32_t len) {
-  char *desc = _("CoSi sign message?");
-  char desc_buf[32] = {0};
-  if (is_slip18(address_n, address_n_count)) {
-    strlcpy(desc_buf, _("CoSi sign index #?"), sizeof(desc_buf));
-    desc_buf[16] = '0' + (address_n[1] & PATH_UNHARDEN_MASK);
-    desc = desc_buf;
-  }
-  char str[4][17] = {0};
-  if (len == 32) {
-    data2hex(data, 8, str[0]);
-    data2hex(data + 8, 8, str[1]);
-    data2hex(data + 16, 8, str[2]);
-    data2hex(data + 24, 8, str[3]);
-  } else {
-    strlcpy(str[0], "Data", sizeof(str[0]));
-    strlcpy(str[1], "of", sizeof(str[1]));
-    strlcpy(str[2], "unsupported", sizeof(str[2]));
-    strlcpy(str[3], "length", sizeof(str[3]));
-  }
-  layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"), desc, str[0],
-                    str[1], str[2], str[3], NULL, NULL);
-}
-
 void layoutConfirmAutoLockDelay(uint32_t delay_ms) {
   char line[sizeof("after 4294967296 minutes?")] = {0};
 
@@ -1305,4 +1210,10 @@ void layoutConfirmHash(const BITMAP *icon, const char *description,
   layoutButtonNo(_("Cancel"), &bmp_btn_cancel);
   layoutButtonYes(_("Confirm"), &bmp_btn_confirm);
   oledRefresh();
+}
+
+void layoutConfirmOwnershipProof(void) {
+  layoutDialogSwipe(&bmp_icon_question, _("Cancel"), _("Confirm"), NULL,
+                    _("Do you want to"), _("create a proof of"),
+                    _("ownership?"), NULL, NULL, NULL);
 }

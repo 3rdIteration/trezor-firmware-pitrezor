@@ -1,46 +1,69 @@
-from trezor.utils import BufferReader
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from trezor.utils import BufferReader
 
 
 def read_compact_size(r: BufferReader) -> int:
-    prefix = r.get()
+    get = r.get  # local_cache_attribute
+
+    prefix = get()
     if prefix < 253:
         n = prefix
     elif prefix == 253:
-        n = r.get()
-        n += r.get() << 8
+        n = get()
+        n += get() << 8
     elif prefix == 254:
-        n = r.get()
-        n += r.get() << 8
-        n += r.get() << 16
-        n += r.get() << 24
+        n = get()
+        n += get() << 8
+        n += get() << 16
+        n += get() << 24
     elif prefix == 255:
-        n = r.get()
-        n += r.get() << 8
-        n += r.get() << 16
-        n += r.get() << 24
-        n += r.get() << 32
-        n += r.get() << 40
-        n += r.get() << 48
-        n += r.get() << 56
+        n = get()
+        n += get() << 8
+        n += get() << 16
+        n += get() << 24
+        n += get() << 32
+        n += get() << 40
+        n += get() << 48
+        n += get() << 56
     else:
         raise ValueError
     return n
 
 
 def read_uint16_be(r: BufferReader) -> int:
-    n = r.get()
-    return (n << 8) + r.get()
+    data = r.read_memoryview(2)
+    return int.from_bytes(data, "big")
 
 
 def read_uint32_be(r: BufferReader) -> int:
-    n = r.get()
-    for _ in range(3):
-        n = (n << 8) + r.get()
-    return n
+    data = r.read_memoryview(4)
+    return int.from_bytes(data, "big")
 
 
 def read_uint64_be(r: BufferReader) -> int:
-    n = r.get()
-    for _ in range(7):
-        n = (n << 8) + r.get()
-    return n
+    data = r.read_memoryview(8)
+    return int.from_bytes(data, "big")
+
+
+def read_uint16_le(r: BufferReader) -> int:
+    data = r.read_memoryview(2)
+    return int.from_bytes(data, "little")
+
+
+def read_uint32_le(r: BufferReader) -> int:
+    data = r.read_memoryview(4)
+    return int.from_bytes(data, "little")
+
+
+def read_uint64_le(r: BufferReader) -> int:
+    data = r.read_memoryview(8)
+    return int.from_bytes(data, "little")
+
+
+def read_int64_le(r: BufferReader) -> int:
+    value = read_uint64_le(r)
+    if value >= 1 << 63:
+        value -= 1 << 64
+    return value

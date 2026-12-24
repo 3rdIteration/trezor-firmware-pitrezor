@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -17,10 +17,12 @@
 import pytest
 
 from trezorlib import btc, messages
-from trezorlib.debuglink import TrezorClientDebugLink as Client
+from trezorlib.debuglink import DebugSession as Session
 from trezorlib.tools import H_, parse_path
 
-from ...bip32 import deserialize
+from ...bip32 import deserialize, public_ckd
+from ...common import is_core
+from ...input_flows import InputFlowConfirmAllWarnings
 from ...tx_cache import TxCache
 from .signtx import (
     assert_tx_matches,
@@ -59,7 +61,7 @@ TXHASH_1c022d = bytes.fromhex(
 )
 
 
-def test_send_p2sh(client: Client):
+def test_send_p2sh(session: Session):
     # input tx: 20912f98ea3ed849042efed0fdac8cb4fc301961c5988cba56902d8ffb61c337
 
     inp1 = messages.TxInputType(
@@ -80,14 +82,16 @@ def test_send_p2sh(client: Client):
         script_type=messages.OutputScriptType.PAYTOADDRESS,
         amount=123_456_789 - 11_000 - 12_300_000,
     )
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
                 request_output(0),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 request_output(1),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(0),
                 request_meta(TXHASH_20912f),
@@ -102,7 +106,7 @@ def test_send_p2sh(client: Client):
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client, "Testnet", [inp1], [out1, out2], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1, out2], prev_txes=TX_API_TESTNET
         )
 
     assert_tx_matches(
@@ -112,7 +116,7 @@ def test_send_p2sh(client: Client):
     )
 
 
-def test_send_p2sh_change(client: Client):
+def test_send_p2sh_change(session: Session):
     # input tx: 20912f98ea3ed849042efed0fdac8cb4fc301961c5988cba56902d8ffb61c337
 
     inp1 = messages.TxInputType(
@@ -133,12 +137,13 @@ def test_send_p2sh_change(client: Client):
         script_type=messages.OutputScriptType.PAYTOP2SHWITNESS,
         amount=123_456_789 - 11_000 - 12_300_000,
     )
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
                 request_output(0),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 request_output(1),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(0),
@@ -154,7 +159,7 @@ def test_send_p2sh_change(client: Client):
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client, "Testnet", [inp1], [out1, out2], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1, out2], prev_txes=TX_API_TESTNET
         )
 
     # Transaction does not exist on the blockchain, not using assert_tx_matches()
@@ -164,7 +169,7 @@ def test_send_p2sh_change(client: Client):
     )
 
 
-def test_send_native(client: Client):
+def test_send_native(session: Session):
     # input tx: b36780ceb86807ca6e7535a6fd418b1b788cb9b227d2c8a26a0de295e523219e
 
     inp1 = messages.TxInputType(
@@ -185,14 +190,16 @@ def test_send_native(client: Client):
         script_type=messages.OutputScriptType.PAYTOADDRESS,
         amount=100_000 - 40_000 - 10_000,
     )
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
                 request_output(0),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 request_output(1),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(0),
                 request_meta(TXHASH_b36780),
@@ -207,7 +214,7 @@ def test_send_native(client: Client):
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client, "Testnet", [inp1], [out1, out2], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1, out2], prev_txes=TX_API_TESTNET
         )
 
     assert_tx_matches(
@@ -217,7 +224,7 @@ def test_send_native(client: Client):
     )
 
 
-def test_send_to_taproot(client: Client):
+def test_send_to_taproot(session: Session):
     # input tx: ec16dc5a539c5d60001a7471c37dbb0b5294c289c77df8bd07870b30d73e2231
 
     inp1 = messages.TxInputType(
@@ -237,9 +244,9 @@ def test_send_to_taproot(client: Client):
         script_type=messages.OutputScriptType.PAYTOADDRESS,
         amount=10_000 - 7_000 - 200,
     )
-    with client:
+    with session.test_ctx:
         _, serialized_tx = btc.sign_tx(
-            client, "Testnet", [inp1], [out1, out2], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1, out2], prev_txes=TX_API_TESTNET
         )
 
     assert_tx_matches(
@@ -249,7 +256,7 @@ def test_send_to_taproot(client: Client):
     )
 
 
-def test_send_native_change(client: Client):
+def test_send_native_change(session: Session):
     # input tx: fcb3f5436224900afdba50e9e763d98b920dfed056e552040d99ea9bc03a9d83
 
     inp1 = messages.TxInputType(
@@ -270,12 +277,13 @@ def test_send_native_change(client: Client):
         script_type=messages.OutputScriptType.PAYTOWITNESS,
         amount=100_000 - 40_000 - 10_000,
     )
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
                 request_output(0),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 request_output(1),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(0),
@@ -292,7 +300,7 @@ def test_send_native_change(client: Client):
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client, "Testnet", [inp1], [out1, out2], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1, out2], prev_txes=TX_API_TESTNET
         )
 
     assert_tx_matches(
@@ -302,7 +310,7 @@ def test_send_native_change(client: Client):
     )
 
 
-def test_send_both(client: Client):
+def test_send_both(session: Session):
     # input 1 tx: 65047a2b107d6301d72d4a1e49e7aea9cf06903fdc4ae74a4a9bba9bc1a414d2
     # input 2 tx: d159fd2fcb5854a7c8b275d598765a446f1e2ff510bf077545a404a0c9db65f7
 
@@ -336,17 +344,24 @@ def test_send_both(client: Client):
         script_type=messages.OutputScriptType.PAYTOADDRESS,
     )
 
-    with client:
+    with session.test_ctx as client:
+        if is_core(client):
+            IF = InputFlowConfirmAllWarnings(client)
+            client.set_input_flow(IF.get())
         client.set_expected_responses(
             [
                 request_input(0),
                 request_input(1),
                 request_output(0),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 request_output(1),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 request_output(2),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
+                (is_core(session), messages.ButtonRequest(code=B.SignTx)),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(0),
                 request_meta(TXHASH_65047a),
@@ -370,7 +385,7 @@ def test_send_both(client: Client):
             ]
         )
         _, serialized_tx = btc.sign_tx(
-            client,
+            session,
             "Testnet",
             [inp1, inp2],
             [out1, out2, out3],
@@ -385,12 +400,12 @@ def test_send_both(client: Client):
 
 
 @pytest.mark.multisig
-def test_send_multisig_1(client: Client):
+def test_send_multisig_1(session: Session):
     # input tx: b9abfa0d4a28f6f25e1f6c0f974bfc3f7c5a44c4d381b1796e3fbeef51b560a6
 
     nodes = [
         btc.get_public_node(
-            client, parse_path(f"m/49h/1h/{index}h"), coin_name="Testnet"
+            session, parse_path(f"m/49h/1h/{index}h"), coin_name="Testnet"
         )
         for index in range(1, 4)
     ]
@@ -421,6 +436,7 @@ def test_send_multisig_1(client: Client):
         request_input(0),
         request_output(0),
         messages.ButtonRequest(code=B.ConfirmOutput),
+        (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
         messages.ButtonRequest(code=B.SignTx),
         request_input(0),
         request_meta(TXHASH_b9abfa),
@@ -436,10 +452,10 @@ def test_send_multisig_1(client: Client):
         request_finished(),
     ]
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(expected_responses)
         signatures, _ = btc.sign_tx(
-            client, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
         )
 
     # store signature
@@ -447,10 +463,10 @@ def test_send_multisig_1(client: Client):
     # sign with third key
     inp1.address_n[2] = H_(3)
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(expected_responses)
         _, serialized_tx = btc.sign_tx(
-            client, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
         )
 
     assert_tx_matches(
@@ -461,12 +477,12 @@ def test_send_multisig_1(client: Client):
 
 
 @pytest.mark.multisig
-def test_send_multisig_2(client: Client):
+def test_send_multisig_2(session: Session):
     # input tx: b9abfa0d4a28f6f25e1f6c0f974bfc3f7c5a44c4d381b1796e3fbeef51b560a6
 
     nodes = [
         btc.get_public_node(
-            client, parse_path(f"m/84h/1h/{index}h"), coin_name="Testnet"
+            session, parse_path(f"m/84h/1h/{index}h"), coin_name="Testnet"
         )
         for index in range(1, 4)
     ]
@@ -497,6 +513,7 @@ def test_send_multisig_2(client: Client):
         request_input(0),
         request_output(0),
         messages.ButtonRequest(code=B.ConfirmOutput),
+        (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
         messages.ButtonRequest(code=B.SignTx),
         request_input(0),
         request_meta(TXHASH_b9abfa),
@@ -512,10 +529,10 @@ def test_send_multisig_2(client: Client):
         request_finished(),
     ]
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(expected_responses)
         signatures, _ = btc.sign_tx(
-            client, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
         )
 
     # store signature
@@ -523,10 +540,10 @@ def test_send_multisig_2(client: Client):
     # sign with first key
     inp1.address_n[2] = H_(1)
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(expected_responses)
         _, serialized_tx = btc.sign_tx(
-            client, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
         )
 
     assert_tx_matches(
@@ -537,12 +554,12 @@ def test_send_multisig_2(client: Client):
 
 
 @pytest.mark.multisig
-def test_send_multisig_3_change(client: Client):
+def test_send_multisig_3_change(session: Session):
     # input tx: b9abfa0d4a28f6f25e1f6c0f974bfc3f7c5a44c4d381b1796e3fbeef51b560a6
 
     nodes = [
         btc.get_public_node(
-            client, parse_path(f"m/84h/1h/{index}h"), coin_name="Testnet"
+            session, parse_path(f"m/84h/1h/{index}h"), coin_name="Testnet"
         )
         for index in range(1, 4)
     ]
@@ -579,6 +596,9 @@ def test_send_multisig_3_change(client: Client):
     expected_responses = [
         request_input(0),
         request_output(0),
+        messages.ButtonRequest(code=B.UnknownDerivationPath),
+        messages.ButtonRequest(code=B.ConfirmOutput),
+        (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
         messages.ButtonRequest(code=B.SignTx),
         request_input(0),
         request_meta(TXHASH_b9abfa),
@@ -594,10 +614,13 @@ def test_send_multisig_3_change(client: Client):
         request_finished(),
     ]
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(expected_responses)
+        if is_core(session):
+            IF = InputFlowConfirmAllWarnings(session)
+            client.set_input_flow(IF.get())
         signatures, _ = btc.sign_tx(
-            client, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
         )
 
     # store signature
@@ -606,10 +629,13 @@ def test_send_multisig_3_change(client: Client):
     inp1.address_n[2] = H_(3)
     out1.address_n[2] = H_(3)
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(expected_responses)
+        if is_core(session):
+            IF = InputFlowConfirmAllWarnings(session)
+            client.set_input_flow(IF.get())
         _, serialized_tx = btc.sign_tx(
-            client, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
         )
 
     assert_tx_matches(
@@ -620,12 +646,12 @@ def test_send_multisig_3_change(client: Client):
 
 
 @pytest.mark.multisig
-def test_send_multisig_4_change(client: Client):
+def test_send_multisig_4_change(session: Session):
     # input tx: b9abfa0d4a28f6f25e1f6c0f974bfc3f7c5a44c4d381b1796e3fbeef51b560a6
 
     nodes = [
         btc.get_public_node(
-            client, parse_path(f"m/49h/1h/{index}h"), coin_name="Testnet"
+            session, parse_path(f"m/49h/1h/{index}h"), coin_name="Testnet"
         )
         for index in range(1, 4)
     ]
@@ -662,6 +688,9 @@ def test_send_multisig_4_change(client: Client):
     expected_responses = [
         request_input(0),
         request_output(0),
+        messages.ButtonRequest(code=B.UnknownDerivationPath),
+        messages.ButtonRequest(code=B.ConfirmOutput),
+        (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
         messages.ButtonRequest(code=B.SignTx),
         request_input(0),
         request_meta(TXHASH_b9abfa),
@@ -677,10 +706,13 @@ def test_send_multisig_4_change(client: Client):
         request_finished(),
     ]
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(expected_responses)
+        if is_core(session):
+            IF = InputFlowConfirmAllWarnings(session)
+            client.set_input_flow(IF.get())
         signatures, _ = btc.sign_tx(
-            client, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
         )
 
     # store signature
@@ -689,10 +721,13 @@ def test_send_multisig_4_change(client: Client):
     inp1.address_n[2] = H_(3)
     out1.address_n[2] = H_(3)
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(expected_responses)
+        if is_core(session):
+            IF = InputFlowConfirmAllWarnings(session)
+            client.set_input_flow(IF.get())
         _, serialized_tx = btc.sign_tx(
-            client, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1], [out1], prev_txes=TX_API_TESTNET
         )
 
     assert_tx_matches(
@@ -702,7 +737,7 @@ def test_send_multisig_4_change(client: Client):
     )
 
 
-def test_multisig_mismatch_inputs_single(client: Client):
+def test_multisig_mismatch_inputs_single(session: Session):
     # Ensure that if there is a non-multisig input, then a multisig output
     # will not be identified as a change output.
 
@@ -756,16 +791,18 @@ def test_multisig_mismatch_inputs_single(client: Client):
         amount=100_000 + 100_000 - 50_000 - 10_000,
     )
 
-    with client:
+    with session.test_ctx as client:
         client.set_expected_responses(
             [
                 request_input(0),
                 request_input(1),
                 request_output(0),
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 request_output(1),
                 # Ensure that the multisig output is not identified as a change output.
                 messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
                 messages.ButtonRequest(code=B.SignTx),
                 request_input(0),
                 request_meta(TXHASH_1c022d),
@@ -790,7 +827,7 @@ def test_multisig_mismatch_inputs_single(client: Client):
         )
 
         _, serialized_tx = btc.sign_tx(
-            client, "Testnet", [inp1, inp2], [out1, out2], prev_txes=TX_API_TESTNET
+            session, "Testnet", [inp1, inp2], [out1, out2], prev_txes=TX_API_TESTNET
         )
 
     assert_tx_matches(
@@ -798,3 +835,134 @@ def test_multisig_mismatch_inputs_single(client: Client):
         hash_link="https://tbtc1.trezor.io/api/tx/d3b2ec2a540363ffbb231c6cf0a311ec84c8404c7ec2819c146dfb90a69c593a",
         tx_hex="01000000000102b5da4da56cabc57097abb376af10e843c3f2c8427c612acfc88baaa39d2d021c0100000000ffffffffb5da4da56cabc57097abb376af10e843c3f2c8427c612acfc88baaa39d2d021c0200000000ffffffff0250c300000000000017a9147a55d61848e77ca266e79a39bfc85c580a6426c987e022020000000000220020733ecfbbe7e47a74dde6c7645b60cdf627e90a585cde7733bc7fdaf9fe30b3740247304402207076385a688713bd380d7e01858254161c11981a0f549098c77ab8afbaec38b40220713854182527e3f32e6910b7a4c5154969039e665bdec0ab4e12e2d3a9543e65012103adc58245cf28406af0ef5cc24b8afba7f1be6c72f279b642d85c48798685f86203004730440220096cf4bff1590e005ff86cf10462b320b9b0eccfc45b8ea4badd276ad9cc536702207502c0dc037f64c58fde74925b4593dcd842d76085538083b6450bf9e73384420147512103505f0d82bbdd251511591b34f36ad5eea37d3220c2b81a1189084431ddb3aa3d2103adc58245cf28406af0ef5cc24b8afba7f1be6c72f279b642d85c48798685f86252ae00000000",
     )
+
+
+def test_multisig_per_node_attack1(session: Session):
+    # m/84'/1'/0' for "alcohol woman abuse ..." seed.
+    node1 = deserialize(
+        "Vpub5kFDCYhiYuAzjk7TBQPNFffbexHF7iAd8AVVgHQKUany7e6NQvthgk86d7DfH57DY2dwBK4PyVTDDaS1r2gjkdyJyUYGoV9qNujGSrW9Dpe"
+    )
+    # m/84'/1'/0' for "all all ... all" seed.
+    node2 = deserialize(
+        "Vpub5jR76XyyhBaQXPSRf3PBeY3gF914d9sf7DWFVhMESEQMCdNv35XiVvp8gZsFXAv222VPHLNnAEXxMPG8DPiSuhAXfEydBf55LTLBGHCDzH2"
+    )
+
+    # Pre-derive cosigner node, and set it chain code to host-controlled value
+    node1 = public_ckd(node1, [0, 0])
+    node1.chain_code = bytes(32)
+
+    multisig_in = messages.MultisigRedeemScriptType(
+        pubkeys=[
+            messages.HDNodePathType(node=node1, address_n=[]),  # cosigner's node
+            messages.HDNodePathType(node=node2, address_n=[0, 0]),  # our node
+        ],
+        signatures=[b"", b""],
+        m=1,
+    )
+
+    multisig_out = messages.MultisigRedeemScriptType(
+        nodes=[node1, node2], address_n=[1, 0], signatures=[b"", b""], m=1
+    )
+
+    inp = messages.TxInputType(
+        address_n=parse_path("m/84h/1h/0h/0/0"),
+        prev_hash=TXHASH_1c022d,
+        prev_index=2,
+        script_type=messages.InputScriptType.SPENDWITNESS,
+        multisig=multisig_in,
+        amount=100_000,
+    )
+    out = messages.TxOutputType(
+        address_n=parse_path("m/84h/1h/0h/1/0"),
+        script_type=messages.OutputScriptType.PAYTOWITNESS,
+        multisig=multisig_out,
+        amount=100_000 - 1_000,
+    )
+
+    with session.test_ctx as client:
+        # the output must be confirmed
+        client.set_expected_responses(
+            [
+                request_input(0),
+                request_output(0),
+                messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
+                messages.ButtonRequest(code=B.SignTx),
+                request_input(0),
+                request_meta(TXHASH_1c022d),
+                request_input(0, TXHASH_1c022d),
+                request_output(0, TXHASH_1c022d),
+                request_output(1, TXHASH_1c022d),
+                request_output(2, TXHASH_1c022d),
+                request_input(0),
+                request_output(0),
+                request_input(0),
+                request_finished(),
+            ]
+        )
+        btc.sign_tx(session, "Testnet", [inp], [out], prev_txes=TX_API_TESTNET)
+
+
+def test_multisig_per_node_attack2(session: Session):
+    # m/84'/1'/0' for "alcohol woman abuse ..." seed.
+    node1 = deserialize(
+        "Vpub5kFDCYhiYuAzjk7TBQPNFffbexHF7iAd8AVVgHQKUany7e6NQvthgk86d7DfH57DY2dwBK4PyVTDDaS1r2gjkdyJyUYGoV9qNujGSrW9Dpe"
+    )
+    # m/84'/1'/0' for "all all ... all" seed.
+    node2 = deserialize(
+        "Vpub5jR76XyyhBaQXPSRf3PBeY3gF914d9sf7DWFVhMESEQMCdNv35XiVvp8gZsFXAv222VPHLNnAEXxMPG8DPiSuhAXfEydBf55LTLBGHCDzH2"
+    )
+
+    # Pre-derive cosigner node, sending the funds to an unrelated address (m/84'/1'/0'/0/1/0).
+    node1 = public_ckd(node1, [0])
+
+    multisig_in = messages.MultisigRedeemScriptType(
+        pubkeys=[
+            messages.HDNodePathType(node=node1, address_n=[0]),  # cosigner's node
+            messages.HDNodePathType(node=node2, address_n=[0, 0]),  # our node
+        ],
+        signatures=[b"", b""],
+        m=1,
+    )
+
+    multisig_out = messages.MultisigRedeemScriptType(
+        nodes=[node1, node2], address_n=[1, 0], signatures=[b"", b""], m=1
+    )
+
+    inp = messages.TxInputType(
+        address_n=parse_path("m/84h/1h/0h/0/0"),
+        prev_hash=TXHASH_1c022d,
+        prev_index=2,
+        script_type=messages.InputScriptType.SPENDWITNESS,
+        multisig=multisig_in,
+        amount=100_000,
+    )
+    out = messages.TxOutputType(
+        address_n=parse_path("m/84h/1h/0h/1/0"),
+        script_type=messages.OutputScriptType.PAYTOWITNESS,
+        multisig=multisig_out,
+        amount=100_000 - 1_000,
+    )
+
+    with session.test_ctx as client:
+        # the output must be confirmed
+        client.set_expected_responses(
+            [
+                request_input(0),
+                request_output(0),
+                messages.ButtonRequest(code=B.ConfirmOutput),
+                (is_core(session), messages.ButtonRequest(code=B.ConfirmOutput)),
+                messages.ButtonRequest(code=B.SignTx),
+                request_input(0),
+                request_meta(TXHASH_1c022d),
+                request_input(0, TXHASH_1c022d),
+                request_output(0, TXHASH_1c022d),
+                request_output(1, TXHASH_1c022d),
+                request_output(2, TXHASH_1c022d),
+                request_input(0),
+                request_output(0),
+                request_input(0),
+                request_finished(),
+            ]
+        )
+        btc.sign_tx(session, "Testnet", [inp], [out], prev_txes=TX_API_TESTNET)

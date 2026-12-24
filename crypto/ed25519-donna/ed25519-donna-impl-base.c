@@ -1,6 +1,8 @@
 #include <assert.h>
+#include "consteq.h"
 #include "ed25519-donna.h"
 #include "memzero.h"
+#include "options.h"
 
 /* sqrt(x) is such an integer y that 0 <= y <= p - 1, y % 2 = 0, and y^2 = x (mod p). */
 /* d = -121665 / 121666 */
@@ -27,16 +29,6 @@ static const bignum25519 ALIGN(16) fe_fffb3 = {
 static const bignum25519 ALIGN(16) fe_fffb4 = {
 		0x2b39186, 0x14640ed, 0x14930a7, 0x04509fa, 0x3b91bf0, 0x0f7432e, 0x07a443f, 0x17f24d8, 0x031067d, 0x0690fcc}; /* sqrt(sqrt(-1) * A * (A + 2)) */
 
-
-/*
-	Timing safe memory compare
-*/
-int ed25519_verify(const unsigned char *x, const unsigned char *y, size_t len) {
-	size_t differentbits = 0;
-	while (len--)
-		differentbits |= (*x++ ^ *y++);
-	return (int) (1 & ((differentbits - 1) >> 8));
-}
 
 /*
 	conversions
@@ -102,22 +94,33 @@ void ge25519_nielsadd2_p1p1(ge25519_p1p1 *r, const ge25519 *p, const ge25519_nie
 #endif
 
 void ge25519_pnielsadd_p1p1(ge25519_p1p1 *r, const ge25519 *p, const ge25519_pniels *q, unsigned char signbit) {
-	const bignum25519 *qb = (const bignum25519 *)q;
-	bignum25519 *rb = (bignum25519 *)r;
+	bignum25519 q1, q2 = {0};
 	bignum25519 a = {0}, b = {0}, c = {0};
 
 	curve25519_sub(a, p->y, p->x);
 	curve25519_add(b, p->y, p->x);
-	curve25519_mul(a, a, qb[signbit]); /* ysubx for +, xaddy for - */
-	curve25519_mul(r->x, b, qb[signbit^1]); /* xaddy for +, ysubx for - */
+
+	// a = a * ysubx, r->x = b * xaddy for signbit = 0
+	// a = a * xaddy, r->x = b * ysubx for signbit = 1
+	curve25519_copy(q1, q->ysubx);
+	curve25519_copy(q2, q->xaddy);
+	curve25519_swap_conditional(q1, q2, signbit);
+	curve25519_mul(a, a, q1);
+	curve25519_mul(r->x, b, q2);
+
 	curve25519_add(r->y, r->x, a);
 	curve25519_sub(r->x, r->x, a);
 	curve25519_mul(c, p->t, q->t2d);
 	curve25519_mul(r->t, p->z, q->z);
 	curve25519_add_reduce(r->t, r->t, r->t);
 	curve25519_copy(r->z, r->t);
-	curve25519_add(rb[2+signbit], rb[2+signbit], c); /* z for +, t for - */
-	curve25519_sub(rb[2+(signbit^1)], rb[2+(signbit^1)], c); /* t for +, z for - */
+
+	// r->z = r->z + c, r->t = r->t - c for signbit == 0
+	// r->z = r->z - c, r->t = r->t + c for signbit == 1
+	curve25519_swap_conditional(r->z, r->t, signbit);
+	curve25519_add(r->z, r->z, c);
+	curve25519_sub(r->t, r->t, c);
+	curve25519_swap_conditional(r->z, r->t, signbit);
 }
 
 void ge25519_double_partial(ge25519 *r, const ge25519 *p) {
@@ -223,10 +226,10 @@ int ge25519_unpack_negative_vartime(ge25519 *r, const unsigned char p[32]) {
 	curve25519_mul(t, t, den);
 	curve25519_sub_reduce(root, t, num);
 	curve25519_contract(check, root);
-	if (!ed25519_verify(check, zero, 32)) {
+	if (!consteq(check, zero, 32)) {
 		curve25519_add_reduce(t, t, num);
 		curve25519_contract(check, t);
-		if (!ed25519_verify(check, zero, 32))
+		if (!consteq(check, zero, 32))
 			return 0;
 		curve25519_mul(r->x, r->x, ge25519_sqrtneg1);
 	}
@@ -377,18 +380,23 @@ void ge25519_double_scalarmult_vartime2(ge25519 *r, const ge25519 *p1, const big
  * cause the code to not generate conditional moves.  Don't use any -march=
  * with less than i686 on x86
  */
-static void ge25519_cmove_stride4(long * r, long * p, long * pos, long * n, int stride) {
-  long x0=r[0], x1=r[1], x2=r[2], x3=r[3], y0 = 0, y1 = 0, y2 = 0, y3 = 0;
+static void ge25519_cmove_stride4(unsigned long * r, unsigned long * p, unsigned long * pos, unsigned long * n, int stride) {
+  unsigned long x0=r[0], x1=r[1], x2=r[2], x3=r[3], y0 = 0, y1 = 0, y2 = 0, y3 = 0;
   for(; p<n; p+=stride) {
     volatile int flag=(p==pos);
     y0 = p[0];
     y1 = p[1];
     y2 = p[2];
     y3 = p[3];
-    x0 = flag ? y0 : x0;
-    x1 = flag ? y1 : x1;
-    x2 = flag ? y2 : x2;
-    x3 = flag ? y3 : x3;
+
+    const unsigned long mask_y = -flag;
+    const unsigned long mask_x = ~mask_y;
+
+    // x = flag ? y : x
+    x0 = (y0 & mask_y) | (x0 & mask_x);
+    x1 = (y1 & mask_y) | (x1 & mask_x);
+    x2 = (y2 & mask_y) | (x2 & mask_x);
+    x3 = (y3 & mask_y) | (x3 & mask_x);
   }
   r[0] = x0;
   r[1] = x1;
@@ -397,18 +405,23 @@ static void ge25519_cmove_stride4(long * r, long * p, long * pos, long * n, int 
 }
 #define HAS_CMOVE_STRIDE4
 
-static void ge25519_cmove_stride4b(long * r, long * p, long * pos, long * n, int stride) {
-  long x0=p[0], x1=p[1], x2=p[2], x3=p[3], y0 = 0, y1 = 0, y2 = 0, y3 = 0;
+static void ge25519_cmove_stride4b(unsigned long * r, unsigned long * p, unsigned long * pos, unsigned long * n, int stride) {
+  unsigned long x0=p[0], x1=p[1], x2=p[2], x3=p[3], y0 = 0, y1 = 0, y2 = 0, y3 = 0;
   for(p+=stride; p<n; p+=stride) {
     volatile int flag=(p==pos);
     y0 = p[0];
     y1 = p[1];
     y2 = p[2];
     y3 = p[3];
-    x0 = flag ? y0 : x0;
-    x1 = flag ? y1 : x1;
-    x2 = flag ? y2 : x2;
-    x3 = flag ? y3 : x3;
+
+    const unsigned long mask_y = -flag;
+    const unsigned long mask_x = ~mask_y;
+
+    // x = flag ? y : x
+    x0 = (y0 & mask_y) | (x0 & mask_x);
+    x1 = (y1 & mask_y) | (x1 & mask_x);
+    x2 = (y2 & mask_y) | (x2 & mask_x);
+    x3 = (y3 & mask_y) | (x3 & mask_x);
   }
   r[0] = x0;
   r[1] = x1;
@@ -420,12 +433,12 @@ static void ge25519_cmove_stride4b(long * r, long * p, long * pos, long * n, int
 void ge25519_move_conditional_pniels_array(ge25519_pniels * r, const ge25519_pniels * p, int pos, int n) {
 #ifdef HAS_CMOVE_STRIDE4B
   size_t i = 0;
-  for(i=0; i<sizeof(ge25519_pniels)/sizeof(long); i+=4) {
-    ge25519_cmove_stride4b(((long*)r)+i,
-			   ((long*)p)+i,
-			   ((long*)(p+pos))+i,
-			   ((long*)(p+n))+i,
-			   sizeof(ge25519_pniels)/sizeof(long));
+  for(i=0; i<sizeof(ge25519_pniels)/sizeof(unsigned long); i+=4) {
+    ge25519_cmove_stride4b(((unsigned long*)r)+i,
+			   ((unsigned long*)p)+i,
+			   ((unsigned long*)(p+pos))+i,
+			   ((unsigned long*)(p+n))+i,
+			   sizeof(ge25519_pniels)/sizeof(unsigned long));
   }
 #else
   size_t i = 0;
@@ -437,12 +450,12 @@ void ge25519_move_conditional_pniels_array(ge25519_pniels * r, const ge25519_pni
 
 void ge25519_move_conditional_niels_array(ge25519_niels * r, const uint8_t p[8][96], int pos, int n) {
   size_t i = 0;
-  for(i=0; i<96/sizeof(long); i+=4) {
-    ge25519_cmove_stride4(((long*)r)+i,
-			  ((long*)p)+i,
-			  ((long*)(p+pos))+i,
-			  ((long*)(p+n))+i,
-			  96/sizeof(long));
+  for(i=0; i<96/sizeof(unsigned long); i+=4) {
+    ge25519_cmove_stride4(((unsigned long*)r)+i,
+			  ((unsigned long*)p)+i,
+			  ((unsigned long*)(p+pos))+i,
+			  ((unsigned long*)(p+n))+i,
+			  96/sizeof(unsigned long));
   }
 }
 
@@ -726,5 +739,9 @@ int ge25519_unpack_vartime(ge25519 *r, const unsigned char *s){
 }
 
 void ge25519_scalarmult_base_wrapper(ge25519 *r, const bignum256modm s){
+#if OPTIMIZE_SIZE_ED25519
+        ge25519_scalarmult(r, &ge25519_basepoint, s);
+#else
 	ge25519_scalarmult_base_niels(r, ge25519_niels_base_multiples, s);
+#endif
 }

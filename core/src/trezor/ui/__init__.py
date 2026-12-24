@@ -1,84 +1,60 @@
 # pylint: disable=wrong-import-position
-import math
 import utime
 from micropython import const
 from trezorui import Display
 from typing import TYPE_CHECKING
 
-from trezor import io, loop, res, utils, workflow
+from trezor import io, log, loop, utils, wire, workflow
+from trezor.messages import ButtonRequest
+from trezor.wire import context
+from trezor.wire.protocol_common import ButtonRequestHandler, Context
+from trezorui_api import (
+    AttachType,
+    BacklightLevels,
+    LayoutState,
+    backlight_fade,
+    backlight_set,
+)
+
+if utils.USE_POWER_MANAGER:
+    from trezor.power_management.autodim import autodim_clear
 
 if TYPE_CHECKING:
-    from typing import Any, Awaitable, Generator
+    from collections.abc import Callable, Generator, Iterator, Mapping
+    from typing import Any, Generic, TypeVar
 
-    Pos = tuple[int, int]
-    Area = tuple[int, int, int, int]
+    from trezor.enums import ButtonRequestType
+    from trezorui_api import LayoutContext, LayoutObj, UiResult  # noqa: F401
+
+    T = TypeVar("T", covariant=True)
+    ButtonRequestMsg = tuple[ButtonRequestType, str] | None
+else:
+    T = 0
+    Generic = {T: object}
+
+
+if __debug__:
+    from trezorui_api import disable_animation
+
+    from apps.debug import notify_layout_change
+
+    disable_animation(utils.DISABLE_ANIMATION)
+
 
 # all rendering is done through a singleton of `Display`
 display = Display()
 
 # re-export constants from modtrezorui
-NORMAL = Display.FONT_NORMAL
-BOLD = Display.FONT_BOLD
-MONO = Display.FONT_MONO
-WIDTH = Display.WIDTH
-HEIGHT = Display.HEIGHT
+WIDTH: int = Display.WIDTH
+HEIGHT: int = Display.HEIGHT
 
-# viewport margins
-VIEWX = const(6)
-VIEWY = const(9)
-
-# channel used to cancel layouts, see `Cancelled` exception
-layout_chan = loop.chan()
+_REQUEST_ANIMATION_FRAME = const(1)
+"""Animation frame timer token.
+See `trezor::ui::layout::base::EventCtx::ANIM_FRAME_TIMER`.
+"""
 
 # allow only one alert at a time to avoid alerts overlapping
 _alert_in_progress = False
-
-# in debug mode, display an indicator in top right corner
-if __debug__:
-
-    def refresh() -> None:
-        from apps.debug import screenshot
-
-        if not screenshot():
-            side = Display.WIDTH // 30
-            display.bar(Display.WIDTH - side, 0, side, side, 0xF800)
-        display.refresh()
-
-else:
-    refresh = display.refresh  # type: ignore [obscured-by-same-name]
-
-
-# in both debug and production, emulator needs to draw the screen explicitly
-if utils.EMULATOR or utils.MODEL in ("1", "R"):
-    loop.after_step_hook = refresh
-
-
-def lerpi(a: int, b: int, t: float) -> int:
-    return int(a + t * (b - a))
-
-
-def rgb(r: int, g: int, b: int) -> int:
-    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | ((b & 0xF8) >> 3)
-
-
-def blend(ca: int, cb: int, t: float) -> int:
-    return rgb(
-        lerpi((ca >> 8) & 0xF8, (cb >> 8) & 0xF8, t),
-        lerpi((ca >> 3) & 0xFC, (cb >> 3) & 0xFC, t),
-        lerpi((ca << 3) & 0xF8, (cb << 3) & 0xF8, t),
-    )
-
-
-# import style later to avoid circular dep
-from trezor.ui import style  # isort:skip
-
-# import style definitions into namespace
-from trezor.ui.style import *  # isort:skip # noqa: F401,F403
-
-
-def pulse(period: int, offset: int = 0) -> float:
-    # normalize sin from interval -1:1 to 0:1
-    return 0.5 + 0.5 * math.sin(2 * math.pi * (utime.ticks_us() + offset) / period)
 
 
 async def _alert(count: int) -> None:
@@ -86,373 +62,570 @@ async def _alert(count: int) -> None:
     long_sleep = loop.sleep(80)
     for i in range(count * 2):
         if i % 2 == 0:
-            display.backlight(style.BACKLIGHT_MAX)
+            backlight_set(BacklightLevels.MAX)
             await short_sleep
         else:
-            display.backlight(style.BACKLIGHT_DIM)
+            backlight_set(BacklightLevels.DIM)
             await long_sleep
-    display.backlight(style.BACKLIGHT_NORMAL)
+    backlight_set(BacklightLevels.NORMAL)
     global _alert_in_progress
     _alert_in_progress = False
 
 
 def alert(count: int = 3) -> None:
-    global _alert_in_progress
-    if _alert_in_progress:
-        return
-
-    _alert_in_progress = True
-    loop.schedule(_alert(count))
-
-
-async def click() -> Pos:
-    touch = loop.wait(io.TOUCH)
-    while True:
-        ev, *pos = await touch
-        if ev == io.TOUCH_START:
-            break
-    while True:
-        ev, *pos = await touch
-        if ev == io.TOUCH_END:
-            break
-    return pos  # type: ignore [Expression of type "list[Unknown]" cannot be assigned to return type "Pos"]
-
-
-def backlight_fade(val: int, delay: int = 14000, step: int = 15) -> None:
-    if __debug__:
-        if utils.DISABLE_ANIMATION:
-            display.backlight(val)
+    if utils.USE_BACKLIGHT:
+        global _alert_in_progress
+        if _alert_in_progress:
             return
-    current = display.backlight()
-    if current > val:
-        step = -step
-    for i in range(current, val, step):
-        display.backlight(i)
-        utime.sleep_us(delay)
+
+        _alert_in_progress = True
+        loop.schedule(_alert(count))
 
 
-def header(
-    title: str,
-    icon: str = style.ICON_DEFAULT,
-    fg: int = style.FG,
-    bg: int = style.BG,
-    ifg: int = style.GREEN,
-) -> None:
-    if icon is not None:
-        display.icon(14, 15, res.load(icon), ifg, bg)
-    display.text(44, 35, title, BOLD, fg, bg)
+class Shutdown(Exception):
+    pass
 
 
-# Common for both header functions
-MODEL_HEADER_HEIGHTS = {"1": 12, "R": 15, "T": 30}
-MODEL_Y_BASELINES = {"1": 10, "R": 11, "T": 22}
+CURRENT_LAYOUT: "Layout | ProgressLayout | None" = None
 
 
-def header_warning(message: str, clear: bool = True) -> None:
-    height = MODEL_HEADER_HEIGHTS[utils.MODEL]
-    y_baseline = MODEL_Y_BASELINES[utils.MODEL]
+def set_current_layout(layout: "Layout | ProgressLayout | None") -> None:
+    """Set the current global layout.
 
-    display.bar(0, 0, WIDTH, height, style.YELLOW)
-    display.text_center(
-        WIDTH // 2, y_baseline, message, BOLD, style.BLACK, style.YELLOW
-    )
-    if clear:
-        display.bar(0, height, WIDTH, HEIGHT - height, style.BG)
-
-
-def header_error(message: str, clear: bool = True) -> None:
-    height = MODEL_HEADER_HEIGHTS[utils.MODEL]
-    y_baseline = MODEL_Y_BASELINES[utils.MODEL]
-
-    display.bar(0, 0, WIDTH, height, style.RED)
-    display.text_center(WIDTH // 2, y_baseline, message, BOLD, style.WHITE, style.RED)
-    if clear:
-        display.bar(0, height, WIDTH, HEIGHT - height, style.BG)
-
-
-def draw_simple(t: "Component") -> None:
-    """Render a component synchronously.
-
-    Useful when you need to put something on screen and go on to do other things.
-
-    This function bypasses the UI workflow engine, so other layouts will not know
-    that something was drawn over them. In particular, if no other Layout is shown
-    in a workflow, the homescreen will not redraw when the workflow is finished.
-    Make sure you use `workflow.close_others()` before invoking this function
-    (note that `workflow.close_others()` is implicitly called with `button_request()`).
+    All manipulation of the global `CURRENT_LAYOUT` MUST go through this function.
+    It ensures that the transitions are always to/from None (so that there are never
+    two layouts in RUNNING state), and that the debug UI is notified of the change.
     """
-    backlight_fade(style.BACKLIGHT_DIM)
-    display.clear()
-    t.on_render()
-    refresh()
-    backlight_fade(style.BACKLIGHT_NORMAL)
+    global CURRENT_LAYOUT
+
+    # all transitions must be to/from None
+    assert (CURRENT_LAYOUT is None) == (layout is not None)
+
+    CURRENT_LAYOUT = layout
 
 
-def grid(
-    i: int,  # i-th cell of the table of which we wish to return Area (snake-like starting with 0)
-    n_x: int = 3,  # number of rows in the table
-    n_y: int = 5,  # number of columns in the table
-    start_x: int = VIEWX,  # where the table starts on x-axis
-    start_y: int = VIEWY,  # where the table starts on y-axis
-    end_x: int = (WIDTH - VIEWX),  # where the table ends on x-axis
-    end_y: int = (HEIGHT - VIEWY),  # where the table ends on y-axis
-    cells_x: int = 1,  # number of cells to be merged into one in the direction of x-axis
-    cells_y: int = 1,  # number of cells to be merged into one in the direction of y-axis
-    spacing: int = 0,  # spacing size between cells
-) -> Area:
-    """
-    Returns area (tuple of four integers, in pixels) of a cell on i-th position
-    in a table you define yourself.  Example:
+if utils.USE_POWER_MANAGER:
 
-    >>> ui.grid(4, n_x=2, n_y=3, start_x=20, start_y=20)
-    (20, 160, 107, 70)
+    def _handle_power_button_press() -> None:
+        """Handle power button press event during firmware operation."""
+        from apps.common.lock_manager import notify_suspend
 
-    Returns 5th cell from the following table.  It has two columns, three rows
-    and starts on coordinates 20-20.
-
-        |____|____|
-        |____|____|
-        |XXXX|____|
-    """
-    w = (end_x - start_x) // n_x
-    h = (end_y - start_y) // n_y
-    x = (i % n_x) * w
-    y = (i // n_x) * h
-    return (x + start_x, y + start_y, (w - spacing) * cells_x, (h - spacing) * cells_y)
+        notify_suspend()
 
 
-def in_area(area: Area, x: int, y: int) -> bool:
-    ax, ay, aw, ah = area
-    return ax <= x < ax + aw and ay <= y < ay + ah
+class Layout(Generic[T]):
+    """Python-side handler and runner for the Rust based layouts.
 
-
-# Component events.  Should be different from `io.TOUCH_*` events.
-# Event dispatched when components should draw to the display, if they are
-# marked for re-paint.
-RENDER = const(-255)
-# Event dispatched when components should mark themselves for re-painting.
-REPAINT = const(-256)
-
-# How long, in milliseconds, should the layout rendering task sleep between
-# the render calls.
-_RENDER_DELAY_MS = const(10)
-
-
-class Component:
-    """
-    Abstract class.
-
-    Components are GUI classes that inherit `Component` and form a tree, with a
-    `Layout` at the root, and other components underneath.  Components that
-    have children, and therefore need to dispatch events to them, usually
-    override the `dispatch` method.  Leaf components usually override the event
-    methods (`on_*`).  Components signal a completion to the layout by raising
-    an instance of `Result`.
+    Wrap a `LayoutObj` instance in `Layout` to be able to display the layout, run its
+    event loop, and take part in global layout management. See
+    [docs/core/misc/layout-lifecycle.md] for details.
     """
 
-    def __init__(self) -> None:
-        self.repaint = True
-
-    if utils.MODEL in ("T",):
-
-        def dispatch(self, event: int, x: int, y: int) -> None:
-            if event is RENDER:
-                self.on_render()
-            elif event is io.TOUCH_START:
-                self.on_touch_start(x, y)
-            elif event is io.TOUCH_MOVE:
-                self.on_touch_move(x, y)
-            elif event is io.TOUCH_END:
-                self.on_touch_end(x, y)
-            elif event is REPAINT:
-                self.repaint = True
-
-        def on_touch_start(self, x: int, y: int) -> None:
-            pass
-
-        def on_touch_move(self, x: int, y: int) -> None:
-            pass
-
-        def on_touch_end(self, x: int, y: int) -> None:
-            pass
-
-    elif utils.MODEL in ("1", "R"):
-
-        def dispatch(self, event: int, x: int, y: int) -> None:
-            if event is RENDER:
-                self.on_render()
-            elif event is io.BUTTON_PRESSED:
-                self.on_button_pressed(x)
-            elif event is io.BUTTON_RELEASED:
-                self.on_button_released(x)
-            elif event is REPAINT:
-                self.repaint = True
-
-        def on_button_pressed(self, button_number: int) -> None:
-            pass
-
-        def on_button_released(self, button_number: int) -> None:
-            pass
-
-    def on_render(self) -> None:
-        pass
+    # Supplies fresh construction parameters when the Rust layout asks for them.
+    # Subclasses of layouts that call `EventCtx::request_params()` override this
+    # with a `staticmethod`; everything else leaves it as None.
+    params_provider: "Callable[[], Mapping[str, Any]] | None" = None
 
     if __debug__:
 
-        def read_content(self) -> list[str]:
-            return [self.__class__.__name__]
+        @staticmethod
+        def _trace(layout: LayoutObj) -> str:
+            tokens = []
 
+            def callback(*args: str) -> None:
+                tokens.extend(args)
 
-class Result(Exception):
-    """
-    When components want to trigger layout completion, they do so through
-    raising an instance of `Result`.
+            layout.trace(callback)
+            return "".join(tokens)
 
-    See `Layout.__iter__` for details.
-    """
+        def __str__(self) -> str:
+            return f"{repr(self)}({self._trace(self.layout)[:150]})"
 
-    def __init__(self, value: Any) -> None:
-        super().__init__()
-        self.value = value
+        def is_layout_attached(self) -> bool:
+            return self._is_attached
 
+    def __init__(self, layout: LayoutObj[T]) -> None:
+        """Set up a layout."""
+        self.layout = layout
+        self.tasks: set[loop.Task[None]] = set()
+        self.timers: dict[int, loop.Task[None]] = {}
+        self.result_box: loop.mailbox[Any] = loop.mailbox()
+        self.button_request_handler: ButtonRequestHandler | None = None
+        self.button_request_task: loop.Task[None] | None = None
+        self.transition_out: AttachType | None = None
+        self.backlight_level = BacklightLevels.NORMAL
+        self.context: Context | None = None
 
-class Cancelled(Exception):
-    """
-    Layouts can be explicitly cancelled.  This usually happens when another
-    layout starts, because only one layout can be running at the same time,
-    and is done by raising `Cancelled` on the cancelled layout.  Layouts
-    should always re-raise such exceptions.
+        # Indicates whether we should use Resume attach style when launching.
+        # Homescreen layouts can override this.
+        self.should_resume = False
 
-    See `Layout.__iter__` for details.
-    """
-
-
-class Layout(Component):
-    """
-    Abstract class.
-
-    Layouts are top-level components.  Only one layout can be running at the
-    same time.  Layouts provide asynchronous interface, so a running task can
-    wait for the layout to complete.  Layouts complete when a `Result` is
-    raised, usually from some of the child components.
-    """
-
-    BACKLIGHT_LEVEL = style.BACKLIGHT_NORMAL
-    RENDER_SLEEP: loop.Syscall = loop.sleep(_RENDER_DELAY_MS)
-
-    async def __iter__(self) -> Any:
-        """
-        Run the layout and wait until it completes.  Returns the result value.
-        Usually not overridden.
-        """
         if __debug__:
-            # we want to call notify_layout_change() when the rendering is done;
-            # but only the first time the layout is awaited. Here we indicate that we
-            # are being awaited, and in handle_rendering() we send the appropriate event
-            self.should_notify_layout_change = True
+            self._is_attached: bool = False
 
-        value = None
-        try:
-            # If any other layout is running (waiting on the layout channel),
-            # we close it with the Cancelled exception, and wait until it is
-            # closed, just to be sure.
-            if layout_chan.takers:
-                await layout_chan.put(Cancelled())
-            # Now, no other layout should be running.  In a loop, we create new
-            # layout tasks and execute them in parallel, while waiting on the
-            # layout channel.  This allows other layouts to cancel us, and the
-            # layout tasks to trigger restart by exiting (new tasks are created
-            # and we continue, because we are in a loop).
-            while True:
-                await loop.race(layout_chan.take(), *self.create_tasks())
-        except Result as result:
-            # Result exception was raised, this means this layout is complete.
-            value = result.value
-        return value
+    def is_ready(self) -> bool:
+        """True if the layout is in READY state."""
+        return CURRENT_LAYOUT is not self and self.result_box.is_empty()
 
-    if TYPE_CHECKING:
+    def is_running(self) -> bool:
+        """True if the layout is in RUNNING state."""
+        return CURRENT_LAYOUT is self
 
-        def __await__(self) -> Generator:
-            return self.__iter__()  # type: ignore [Expression of type "Coroutine[Any, Any, Any]" cannot be assigned to return type "Generator[Unknown, Unknown, Unknown]"]
+    def is_finished(self) -> bool:
+        """True if the layout is in FINISHED state."""
+        return CURRENT_LAYOUT is not self and not self.result_box.is_empty()
 
-    else:
-        __await__ = __iter__
+    def start(self) -> None:
+        """Start the layout, stopping any other RUNNING layout.
 
-    def create_tasks(self) -> tuple[loop.AwaitableTask, ...]:
+        If the layout is already RUNNING, do nothing. If the layout is FINISHED, fail.
         """
-        Called from `__iter__`.  Creates and returns a sequence of tasks that
-        run this layout.  Tasks are executed in parallel.  When one of them
-        returns, the others are closed and `create_tasks` is called again.
+        # do nothing if we are already running
+        if self.is_running():
+            return
 
-        Usually overridden to add another tasks to the list."""
-        return self.handle_input(), self.handle_rendering()
+        # make sure we are not restarted before picking the previous result
+        assert self.is_ready()
 
-    if utils.MODEL in ("T",):
+        transition_in = AttachType.RESUME if self.should_resume else AttachType.INITIAL
 
-        def handle_input(self) -> Generator:
-            """Task that is waiting for the user input."""
-            touch = loop.wait(io.TOUCH)
-            while True:
-                # Using `yield` instead of `await` to avoid allocations.
-                event, x, y = yield touch
-                workflow.idle_timer.touch()
-                self.dispatch(event, x, y)
-                # We dispatch a render event right after the touch.  Quick and dirty
-                # way to get the lowest input-to-render latency.
-                self.dispatch(RENDER, 0, 0)
+        # set up the global layout, shutting down any competitors
+        # (caller should still call `workflow.close_others()` to ensure that someone
+        # else will not just shut us down immediately)
+        if CURRENT_LAYOUT is not None:
+            prev_layout = CURRENT_LAYOUT
+            prev_layout.stop()
+            transition_in = prev_layout.transition_out
 
-    elif utils.MODEL in ("1", "R"):
+        assert CURRENT_LAYOUT is None
+        # do not notify debuglink, we will do it when we receive an ATTACHED event
+        set_current_layout(self)
 
-        def handle_input(self) -> Generator:
-            """Task that is waiting for the user input."""
+        try:
+            self.button_request_handler = context.get_context().button_request_handler
+        except context.NoWireContext:
+            pass
+
+        # attach a timer callback and paint self
+        self._event(self.layout.attach_timer_fn, self._set_timer, transition_in)
+
+        # spawn all tasks
+        for task in self.create_tasks():
+            self._start_task(task)
+
+    def stop(self, _close_all: bool = True) -> None:
+        """Stop the layout, moving out of RUNNING state and unsetting self as the
+        current layout.
+
+        The resulting state is either READY (if there is no result to be picked up) or
+        FINISHED.
+
+        When called externally, this kills any tasks that wait for the result, assuming
+        that the external `stop()` is a kill. When called internally, `_close_all` is
+        set to False to indicate that a result became available and that the taker
+        should be allowed to pick it up.
+        """
+        # stop all running timers and spawned tasks
+        for timer in self.timers.values():
+            loop.close(timer)
+
+        not_closed = set()
+        for task in self.tasks:
+            if not _close_all and task is self.button_request_task:
+                # Keep `ButtonRequest` handler alive.
+                # It will be awaited and closed in `get_result()`.
+                not_closed.add(task)
+                continue
+            if task != loop.this_task:
+                loop.close(task)
+        self.timers.clear()
+        self.tasks = not_closed
+
+        self.transition_out = self.layout.get_transition_out()
+
+        # shut down anyone who is waiting for the result
+        if _close_all:
+            self.result_box.maybe_close()
+            if __debug__ and self.button_request_task is not None:
+                # Don't raise in production to avoid THP desync
+                raise wire.FirmwareError("button request ack pending")
+
+        if CURRENT_LAYOUT is self:
+            # fade to black -- backlight is off while no layout is running
+            backlight_fade(BacklightLevels.NONE)
+
+            set_current_layout(None)
+            if __debug__:
+                notify_layout_change(None)
+
+    async def get_result(self) -> T:
+        """Wait for, and return, the result of this UI layout."""
+        if self.is_ready():
+            self.start()
+        # else we are (a) still running or (b) already finished
+        try:
+            br_handler = self.button_request_handler
+            if br_handler is not None:
+                # Keep a reference to ButtonRequest handling task (to avoid prematurely closing it).
+                br_task = br_handler.br_task(self._button_request_acked)
+                self.button_request_task = br_task
+                self._start_task(br_task)
+
+            result = await self.result_box
+            assert CURRENT_LAYOUT is None  # the screen is blank now
+
+            if br_handler is not None:
+                # Make sure ButtonRequest is ACKed, before the result is returned.
+                # Otherwise, THP channel may become desynced (due to two consecutive writes).
+                await br_handler.join()
+
+            return result
+        finally:
+            # No more ButtonRequests will be sent
+            self.button_request_handler = None
+            self.button_request_task = None
+            # Close all tasks (including ButtonRequest handler)
+            self.stop()
+
+    def request_complete_repaint(self) -> None:
+        """Request a complete repaint of the layout."""
+        return self.layout.request_complete_repaint()
+
+    def repaint(self) -> None:
+        """Repaint the layout. Forces drawing at this moment.
+
+        Useful for recovering from an externally cleared screen, such as on resume
+        from suspend.
+        """
+        self.request_complete_repaint()
+        self.layout.paint()
+        backlight_fade(self.backlight_level)
+
+    def _event(self, event_call: Callable[..., LayoutState | None], *args: Any) -> None:
+        """Process an event coming out of the Rust layout. Set is as a result and shut
+        down the layout if appropriate, do nothing otherwise."""
+        if __debug__ and CURRENT_LAYOUT is not self:
+            raise wire.FirmwareError("layout received an event but it is not running")
+
+        first_paint = False
+        state = event_call(*args)
+        if state is None:
+            # The layout may have asked for fresh parameters instead of finishing.
+            # Feed them in right away, so it can update itself in place.
+            state = self._refresh_params()
+        self.transition_out = self.layout.get_transition_out()
+
+        if state is LayoutState.DONE:
+            self._emit_message(self.layout.return_value())
+            # Shutdown is raised after emitting the return value.
+        elif state is LayoutState.ATTACHED:
+            first_paint = True
+            # Process a button request coming out of the Rust layout.
+            has_br = self.put_button_request(self.layout.button_request())
+            if __debug__:
+                self._is_attached = not has_br
+                if self._is_attached:
+                    notify_layout_change(self)
+
+        elif __debug__ and state is not None:
+            self._is_attached = False
+
+        if first_paint:
+            self._first_paint()
+        else:
+            self._paint()
+
+    def _refresh_params(self) -> LayoutState | None:
+        """Hand the layout fresh construction parameters, if it asked for them.
+
+        Returns the state of the resulting update pass, or None if no refresh
+        was requested. Lets a layout react to changed inputs without being torn
+        down and redrawn from scratch.
+        """
+        if not self.layout.needs_params_refresh():
+            return None
+        if self.params_provider is None:
+            # The layout is waiting for parameters nobody can supply, and the
+            # request stays pending, so it would ask again on every event pass.
+            raise wire.FirmwareError("layout asked for params but none are provided")
+        return self.layout.update_params(self.params_provider())
+
+    def put_button_request(self, msg: ButtonRequestMsg | None) -> bool:
+        if self.button_request_handler is None or msg is None:
+            return False
+
+        br = ButtonRequest(code=msg[0], name=msg[1], pages=self.layout.page_count())
+        return self.button_request_handler.put(br)
+
+    def _paint(self) -> None:
+        """Paint the layout and ensure that homescreen cache is properly invalidated."""
+        import storage.cache as storage_cache
+
+        painted = self.layout.paint()
+        if storage_cache.homescreen_shown is not None and painted:
+            storage_cache.homescreen_shown = None
+
+    def _first_paint(self) -> None:
+        """Paint the layout for the first time after starting it.
+
+        This is a separate call in order for homescreens to be able to override and not
+        paint when the screen contents are still valid.
+        """
+        self.repaint()
+
+    def _set_timer(self, token: int, duration_ms: int) -> None:
+        """Timer callback for Rust layouts."""
+
+        async def timer_task() -> None:
+            self.timers.pop(token)
+            try:
+                self._event(self.layout.timer, token)
+            except Shutdown:
+                pass
+
+        if token == _REQUEST_ANIMATION_FRAME and token in self.timers:
+            # do not schedule another animation frame if one is already scheduled
+            return
+
+        task = self.timers.get(token)
+        if task is None:
+            task = timer_task()
+            self.timers[token] = task
+
+        deadline = utime.ticks_add(utime.ticks_ms(), duration_ms)
+        loop.schedule(task, deadline=deadline, reschedule=True)
+
+    def _emit_message(self, msg: Any) -> None:
+        """Process a message coming out of the Rust layout. Set is as a result and shut
+        down the layout if appropriate, do nothing otherwise."""
+        # when emitting a message, there should not be another one already waiting
+        assert self.result_box.is_empty()
+        self.stop(_close_all=False)
+        self.result_box.put(msg)
+        raise Shutdown()
+
+    def create_tasks(self) -> Iterator[loop.Task[None]]:
+        """Set up background tasks for a layout.
+
+        Called from `start()`. Creates and yields a list of background tasks, typically
+        event handlers for different interfaces. Event handlers are enabled conditionally
+        based on build options to prevent stale events in the event queue.
+
+        Override and then `yield from super().create_tasks()` to add more tasks."""
+        if utils.USE_BUTTON:
+            yield self._handle_button_events()
+        if utils.USE_TOUCH:
+            yield self._handle_touch_events()
+        if utils.USE_BLE:
+            yield self._handle_ble_events()
+        if utils.USE_POWER_MANAGER:
+            yield self._handle_power_manager()
+        if utils.USE_NFC:
+            yield self._handle_nfc_events()
+
+    if utils.USE_BUTTON:
+
+        def _handle_button_events(self) -> Generator[Any, tuple[int, int], None]:
+            """Task that is waiting for the user button input."""
             button = loop.wait(io.BUTTON)
-            while True:
-                event, button_num = yield button
-                workflow.idle_timer.touch()
-                self.dispatch(event, button_num, 0)
-                self.dispatch(RENDER, 0, 0)
+            try:
+                while True:
+                    # Using `yield` instead of `await` to avoid allocations.
+                    event = yield button
+                    if utils.USE_POWER_MANAGER:
+                        event_type, event_button = event
+                        # check for POWER_BUTTON (2), BUTTON_UP (0)
+                        if event_button == 2 and event_type == 0:
+                            _handle_power_button_press()
+                    workflow.idle_timer.touch()
+                    self._event(self.layout.button_event, *event)
+            except Shutdown:
+                return
+            finally:
+                button.close()
 
-    else:
-        raise ValueError("Unknown Trezor model")
+    if utils.USE_TOUCH:
 
-    def _before_render(self) -> None:
-        # Before the first render, we dim the display.
-        backlight_fade(style.BACKLIGHT_DIM)
-        # Clear the screen of any leftovers, make sure everything is marked for
-        # repaint (we can be running the same layout instance multiple times)
-        # and paint it.
-        display.clear()
-        self.dispatch(REPAINT, 0, 0)
-        self.dispatch(RENDER, 0, 0)
+        def _handle_touch_events(self) -> Generator[Any, tuple[int, int, int], None]:
+            """Task that is waiting for the user touch input."""
+            touch = loop.wait(io.TOUCH)
+            try:
+                while True:
+                    # Using `yield` instead of `await` to avoid allocations.
+                    event = yield touch
+                    workflow.idle_timer.touch()
+                    if utils.USE_POWER_MANAGER:
+                        autodim_clear()
 
-        if __debug__ and self.should_notify_layout_change:
-            from apps.debug import notify_layout_change
+                    self._event(self.layout.touch_event, *event)
+            except Shutdown:
+                return
+            finally:
+                touch.close()
 
-            # notify about change and do not notify again until next await.
-            # (handle_rendering might be called multiple times in a single await,
-            # because of the endless loop in __iter__)
-            self.should_notify_layout_change = False
+    def _button_request_acked(self) -> None:
+        if __debug__:
+            self._is_attached = True
             notify_layout_change(self)
 
-        # Display is usually refreshed after every loop step, but here we are
-        # rendering everything synchronously, so refresh it manually and turn
-        # the brightness on again.
-        refresh()
-        backlight_fade(self.BACKLIGHT_LEVEL)
+    if utils.USE_BLE:
 
-    def handle_rendering(self) -> loop.Task:  # type: ignore [awaitable-is-generator]
-        """Task that is rendering the layout in a busy loop."""
-        self._before_render()
-        sleep = self.RENDER_SLEEP
-        while True:
-            # Wait for a couple of ms and render the layout again.  Because
-            # components use re-paint marking, they do not really draw on the
-            # display needlessly.  Using `yield` instead of `await` to avoid allocations.
-            # TODO: remove the busy loop
-            yield sleep
-            self.dispatch(RENDER, 0, 0)
+        async def _handle_ble_events(self) -> None:
+            blecheck = loop.wait(io.BLE_EVENT)
+            try:
+                while True:
+                    event = await blecheck
+                    if __debug__:
+                        import trezorble as ble
+
+                        log.debug(
+                            __name__,
+                            "BLE event: %s, state: %s",
+                            event,
+                            ",".join(ble.connection_flags()),
+                        )
+                    self._event(self.layout.ble_event, *event)
+            except Shutdown:
+                return
+
+    if utils.USE_NFC:
+
+        async def _handle_nfc_events(self) -> None:
+            nfc = loop.wait(io.NFC_EVENT)
+            try:
+                while True:
+                    event = await nfc
+                    if __debug__:
+                        log.debug(__name__, "NFC event: %s", event)
+            except Shutdown:
+                return
+
+    if utils.USE_POWER_MANAGER:
+
+        def _handle_power_manager(self) -> Generator[Any, int, None]:
+            pm = loop.wait(io.PM_EVENT)
+            try:
+                while True:
+                    flags = yield pm
+                    if flags & io.pm.EVENT_USB_CONNECTED_CHANGED:
+                        # disconnecting from charger restarts autodim/autolock timer
+                        # connecting to charger clears autodim state
+                        workflow.idle_timer.touch()
+                        autodim_clear()
+                    self._event(self.layout.pm_event, flags)
+            except Exception:
+                raise
+            finally:
+                pm.close()
+
+    def _task_finalizer(self, task: loop.Task[None], value: Any) -> None:
+        if value is None:
+            # all is good
+            if __debug__:
+                log.debug(__name__, "UI task exited by itself: %s", task)
+            return
+
+        if isinstance(value, GeneratorExit):
+            if __debug__:
+                log.debug(__name__, "UI task was stopped: %s", task)
+            return
+
+        if isinstance(value, BaseException):
+            if __debug__ and value.__class__.__name__ != "UnexpectedMessageException":
+                log.error(
+                    __name__, "UI task died: %s (%s)", task, value.__class__.__name__
+                )
+            try:
+                self._emit_message(value)
+            except Shutdown:
+                pass
+            return
+
+        if __debug__:
+            log.error(__name__, "UI task returned non-None: %s (%s)", task, value)
+
+    def _start_task(self, task: loop.Task[None]) -> None:
+        self.tasks.add(task)
+        loop.schedule(task, finalizer=self._task_finalizer)
+
+    def __del__(self) -> None:
+        # safe to call even if `self.layout` has been already dropped.
+        self.layout.__del__()
 
 
-def wait_until_layout_is_running() -> Awaitable[None]:  # type: ignore [awaitable-is-generator]
-    while not layout_chan.takers:
-        yield
+class ProgressLayout:
+    """Progress layout.
+
+    Simplified version of the general Layout object, for the purpose of showing spinners
+    and loaders that are shown "in the background" of a running workflow. Does not run
+    background tasks, does not respond to timers.
+
+    Participates in global layout management. This is to track whether the progress bar
+    is currently displayed, who needs to redraw and when.
+    """
+
+    if __debug__:
+
+        def is_layout_attached(self) -> bool:
+            return True
+
+    def __init__(self, layout: LayoutObj[UiResult]) -> None:
+        self.layout = layout
+        self.transition_out = None
+        self.value = 0
+        self.progress_step = 20
+
+    def report(self, value: int, description: str | None = None) -> None:
+        """Report a progress step.
+
+        Starts the layout if it is not running.
+
+        `value` can be in range from 0 to 1000.
+        """
+        if CURRENT_LAYOUT is not self:
+            self.start()
+
+        workflow.idle_timer.touch()
+
+        if utils.DISABLE_ANIMATION:
+            return
+
+        def do_progress_event(val: int) -> None:
+            msg = self.layout.progress_event(val, description or "")
+            assert msg is None
+            self.layout.paint()
+
+        # animate the progress bar in a blocking fashion
+        step = min(self.progress_step, max(value - self.value, 1))
+        last_value = self.value
+        for v in range(self.value, min(value, 1000) + 1, step):
+            do_progress_event(v)
+            last_value = v
+        if value >= 1000 and last_value != 1000:
+            do_progress_event(1000)
+        self.value = value
+
+    def start(self) -> None:
+        workflow.close_others()  # request exclusive UI access
+
+        if CURRENT_LAYOUT is not self and CURRENT_LAYOUT is not None:
+            CURRENT_LAYOUT.stop()
+
+        assert CURRENT_LAYOUT is None
+        set_current_layout(self)
+
+        self.repaint()
+
+    def stop(self) -> None:
+        if CURRENT_LAYOUT is self:
+            set_current_layout(None)
+
+    def repaint(self) -> None:
+        """Repaint the layout. Forces drawing at this moment.
+
+        Useful for recovering from an externally cleared screen, such as on resume
+        from suspend.
+        """
+        self.layout.request_complete_repaint()
+        self.layout.paint()
+        backlight_fade(BacklightLevels.NORMAL)

@@ -5,16 +5,17 @@ from trezor.enums import MessageType
 
 if TYPE_CHECKING:
     from trezor import protobuf
-
     from trezor.messages import (
         StellarAccountMergeOp,
         StellarAllowTrustOp,
         StellarBumpSequenceOp,
         StellarChangeTrustOp,
+        StellarClaimClaimableBalanceOp,
         StellarCreateAccountOp,
         StellarCreatePassiveSellOfferOp,
-        StellarManageDataOp,
+        StellarInvokeHostFunctionOp,
         StellarManageBuyOfferOp,
+        StellarManageDataOp,
         StellarManageSellOfferOp,
         StellarPathPaymentStrictReceiveOp,
         StellarPathPaymentStrictSendOp,
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
         | StellarPathPaymentStrictSendOp
         | StellarPaymentOp
         | StellarSetOptionsOp
+        | StellarClaimClaimableBalanceOp
+        | StellarInvokeHostFunctionOp
     )
 
 
@@ -57,42 +60,33 @@ op_codes: dict[int, int] = {
     MessageType.StellarPathPaymentStrictSendOp: 13,
     MessageType.StellarPaymentOp: 1,
     MessageType.StellarSetOptionsOp: 5,
+    MessageType.StellarClaimClaimableBalanceOp: 15,
+    MessageType.StellarInvokeHostFunctionOp: 24,
 }
 
-op_wire_types = [
-    MessageType.StellarAccountMergeOp,
-    MessageType.StellarAllowTrustOp,
-    MessageType.StellarBumpSequenceOp,
-    MessageType.StellarChangeTrustOp,
-    MessageType.StellarCreateAccountOp,
-    MessageType.StellarCreatePassiveSellOfferOp,
-    MessageType.StellarManageDataOp,
-    MessageType.StellarManageBuyOfferOp,
-    MessageType.StellarManageSellOfferOp,
-    MessageType.StellarPathPaymentStrictReceiveOp,
-    MessageType.StellarPathPaymentStrictSendOp,
-    MessageType.StellarPaymentOp,
-    MessageType.StellarSetOptionsOp,
-]
-
-# https://github.com/stellar/go/blob/e0ffe19f58879d3c31e2976b97a5bf10e13a337b/xdr/xdr_generated.go#L584
-ASSET_TYPE_NATIVE = const(0)
-ASSET_TYPE_ALPHANUM4 = const(1)
-ASSET_TYPE_ALPHANUM12 = const(2)
 
 # https://www.stellar.org/developers/guides/concepts/accounts.html#balance
 # https://github.com/stellar/go/blob/3d2c1defe73dbfed00146ebe0e8d7e07ce4bb1b6/amount/main.go#L23
 AMOUNT_DECIMALS = const(7)
 
-# https://github.com/stellar/go/blob/master/network/main.go
+# https://developers.stellar.org/docs/networks
 NETWORK_PASSPHRASE_PUBLIC = "Public Global Stellar Network ; September 2015"
 NETWORK_PASSPHRASE_TESTNET = "Test SDF Network ; September 2015"
+NETWORK_PASSPHRASE_FUTURENET = "Test SDF Future Network ; October 2022"
 
 # https://www.stellar.org/developers/guides/concepts/accounts.html#flags
 FLAG_AUTH_REQUIRED = const(1)
 FLAG_AUTH_REVOCABLE = const(2)
 FLAG_AUTH_IMMUTABLE = const(4)
 FLAGS_MAX_SIZE = const(7)
+
+# The HashIDPreimage variant contract IDs are derived from (CAP-46-02)
+# https://github.com/stellar/stellar-xdr/blob/v28.0/Stellar-ledger-entries.x#L666
+ENVELOPE_TYPE_CONTRACT_ID = const(8)
+
+# SCSymbol is a string with a maximum length of 32
+# https://github.com/stellar/stellar-xdr/blob/v26.0/Stellar-contract.x#L211
+SCSYMBOL_MAX_SIZE = const(32)
 
 
 def get_op_code(msg: protobuf.MessageType) -> int:

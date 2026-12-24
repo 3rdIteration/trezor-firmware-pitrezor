@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,16 +14,23 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from __future__ import annotations
+
 import re
-from typing import TYPE_CHECKING, Any, AnyStr, Dict, List, Optional, Tuple
+import warnings
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, AnyStr
+
+from typing_extensions import Self
 
 from . import exceptions, messages
-from .tools import expect, prepare_message_bytes, session
+from .tools import prepare_message_bytes, workflow
 
 if TYPE_CHECKING:
-    from .client import TrezorClient
+    from .client import Session
+    from .definitions import Source
     from .tools import Address
-    from .protobuf import MessageType
 
 
 def int_to_big_endian(value: int) -> bytes:
@@ -62,7 +69,7 @@ def parse_type_n(type_name: str) -> int:
         raise ValueError(f"Could not parse type<N> from {type_name}.")
 
 
-def parse_array_n(type_name: str) -> Optional[int]:
+def parse_array_n(type_name: str) -> int | None:
     """Parse N in type[<N>] where "type" can itself be an array type."""
     # sign that it is a dynamic array - we do not know <N>
     if type_name.endswith("[]"):
@@ -144,37 +151,164 @@ def encode_data(value: Any, type_name: str) -> bytes:
 # ====== Client functions ====== #
 
 
-@expect(messages.EthereumAddress, field="address", ret_type=str)
-def get_address(
-    client: "TrezorClient", n: "Address", show_display: bool = False
-) -> "MessageType":
-    return client.call(
-        messages.EthereumGetAddress(address_n=n, show_display=show_display)
+def get_address(*args: Any, **kwargs: Any) -> str:
+    resp = get_authenticated_address(*args, **kwargs)
+    assert resp.address is not None
+    return resp.address
+
+
+@workflow(capability=messages.Capability.Ethereum)
+def get_authenticated_address(
+    session: Session,
+    n: Address,
+    show_display: bool = False,
+    encoded_network: bytes | None = None,
+    chunkify: bool = False,
+) -> messages.EthereumAddress:
+    resp = session.call(
+        messages.EthereumGetAddress(
+            address_n=n,
+            show_display=show_display,
+            encoded_network=encoded_network,
+            chunkify=chunkify,
+        ),
+        expect=messages.EthereumAddress,
     )
+    return resp
 
 
-@expect(messages.EthereumPublicKey)
+@workflow(capability=messages.Capability.Ethereum)
 def get_public_node(
-    client: "TrezorClient", n: "Address", show_display: bool = False
-) -> "MessageType":
-    return client.call(
-        messages.EthereumGetPublicKey(address_n=n, show_display=show_display)
+    session: Session, n: Address, show_display: bool = False
+) -> messages.EthereumPublicKey:
+    return session.call(
+        messages.EthereumGetPublicKey(address_n=n, show_display=show_display),
+        expect=messages.EthereumPublicKey,
     )
 
 
-@session
+def _answer_definition_request(
+    source: Source,
+    req: messages.EthereumDefinitionRequest,
+) -> messages.EthereumDefinitionAck:
+    """Answer a firmware `EthereumDefinitionRequest` from `source`."""
+    if req.func_sig:
+        encoded_display_format = source.get_eth_display_format(
+            req.chain_id, req.token_address, req.func_sig
+        )
+        if encoded_display_format is None:
+            return messages.EthereumDefinitionAck(definitions=None)
+        return messages.EthereumDefinitionAck(
+            definitions=messages.EthereumDefinitions(
+                encoded_display_format=encoded_display_format,
+            )
+        )
+
+    encoded_network = source.get_eth_network(req.chain_id)
+    encoded_token = (
+        source.get_eth_token(req.chain_id, req.token_address)
+        if req.token_address is not None
+        else None
+    )
+    if encoded_network is None and encoded_token is None:
+        return messages.EthereumDefinitionAck(definitions=None)
+    return messages.EthereumDefinitionAck(
+        definitions=messages.EthereumDefinitions(
+            encoded_network=encoded_network,
+            encoded_token=encoded_token,
+        )
+    )
+
+
+@dataclass
+class SignTxResult:
+    v: int
+    r: bytes
+    s: bytes
+    auth7702_list: Sequence[Sequence[bytes]]  # non-empty for EIP-7702 transactions.
+
+    def __getitem__(self, i: int) -> int | bytes:
+        """Used for backwards compatiblity, to allow accessing and unpacking the signature tuple."""
+        warnings.warn(
+            "Ethereum signature is a dataclass (`SignTxResult`), not a tuple.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return (self.v, self.r, self.s)[i]
+
+    @classmethod
+    def from_response(cls, msg: messages.EthereumTxRequest) -> Self | None:
+        if (
+            msg.signature_v is not None
+            and msg.signature_r is not None
+            and msg.signature_s is not None
+        ):
+            # We got an EthereumTxRequest containing the signature which means we are done.
+            return cls(
+                v=msg.signature_v,
+                r=msg.signature_r,
+                s=msg.signature_s,
+                auth7702_list=[i.items for i in msg.auth7702_list],
+            )
+        else:
+            return None  # We are not done yet.
+
+
+def _ethereum_sign_loop(
+    session: Session,
+    msg: messages.EthereumSignTx | messages.EthereumSignTxEIP1559,
+    data: bytes,
+    definition_source: Source | None,
+) -> SignTxResult:
+    """Shared request/response loop for sign_tx and sign_tx_eip1559."""
+    response = session.call(msg)
+
+    while True:
+        if isinstance(response, messages.EthereumTxRequest):
+            if (result := SignTxResult.from_response(response)) is not None:
+                return result
+            else:
+                assert response.data_length is not None
+                # We got an EthereumTxRequest asking for more data.
+                data_length = response.data_length
+                data, chunk = data[data_length:], data[:data_length]
+                response = session.call(messages.EthereumTxAck(data_chunk=chunk))
+        elif isinstance(response, messages.EthereumDefinitionRequest):
+            # We are being asked for a function definition.
+            if definition_source is not None:
+                try:
+                    # Response is a request for definitions.
+                    ack = _answer_definition_request(definition_source, response)
+                except Exception:
+                    session.cancel()
+                    raise
+            else:
+                ack = messages.EthereumDefinitionAck(
+                    definitions=None,
+                )
+            response = session.call(ack)
+        else:
+            raise AssertionError("Unknown Ethereum request")
+
+
+@workflow(capability=messages.Capability.Ethereum)
 def sign_tx(
-    client: "TrezorClient",
-    n: "Address",
+    session: Session,
+    n: Address,
     nonce: int,
     gas_price: int,
     gas_limit: int,
     to: str,
     value: int,
-    data: Optional[bytes] = None,
-    chain_id: Optional[int] = None,
-    tx_type: Optional[int] = None,
-) -> Tuple[int, bytes, bytes]:
+    data: bytes | None = None,
+    chain_id: int | None = None,
+    tx_type: int | None = None,
+    definitions: messages.EthereumDefinitions | None = None,
+    chunkify: bool = False,
+    payment_req: messages.PaymentRequest | None = None,
+    supports_definition_request: bool | None = None,
+    definition_source: Source | None = None,
+) -> SignTxResult:
     if chain_id is None:
         raise exceptions.TrezorException("Chain ID cannot be undefined")
 
@@ -187,6 +321,10 @@ def sign_tx(
         to=to,
         chain_id=chain_id,
         tx_type=tx_type,
+        definitions=definitions,
+        chunkify=chunkify,
+        payment_req=payment_req,
+        supports_definition_request=supports_definition_request,
     )
 
     if data is None:
@@ -196,31 +334,18 @@ def sign_tx(
     data, chunk = data[1024:], data[:1024]
     msg.data_initial_chunk = chunk
 
-    response = client.call(msg)
-    assert isinstance(response, messages.EthereumTxRequest)
-
-    while response.data_length is not None:
-        data_length = response.data_length
-        data, chunk = data[data_length:], data[:data_length]
-        response = client.call(messages.EthereumTxAck(data_chunk=chunk))
-        assert isinstance(response, messages.EthereumTxRequest)
-
-    assert response.signature_v is not None
-    assert response.signature_r is not None
-    assert response.signature_s is not None
-
+    sig = _ethereum_sign_loop(session, msg, data, definition_source)
     # https://github.com/trezor/trezor-core/pull/311
-    # only signature bit returned. recalculate signature_v
-    if response.signature_v <= 1:
-        response.signature_v += 2 * chain_id + 35
+    # Only signature bit returned. Recalculate signature_v.
+    if sig.v <= 1:
+        sig.v += 2 * chain_id + 35
+    return sig
 
-    return response.signature_v, response.signature_r, response.signature_s
 
-
-@session
+@workflow(capability=messages.Capability.Ethereum)
 def sign_tx_eip1559(
-    client: "TrezorClient",
-    n: "Address",
+    session: Session,
+    n: Address,
     *,
     nonce: int,
     gas_limit: int,
@@ -230,8 +355,14 @@ def sign_tx_eip1559(
     chain_id: int,
     max_gas_fee: int,
     max_priority_fee: int,
-    access_list: Optional[List[messages.EthereumAccessList]] = None,
-) -> Tuple[int, bytes, bytes]:
+    access_list: list[messages.EthereumAccessList] | None = None,
+    definitions: messages.EthereumDefinitions | None = None,
+    chunkify: bool = False,
+    payment_req: messages.PaymentRequest | None = None,
+    supports_definition_request: bool | None = None,
+    definition_source: Source | None = None,
+    auth7702: messages.EthereumAuth7702 | None = None,
+) -> SignTxResult:
     length = len(data)
     data, chunk = data[1024:], data[:1024]
     msg = messages.EthereumSignTxEIP1559(
@@ -246,42 +377,45 @@ def sign_tx_eip1559(
         access_list=access_list,
         data_length=length,
         data_initial_chunk=chunk,
+        definitions=definitions,
+        chunkify=chunkify,
+        payment_req=payment_req,
+        supports_definition_request=supports_definition_request,
+        auth7702=auth7702,
     )
 
-    response = client.call(msg)
-    assert isinstance(response, messages.EthereumTxRequest)
-
-    while response.data_length is not None:
-        data_length = response.data_length
-        data, chunk = data[data_length:], data[:data_length]
-        response = client.call(messages.EthereumTxAck(data_chunk=chunk))
-        assert isinstance(response, messages.EthereumTxRequest)
-
-    assert response.signature_v is not None
-    assert response.signature_r is not None
-    assert response.signature_s is not None
-    return response.signature_v, response.signature_r, response.signature_s
+    return _ethereum_sign_loop(session, msg, data, definition_source)
 
 
-@expect(messages.EthereumMessageSignature)
+@workflow(capability=messages.Capability.Ethereum)
 def sign_message(
-    client: "TrezorClient", n: "Address", message: AnyStr
-) -> "MessageType":
-    return client.call(
+    session: Session,
+    n: Address,
+    message: AnyStr,
+    encoded_network: bytes | None = None,
+    chunkify: bool = False,
+) -> messages.EthereumMessageSignature:
+    return session.call(
         messages.EthereumSignMessage(
-            address_n=n, message=prepare_message_bytes(message)
-        )
+            address_n=n,
+            message=prepare_message_bytes(message),
+            encoded_network=encoded_network,
+            chunkify=chunkify,
+        ),
+        expect=messages.EthereumMessageSignature,
     )
 
 
-@expect(messages.EthereumTypedDataSignature)
+@workflow(capability=messages.Capability.Ethereum)
 def sign_typed_data(
-    client: "TrezorClient",
-    n: "Address",
-    data: Dict[str, Any],
+    session: Session,
+    n: Address,
+    data: dict[str, Any],
     *,
     metamask_v4_compat: bool = True,
-) -> "MessageType":
+    definitions: messages.EthereumDefinitions | None = None,
+    show_message_hash: bytes | None = None,
+) -> messages.EthereumTypedDataSignature:
     data = sanitize_typed_data(data)
     types = data["types"]
 
@@ -289,14 +423,17 @@ def sign_typed_data(
         address_n=n,
         primary_type=data["primaryType"],
         metamask_v4_compat=metamask_v4_compat,
+        definitions=definitions,
     )
-    response = client.call(request)
+    if show_message_hash is not None:
+        request.show_message_hash = show_message_hash
+    response = session.call(request)
 
     # Sending all the types
     while isinstance(response, messages.EthereumTypedDataStructRequest):
         struct_name = response.name
 
-        members: List["messages.EthereumStructMember"] = []
+        members: list[messages.EthereumStructMember] = []
         for field in types[struct_name]:
             field_type = get_field_type(field["type"], types)
             struct_member = messages.EthereumStructMember(
@@ -306,7 +443,7 @@ def sign_typed_data(
             members.append(struct_member)
 
         request = messages.EthereumTypedDataStructAck(members=members)
-        response = client.call(request)
+        response = session.call(request)
 
     # Sending the whole message that should be signed
     while isinstance(response, messages.EthereumTypedDataValueRequest):
@@ -319,7 +456,7 @@ def sign_typed_data(
             member_typename = data["primaryType"]
             member_data = data["message"]
         else:
-            client.cancel()
+            session.cancel()
             raise exceptions.TrezorException("Root index can only be 0 or 1")
 
         # It can be asking for a nested structure (the member path being [X, Y, Z, ...])
@@ -342,38 +479,48 @@ def sign_typed_data(
             encoded_data = encode_data(member_data, member_typename)
 
         request = messages.EthereumTypedDataValueAck(value=encoded_data)
-        response = client.call(request)
+        response = session.call(request)
 
-    return response
+    return messages.EthereumTypedDataSignature.ensure_isinstance(response)
 
 
+@workflow(capability=messages.Capability.Ethereum)
 def verify_message(
-    client: "TrezorClient", address: str, signature: bytes, message: AnyStr
+    session: Session,
+    address: str,
+    signature: bytes,
+    message: AnyStr,
+    chunkify: bool = False,
 ) -> bool:
     try:
-        resp = client.call(
+        session.call(
             messages.EthereumVerifyMessage(
                 address=address,
                 signature=signature,
                 message=prepare_message_bytes(message),
-            )
+                chunkify=chunkify,
+            ),
+            expect=messages.Success,
         )
+        return True
     except exceptions.TrezorFailure:
         return False
-    return isinstance(resp, messages.Success)
 
 
-@expect(messages.EthereumTypedDataSignature)
+@workflow(capability=messages.Capability.Ethereum)
 def sign_typed_data_hash(
-    client: "TrezorClient",
-    n: "Address",
+    session: Session,
+    n: Address,
     domain_hash: bytes,
-    message_hash: Optional[bytes],
-) -> "MessageType":
-    return client.call(
+    message_hash: bytes | None,
+    encoded_network: bytes | None = None,
+) -> messages.EthereumTypedDataSignature:
+    return session.call(
         messages.EthereumSignTypedHash(
             address_n=n,
             domain_separator_hash=domain_hash,
             message_hash=message_hash,
-        )
+            encoded_network=encoded_network,
+        ),
+        expect=messages.EthereumTypedDataSignature,
     )

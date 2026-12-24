@@ -38,6 +38,7 @@
 #include <sys/types.h>
 #include "../base58.h"
 #include "../byte_order.h"
+#include "consteq.h"
 #include "int-util.h"
 #include "sha2.h"
 
@@ -48,7 +49,7 @@ const size_t encoded_block_sizes[] = {
 const size_t full_block_size =
     sizeof(encoded_block_sizes) / sizeof(encoded_block_sizes[0]) - 1;
 const size_t addr_checksum_size = 4;
-const size_t max_bin_data_size = 64;
+const size_t max_bin_data_size = 72;
 const int decoded_block_sizes[] = {0, -1, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8};
 #define reverse_alphabet(letter) ((int8_t)b58digits_map[(int)letter])
 
@@ -274,8 +275,7 @@ int xmr_base58_addr_decode_check(const char *addr, size_t sz, uint64_t *tag,
   }
 
   hasher_Raw(HASHER_SHA3K, buf, buflen - addr_checksum_size, hash);
-  if (memcmp(hash, buf + buflen - addr_checksum_size, addr_checksum_size) !=
-      0) {
+  if (!consteq(hash, buf + buflen - addr_checksum_size, addr_checksum_size)) {
     return 0;
   }
 

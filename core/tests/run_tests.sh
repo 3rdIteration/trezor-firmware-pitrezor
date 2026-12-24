@@ -3,7 +3,8 @@
 declare -a results
 declare -i passed=0 failed=0 exit_code=0
 declare COLOR_GREEN='\e[32m' COLOR_RED='\e[91m' COLOR_RESET='\e[39m'
-MICROPYTHON="${MICROPYTHON:-../build/unix/trezor-emu-core -X heapsize=2M}"
+declare MICROPYTHON="${MICROPYTHON:-../build/artifacts/latest/firmware-emu -X heapsize=2M}"
+export SDL_VIDEODRIVER=dummy
 
 print_summary() {
     echo
@@ -24,6 +25,8 @@ cd $(dirname $0)
 [ -z "$*" ] && tests=(test_*.py) || tests=($*)
 
 declare -i num_of_tests=${#tests[@]}
+
+export MICROPYPATH=.:../src  # for tests' imports to work as expected
 
 for test_case in ${tests[@]}; do
     echo

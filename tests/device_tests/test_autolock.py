@@ -1,6 +1,6 @@
-#
 # This file is part of the Trezor project.
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+#
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -18,8 +18,8 @@ import time
 
 import pytest
 
-from trezorlib import device, messages
-from trezorlib.debuglink import TrezorClientDebugLink as Client
+from trezorlib import device, messages, models
+from trezorlib.debuglink import DebugSession as Session
 from trezorlib.exceptions import TrezorFailure
 
 from ..common import TEST_ADDRESS_N, get_test_address
@@ -29,93 +29,100 @@ PIN4 = "1234"
 pytestmark = pytest.mark.setup_client(pin=PIN4)
 
 
-def pin_request(client: Client):
+def pin_request(session: Session):
     return (
         messages.PinMatrixRequest
-        if client.features.model == "1"
+        if session.model is models.T1B1
         else messages.ButtonRequest
     )
 
 
-def set_autolock_delay(client: Client, delay):
-    with client:
+def set_autolock_delay(session: Session, delay):
+    with session.test_ctx as client:
         client.use_pin_sequence([PIN4])
         client.set_expected_responses(
             [
-                pin_request(client),
+                pin_request(session),
                 messages.ButtonRequest,
                 messages.Success,
                 messages.Features,
             ]
         )
-        device.apply_settings(client, auto_lock_delay_ms=delay)
+        device.apply_settings(session, auto_lock_delay_ms=delay)
 
 
-def test_apply_auto_lock_delay(client: Client):
-    set_autolock_delay(client, 10 * 1000)
+def test_apply_auto_lock_delay(session: Session):
+    set_autolock_delay(session, 10 * 1000)
 
     time.sleep(0.1)  # sleep less than auto-lock delay
-    with client:
+    with session.test_ctx as client:
         # No PIN protection is required.
         client.set_expected_responses([messages.Address])
-        get_test_address(client)
+        get_test_address(session)
 
     time.sleep(10.5)  # sleep more than auto-lock delay
-    with client:
+    with session.test_ctx as client:
         client.use_pin_sequence([PIN4])
-        client.set_expected_responses([pin_request(client), messages.Address])
-        get_test_address(client)
+        client.set_expected_responses([pin_request(session), messages.Address])
+        get_test_address(session)
 
 
 @pytest.mark.parametrize(
-    "seconds",
+    "milliseconds",
     [
-        10,  # 10 seconds, minimum
-        60,  # 1 minute
-        123,  # 2 minutes
-        3601,  # 1 hour
-        7227,  # 2 hours
-        536870,  # 149 hours, maximum
+        10 * 1000,  # 10 seconds, minimum
+        60 * 1000,  # 1 minute
+        123 * 1000,  # 2 minutes
+        3601 * 1000,  # 1 hour
+        7227 * 1000,  # 2 hours
+        149 * 60 * 60 * 1000,  # 149 hours, maximum
     ],
 )
-def test_apply_auto_lock_delay_valid(client: Client, seconds):
-    set_autolock_delay(client, seconds * 1000)
-    assert client.features.auto_lock_delay_ms == seconds * 1000
+def test_apply_auto_lock_delay_valid(session: Session, milliseconds):
+    set_autolock_delay(session, milliseconds)
+    assert session.features.auto_lock_delay_ms == milliseconds
 
 
-def test_autolock_default_value(client: Client):
-    assert client.features.auto_lock_delay_ms is None
-    with client:
+def test_autolock_default_value(session: Session):
+    assert session.features.auto_lock_delay_ms is None
+    with session.test_ctx as client:
         client.use_pin_sequence([PIN4])
-        device.apply_settings(client, label="pls unlock")
-        client.refresh_features()
-    assert client.features.auto_lock_delay_ms == 60 * 10 * 1000
+        device.apply_settings(session, label="pls unlock")
+        session.refresh_features()
+    assert session.features.auto_lock_delay_ms == 60 * 10 * 1000
 
 
 @pytest.mark.parametrize(
-    "seconds",
-    [0, 1, 9, 536871, 2**22],
+    "milliseconds",
+    [
+        0,
+        1 * 1000,
+        9 * 1000,
+        149 * 60 * 60 * 1000 + 1,  # one millisecond over the maximum
+        0x2000_0000,  # the maximum before it was lowered
+        2**22 * 1000,
+    ],
 )
-def test_apply_auto_lock_delay_out_of_range(client: Client, seconds):
-    with client:
+def test_apply_auto_lock_delay_out_of_range(session: Session, milliseconds):
+
+    with session.test_ctx as client:
         client.use_pin_sequence([PIN4])
         client.set_expected_responses(
             [
-                pin_request(client),
+                pin_request(session),
                 messages.Failure(code=messages.FailureType.ProcessError),
             ]
         )
 
-        delay = seconds * 1000
         with pytest.raises(TrezorFailure):
-            device.apply_settings(client, auto_lock_delay_ms=delay)
+            device.apply_settings(session, auto_lock_delay_ms=milliseconds)
 
 
-@pytest.mark.skip_t1
-def test_autolock_cancels_ui(client: Client):
-    set_autolock_delay(client, 10 * 1000)
+@pytest.mark.models("core")
+def test_autolock_cancels_ui(session: Session):
+    set_autolock_delay(session, 10 * 1000)
 
-    resp = client.call_raw(
+    resp = session.call_raw(
         messages.GetAddress(
             coin_name="Testnet",
             address_n=TEST_ADDRESS_N,
@@ -126,10 +133,70 @@ def test_autolock_cancels_ui(client: Client):
     assert isinstance(resp, messages.ButtonRequest)
 
     # send an ack, do not read response
-    client._raw_write(messages.ButtonAck())
+    session.write(messages.ButtonAck())
     # sleep more than auto-lock delay
     time.sleep(10.5)
-    resp = client._raw_read()
+
+    if session.model is models.T3W1:
+        # T3W1 device will suspend - wake it up using a DebugLink message
+        session.debug.state(messages.DebugWaitType.IMMEDIATE)
+
+    resp = session.read()
 
     assert isinstance(resp, messages.Failure)
     assert resp.code == messages.FailureType.ActionCancelled
+
+    # Unlock the device
+    with session.test_ctx:
+        session.test_ctx.use_pin_sequence([PIN4])
+        session.ensure_unlocked()
+
+    # re-trigger auto-lock
+    time.sleep(10.5)
+    resp = session.call_raw(
+        messages.GetAddress(
+            coin_name="Testnet",
+            address_n=TEST_ADDRESS_N,
+            script_type=messages.InputScriptType.SPENDADDRESS,
+        )
+    )
+    # the device should be auto-locked
+    assert isinstance(resp, messages.ButtonRequest)
+    assert resp.code == messages.ButtonRequestType.PinEntry
+
+
+@pytest.mark.protocol("v1")
+def test_autolock_ignores_initialize(session: Session):
+    set_autolock_delay(session, 10 * 1000)
+
+    assert session.features.unlocked is True
+
+    start = time.monotonic()
+    while time.monotonic() - start < 11:
+        # init_device should always work even if locked
+        session.call(messages.Initialize())
+        time.sleep(0.1)
+
+    # after 11 seconds we are definitely locked
+    session.refresh_features()
+    assert session.features.unlocked is False
+
+
+def test_autolock_ignores_getaddress(session: Session):
+
+    set_autolock_delay(session, 10 * 1000)
+
+    assert session.features.unlocked is True
+
+    start = time.monotonic()
+    # let's continue for 8 seconds to give a little leeway to the slow CI
+    while time.monotonic() - start < 8:
+        get_test_address(session)
+        time.sleep(0.1)
+
+    # sleep 3 more seconds to wait for autolock
+    time.sleep(3)
+
+    # after 11 seconds we are definitely locked
+    session.refresh_features()
+    assert session.features.unlocked is False

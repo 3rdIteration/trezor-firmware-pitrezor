@@ -1,4 +1,5 @@
-from common import *
+# flake8: noqa: F403,F405
+from common import *  # isort:skip
 
 from trezor import strings
 
@@ -22,7 +23,7 @@ class TestStrings(unittest.TestCase):
         for v in VECTORS:
             self.assertEqual(strings.format_amount(v[0], v[1]), v[2])
 
-    def test_format_plural(self):
+    def test_format_plural_english(self):
         VECTORS = [
             ("We need {count} more {plural}", 1, "share", "We need 1 more share"),
             ("We need {count} more {plural}", 3, "share", "We need 3 more shares"),
@@ -34,6 +35,63 @@ class TestStrings(unittest.TestCase):
             ("We need {count} more {plural}", 2, "hash", "We need 2 more hashes"),
             ("We need {count} more {plural}", 1, "fuzz", "We need 1 more fuzz"),
             ("We need {count} more {plural}", 2, "fuzz", "We need 2 more fuzzes"),
+        ]
+        for v in VECTORS:
+            self.assertEqual(strings.format_plural_english(v[0], v[1], v[2]), v[3])
+
+        with self.assertRaises(ValueError):
+            strings.format_plural_english("Hello", 1, "share")
+
+    def test_format_plural(self):
+        VECTORS = [
+            (
+                "You are about to sign {count} {plural}",
+                0,
+                "action|actions",
+                "You are about to sign 0 actions",
+            ),
+            (
+                "You are about to sign {count} {plural}",
+                1,
+                "action|actions",
+                "You are about to sign 1 action",
+            ),
+            (
+                "You are about to sign {count} {plural}",
+                3,
+                "action|actions",
+                "You are about to sign 3 actions",
+            ),
+            (
+                "You are about to sign {count} {plural}",
+                15,
+                "action|actions",
+                "You are about to sign 15 actions",
+            ),
+            (
+                "Chystáte se podepsat {count} {plural}",
+                0,
+                "akci|akce|akcí",
+                "Chystáte se podepsat 0 akcí",
+            ),
+            (
+                "Chystáte se podepsat {count} {plural}",
+                1,
+                "akci|akce|akcí",
+                "Chystáte se podepsat 1 akci",
+            ),
+            (
+                "Chystáte se podepsat {count} {plural}",
+                3,
+                "akci|akce|akcí",
+                "Chystáte se podepsat 3 akce",
+            ),
+            (
+                "Chystáte se podepsat {count} {plural}",
+                15,
+                "akci|akce|akcí",
+                "Chystáte se podepsat 15 akcí",
+            ),
         ]
         for v in VECTORS:
             self.assertEqual(strings.format_plural(v[0], v[1], v[2]), v[3])
@@ -56,11 +114,35 @@ class TestStrings(unittest.TestCase):
             (60 * 60 * 1000, "1 hour"),
             (119 * 60 * 1000, "1 hour"),
             (3 * 60 * 60 * 1000, "3 hours"),
-            (48 * 60 * 60 * 1000, "48 hours"),
+            (23 * 60 * 60 * 1000, "23 hours"),
+            (24 * 60 * 60 * 1000, "1 day"),
+            (47 * 60 * 60 * 1000, "1 day"),
+            (48 * 60 * 60 * 1000, "2 days"),
         ]
 
         for v in VECTORS:
             self.assertEqual(strings.format_duration_ms(v[0]), v[1])
+
+    def test_format_duration(self):
+        VECTORS = [
+            (0, "0 seconds"),
+            (1, "1 second"),
+            (59, "59 seconds"),
+            (60, "1 minute"),
+            (61, "1 minute 1 second"),
+            (60 * 60, "1 hour"),
+            # zero components are omitted, even in the middle
+            (60 * 60 + 1, "1 hour 1 second"),
+            (60 * 60 + 61, "1 hour 1 minute 1 second"),
+            (24 * 60 * 60, "1 day"),
+            (
+                2 * 24 * 60 * 60 + 3 * 60 * 60 + 4 * 60 + 5,
+                "2 days 3 hours 4 minutes 5 seconds",
+            ),
+            (365 * 24 * 60 * 60, "365 days"),
+        ]
+        for value, expected in VECTORS:
+            self.assertEqual(strings.format_duration(value), expected)
 
     def test_format_timestamp(self):
         VECTORS = [
@@ -156,6 +238,29 @@ class TestStrings(unittest.TestCase):
             self.assertEqual(strings.format_timestamp(v[0]), v[1])
 
         strings.format_timestamp(1616057224)
+
+    def test_format_timestamp_range(self):
+        TESTS = [
+            (0, "1970-01-01 00:00:00"),
+            (253402300799, "9999-12-31 23:59:59"),
+            # out of the date range: a note and the number with grouped digits
+            (-1, "Before year 1970:\n-1"),
+            (-123456, "Before year 1970:\n-123 456"),
+            (-(2**63), "Before year 1970:\n-9 223 372 036 854 775 808"),
+            # 10000-01-01 00:00:00
+            (253402300800, "After year 9999:\n253 402 300 800"),
+            # 67562-10-23 12:00:00, `utime.gmtime1970()` would show 2026-10-23
+            (2069909121600, "After year 9999:\n2 069 909 121 600"),
+            (2**64 - 1, "After year 9999:\n18 446 744 073 709 551 615"),
+            (2**256 - 1, "After year 9999:\n" + strings.chunkify_number(2**256 - 1)),
+        ]
+        for timestamp, expected in TESTS:
+            self.assertEqual(strings.format_timestamp(timestamp), expected)
+
+        # a custom separator, as used for Stellar
+        self.assertEqual(
+            strings.format_timestamp(-1, note_sep=" "), "Before year 1970: -1"
+        )
 
 
 if __name__ == "__main__":

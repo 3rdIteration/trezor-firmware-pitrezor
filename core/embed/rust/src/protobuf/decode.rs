@@ -1,46 +1,20 @@
-use core::{
-    convert::{TryFrom, TryInto},
-    str,
-};
+use core::convert::{TryFrom, TryInto};
+use core::str;
 
-use crate::{
-    error::Error,
-    micropython::{buffer::Buffer, gc::Gc, list::List, map::Map, obj::Obj, qstr::Qstr, util},
-};
+use super::defs::{self, FieldDef, FieldType, MsgDef};
+use super::obj::{MsgDefObj, MsgObj};
+use super::{error, zigzag};
+use crate::io::InputStream;
+use crate::micropython::gc::Gc;
+use crate::micropython::list::List;
+use crate::micropython::map::Map;
+use crate::micropython::qstr::Qstr;
+use crate::micropython::{buffer, util, Error, Obj};
 
-use super::{
-    defs::{self, FieldDef, FieldType, MsgDef},
-    error,
-    obj::{MsgDefObj, MsgObj},
-    zigzag,
-};
+const MAX_NESTING: u8 = 16;
 
-#[no_mangle]
-pub extern "C" fn protobuf_type_for_name(name: Obj) -> Obj {
-    let block = || {
-        let name = Qstr::try_from(name)?;
-        let def = MsgDef::for_name(name.to_u16()).ok_or_else(|| Error::KeyError(name.into()))?;
-        let obj = MsgDefObj::alloc(def)?.into();
-        Ok(obj)
-    };
-    unsafe { util::try_or_raise(block) }
-}
-
-#[no_mangle]
-pub extern "C" fn protobuf_type_for_wire(wire_id: Obj) -> Obj {
-    let block = || {
-        let wire_id = u16::try_from(wire_id)?;
-        let def = MsgDef::for_wire_id(wire_id).ok_or_else(|| Error::KeyError(wire_id.into()))?;
-        let obj = MsgDefObj::alloc(def)?.into();
-        Ok(obj)
-    };
-    unsafe { util::try_or_raise(block) }
-}
-
-#[no_mangle]
 pub extern "C" fn protobuf_decode(buf: Obj, msg_def: Obj, enable_experimental: Obj) -> Obj {
     let block = || {
-        let buf = Buffer::try_from(buf)?;
         let def = Gc::<MsgDefObj>::try_from(msg_def)?;
         let enable_experimental = bool::try_from(enable_experimental)?;
 
@@ -52,7 +26,11 @@ pub extern "C" fn protobuf_decode(buf: Obj, msg_def: Obj, enable_experimental: O
             return Err(error::experimental_not_enabled());
         }
 
-        let stream = &mut InputStream::new(&buf);
+        // SAFETY:
+        // We assume that for the lifetime of `buf`, no MicroPython code can run that
+        // would mutate the buffer, nor pass it to another Rust function.
+        let buf = unsafe { buffer::get_buffer(buf) }?;
+        let stream = &mut InputStream::new(buf);
         let decoder = Decoder {
             enable_experimental,
         };
@@ -75,10 +53,22 @@ impl Decoder {
         stream: &mut InputStream,
         msg: &MsgDef,
     ) -> Result<Obj, Error> {
+        self.message_from_stream_ex(stream, msg, 0)
+    }
+
+    fn message_from_stream_ex(
+        &self,
+        stream: &mut InputStream,
+        msg: &MsgDef,
+        depth: u8,
+    ) -> Result<Obj, Error> {
+        if depth >= MAX_NESTING {
+            return Err(Error::OutOfRange);
+        }
         let mut obj = self.empty_message(msg)?;
         // SAFETY: We assume that `obj` is not aliased here.
         let map = unsafe { Gc::as_mut(&mut obj) }.map_mut();
-        self.decode_fields_into(stream, msg, map)?;
+        self.decode_fields_into(stream, msg, depth, map)?;
         self.decode_defaults_into(msg, map)?;
         self.assign_required_into(msg, map)?;
         Ok(obj.into())
@@ -110,18 +100,22 @@ impl Decoder {
         &self,
         stream: &mut InputStream,
         msg: &MsgDef,
+        depth: u8,
         map: &mut Map,
     ) -> Result<(), Error> {
-        // Loop, trying to read the field key that contains the tag and primitive value
-        // type. If we fail to read the key, we are at the end of the stream.
-        while let Ok(field_key) = stream.read_uvarint() {
+        // Decode field keys until the stream is exhausted
+        while stream.remaining() > 0 {
+            let field_key = stream.read_uvarint()?;
             let field_tag = u8::try_from(field_key >> 3)?;
             let prim_type = u8::try_from(field_key & 7)?;
 
             match msg.field(field_tag) {
+                Some(field) if field.get_type().primitive_type() != prim_type => {
+                    return Err(error::invalid_value(field.name()));
+                }
                 Some(field) => {
-                    let field_value = self.decode_field(stream, field)?;
-                    let field_name = Qstr::from(field.name);
+                    let field_value = self.decode_field(stream, field, depth)?;
+                    let field_name = Qstr::from(field.name());
                     if field.is_repeated() {
                         // Repeated field, values are stored in a list. First, look up the list
                         // object. If it exists, append to it. If it doesn't, create a new list with
@@ -177,7 +171,7 @@ impl Decoder {
             let field = msg
                 .field(field_tag)
                 .ok_or_else(|| Error::KeyError(field_tag.into()))?;
-            let field_name = Qstr::from(field.name);
+            let field_name = Qstr::from(field.name());
             if map.contains_key(field_name) {
                 // Field already has a value assigned, skip it.
                 match field.get_type().primitive_type() {
@@ -195,7 +189,7 @@ impl Decoder {
                 }
             } else {
                 // Decode the value and assign it.
-                let field_value = self.decode_field(stream, field)?;
+                let field_value = self.decode_field(stream, field, 0)?;
                 map.set(field_name, field_value)?;
             }
         }
@@ -206,14 +200,14 @@ impl Decoder {
     /// assigned and all optional missing fields are set to `None`.
     fn assign_required_into(&self, msg: &MsgDef, map: &mut Map) -> Result<(), Error> {
         for field in msg.fields {
-            let field_name = Qstr::from(field.name);
+            let field_name = Qstr::from(field.name());
             if map.contains_key(field_name) {
                 // Field is assigned, skip.
                 continue;
             }
             if field.is_required() {
                 // Required field is missing, abort.
-                return Err(error::missing_required_field(field_name));
+                return Err(error::missing_required_field(field.name()));
             }
             if field.is_repeated() {
                 // Optional repeated field, set to a new empty list.
@@ -227,14 +221,27 @@ impl Decoder {
     }
 
     /// Decode one field value from the input stream.
-    fn decode_field(&self, stream: &mut InputStream, field: &FieldDef) -> Result<Obj, Error> {
+    fn decode_field(
+        &self,
+        stream: &mut InputStream,
+        field: &FieldDef,
+        depth: u8,
+    ) -> Result<Obj, Error> {
         if field.is_experimental() && !self.enable_experimental {
             return Err(error::experimental_not_enabled());
         }
         let num = stream.read_uvarint()?;
         match field.get_type() {
-            FieldType::UVarInt => Ok(num.try_into()?),
-            FieldType::SVarInt => {
+            FieldType::UVarInt32 => {
+                let num = u32::try_from(num)?;
+                Ok(num.try_into()?)
+            }
+            FieldType::SVarInt32 => {
+                let signed_int = i32::try_from(zigzag::to_signed(num))?;
+                Ok(signed_int.try_into()?)
+            }
+            FieldType::UVarInt64 => Ok(num.try_into()?),
+            FieldType::SVarInt64 => {
                 let signed_int = zigzag::to_signed(num);
                 Ok(signed_int.try_into()?)
             }
@@ -251,7 +258,7 @@ impl Decoder {
                 let buf_len = num.try_into()?;
                 let buf = stream.read(buf_len)?;
                 let unicode =
-                    str::from_utf8(buf).map_err(|_| error::invalid_value(field.name.into()))?;
+                    str::from_utf8(buf).map_err(|_| error::invalid_value(field.name()))?;
                 unicode.try_into()
             }
             FieldType::Enum(enum_type) => {
@@ -259,67 +266,14 @@ impl Decoder {
                 if enum_type.values.contains(&enum_val) {
                     Ok(enum_val.into())
                 } else {
-                    Err(error::invalid_value(field.name.into()))
+                    Err(error::invalid_value(field.name()))
                 }
             }
             FieldType::Msg(msg_type) => {
                 let msg_len = num.try_into()?;
                 let sub_stream = &mut stream.read_stream(msg_len)?;
-                self.message_from_stream(sub_stream, &msg_type)
+                self.message_from_stream_ex(sub_stream, &msg_type, depth + 1)
             }
         }
-    }
-}
-
-pub struct InputStream<'a> {
-    buf: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> InputStream<'a> {
-    pub fn new(buf: &'a [u8]) -> Self {
-        Self { buf, pos: 0 }
-    }
-
-    pub fn read_stream(&mut self, len: usize) -> Result<Self, Error> {
-        let buf = self
-            .buf
-            .get(self.pos..self.pos + len)
-            .ok_or_else(error::end_of_buffer)?;
-        self.pos += len;
-        Ok(Self::new(buf))
-    }
-
-    pub fn read(&mut self, len: usize) -> Result<&[u8], Error> {
-        let buf = self
-            .buf
-            .get(self.pos..self.pos + len)
-            .ok_or_else(error::end_of_buffer)?;
-        self.pos += len;
-        Ok(buf)
-    }
-
-    pub fn read_byte(&mut self) -> Result<u8, Error> {
-        let val = self
-            .buf
-            .get(self.pos)
-            .copied()
-            .ok_or_else(error::end_of_buffer)?;
-        self.pos += 1;
-        Ok(val)
-    }
-
-    pub fn read_uvarint(&mut self) -> Result<u64, Error> {
-        let mut uint = 0;
-        let mut shift = 0;
-        loop {
-            let byte = self.read_byte()?;
-            uint += (byte as u64 & 0x7F) << shift;
-            shift += 7;
-            if byte & 0x80 == 0 {
-                break;
-            }
-        }
-        Ok(uint)
     }
 }

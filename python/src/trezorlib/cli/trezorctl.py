@@ -2,7 +2,7 @@
 
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -16,45 +16,52 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from __future__ import annotations
+
+import importlib.metadata
 import json
 import logging
 import os
 import time
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Optional, TypeVar, cast
+from pathlib import Path
+from typing import Any, Callable, TypeVar, cast
 
 import click
 
-from .. import __version__, log, messages, protobuf, ui
+from .. import log, messages, protobuf
 from ..client import TrezorClient
 from ..transport import DeviceIsBusy, enumerate_devices
+from ..transport.ble import BleTransport
 from ..transport.udp import UdpTransport
 from . import (
+    ENV_TREZOR_SESSION_ID,
     AliasedGroup,
+    PassphraseSource,
+    SessionIdentifier,
     TrezorConnection,
-    binance,
+    benchmark,
+    ble,
     btc,
     cardano,
-    cosi,
     crypto,
     debug,
     device,
-    eos,
     ethereum,
+    evolu,
     fido,
     firmware,
     monero,
-    nem,
+    nostr,
     ripple,
     settings,
+    solana,
     stellar,
-    tezos,
+    telemetry,
+    tron,
     with_client,
 )
 
 F = TypeVar("F", bound=Callable)
-
-if TYPE_CHECKING:
-    from ..transport import Transport
 
 LOG = logging.getLogger(__name__)
 
@@ -68,18 +75,18 @@ COMMAND_ALIASES = {
     "backup-device": device.backup,
     "sd-protect": device.sd_protect,
     "load-device": device.load,
-    "self-test": device.self_test,
+    "prodtest-t1": debug.prodtest_t1,
     "get-entropy": crypto.get_entropy,
     "encrypt-keyvalue": crypto.encrypt_keyvalue,
     "decrypt-keyvalue": crypto.decrypt_keyvalue,
     # currency name aliases:
-    "bnb": binance.cli,
     "eth": ethereum.cli,
     "ada": cardano.cli,
+    "sol": solana.cli,
     "xmr": monero.cli,
     "xrp": ripple.cli,
     "xlm": stellar.cli,
-    "xtz": tezos.cli,
+    "trx": tron.cli,
     # firmware aliases:
     "fw": firmware.cli,
     "update-firmware": firmware.update,
@@ -93,13 +100,13 @@ class TrezorctlGroup(AliasedGroup):
     """Command group that handles compatibility for trezorctl.
 
     With trezorctl 0.11.5, we started to convert old-style long commands
-    (such as "binance-sign-tx") to command groups ("binance") with subcommands
+    (such as "ethereum-sign-tx") to command groups ("ethereum") with subcommands
     ("sign-tx"). The `TrezorctlGroup` can perform subcommand lookup: if a command
-    "binance-sign-tx" does not exist in the default group, it tries to find "sign-tx"
-    subcommand of "binance" group.
+    "ethereum-sign-tx" does not exist in the default group, it tries to find "sign-tx"
+    subcommand of "ethereum" group.
     """
 
-    def get_command(self, ctx: click.Context, cmd_name: str) -> Optional[click.Command]:
+    def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
         cmd = super().get_command(ctx, cmd_name)
         if cmd:
             return cmd
@@ -111,13 +118,13 @@ class TrezorctlGroup(AliasedGroup):
         if cmd:
             return cmd
 
-        # Old-style top-level commands looked like this: binance-sign-tx.
-        # We are moving to 'binance' command with 'sign-tx' subcommand.
+        # Old-style top-level commands looked like this: ethereum-sign-tx.
+        # We are moving to 'ethereum' command with 'sign-tx' subcommand.
         try:
             command, subcommand = cmd_name.split("-", maxsplit=1)
             # get_command can return None and the following line will fail.
             # We don't care, we ignore the exception anyway.
-            return super().get_command(ctx, command).get_command(ctx, subcommand)  # type: ignore ["get_command" is not a known member of "None";;Cannot access member "get_command" for type "Command"]
+            return super().get_command(ctx, command).get_command(ctx, subcommand)  # type: ignore [get_command]
         except Exception:
             pass
 
@@ -138,12 +145,19 @@ class TrezorctlGroup(AliasedGroup):
         # This means that there is no reasonable way to use `hasattr` to detect where we
         # are, unless we want to look at the private `_result_callback` attribute.
         # Instead, we look at Click version and hope for the best.
-        from click import __version__ as click_version
+        click_version = importlib.metadata.version("click")
 
         if click_version.startswith("7."):
-            return super().resultcallback()  # type: ignore [Cannot access member]
+            return super().resultcallback()  # type: ignore [Cannot access attribute]
         else:
             return super().result_callback()
+
+    def invoke(self, ctx: click.Context) -> Any:
+        try:
+            return super().invoke(ctx)
+        finally:
+            if ctx.obj is not None:
+                ctx.obj.close()
 
 
 def configure_logging(verbose: int) -> None:
@@ -162,6 +176,12 @@ def configure_logging(verbose: int) -> None:
     "--path",
     help="Select device by specific path.",
     default=os.environ.get("TREZOR_PATH"),
+)
+@click.option(
+    "-B",
+    "--ble/--no-ble",
+    help="Enable/disable support for Bluetooth Low Energy.",
+    is_flag=True,
 )
 @click.option("-v", "--verbose", count=True, help="Show communication messages.")
 @click.option(
@@ -182,31 +202,50 @@ def configure_logging(verbose: int) -> None:
 @click.option(
     "-s",
     "--session-id",
-    metavar="HEX",
-    help="Resume given session ID.",
-    default=os.environ.get("TREZOR_SESSION_ID"),
+    "session_str",
+    metavar="DATA",
+    help="Resume given session.",
+    default=ENV_TREZOR_SESSION_ID,
 )
-@click.version_option(version=__version__)
+@click.option(
+    "-r",
+    "--record",
+    type=click.Path(file_okay=False, dir_okay=True, path_type=Path),
+    help="Record screen changes into a specified directory.",
+)
+@click.version_option(package_name="trezor")
 @click.pass_context
 def cli_main(
     ctx: click.Context,
-    path: str,
+    path: str | None,
+    ble: bool | None,
     verbose: int,
     is_json: bool,
     passphrase_on_host: bool,
     script: bool,
-    session_id: Optional[str],
+    session_str: str | None,
+    record: Path | None,
 ) -> None:
     configure_logging(verbose)
 
-    bytes_session_id: Optional[bytes] = None
-    if session_id is not None:
-        try:
-            bytes_session_id = bytes.fromhex(session_id)
-        except ValueError:
-            raise click.ClickException(f"Not a valid session id: {session_id}")
+    # if BLE was explicitly enabled, raise an error if it's not available
+    if ble and not BleTransport.ENABLED:
+        raise click.ClickException("BLE support is unavailable")
 
-    ctx.obj = TrezorConnection(path, bytes_session_id, passphrase_on_host, script)
+    BleTransport.ENABLED = ble or (os.environ.get("TREZOR_BLE") == "1")
+
+    if passphrase_on_host:
+        passphrase_source = PassphraseSource.PROMPT
+    else:
+        passphrase_source = PassphraseSource.AUTO
+
+    ctx.obj = TrezorConnection(
+        path=path,
+        session_str=session_str,
+        passphrase_source=passphrase_source,
+        script=script,
+        record_dir=record,
+    )
 
 
 # Creating a cli function that has the right types for future usage
@@ -257,28 +296,36 @@ def format_device_name(features: messages.Features) -> str:
 
 @cli.command(name="list")
 @click.option("-n", "no_resolve", is_flag=True, help="Do not resolve Trezor names")
-def list_devices(no_resolve: bool) -> Optional[Iterable["Transport"]]:
+@click.pass_obj
+def list_devices(obj: TrezorConnection, no_resolve: bool) -> None:
     """List connected Trezor devices."""
     if no_resolve:
-        return enumerate_devices()
+        for d in enumerate_devices():
+            click.echo(d.get_path())
+        return
+
+    from ..client import AppManifest, get_client
+
+    app = AppManifest(app_name="trezorctl")
 
     for transport in enumerate_devices():
         try:
-            client = TrezorClient(transport, ui=ui.ClickUI())
+            transport.open()
+            client = get_client(app, transport)
             description = format_device_name(client.features)
-            client.end_session()
         except DeviceIsBusy:
             description = "Device is in use by another process"
-        except Exception:
-            description = "Failed to read details"
-        click.echo(f"{transport} - {description}")
-    return None
+        except Exception as e:
+            description = "Failed to read details " + str(type(e))
+        finally:
+            transport.close()
+        click.echo(f"{transport.get_path()} - {description}")
 
 
 @cli.command()
 def version() -> str:
     """Show version of trezorctl/trezorlib."""
-    return __version__
+    return importlib.metadata.version("trezor")
 
 
 #
@@ -290,49 +337,53 @@ def version() -> str:
 @click.argument("message")
 @click.option("-b", "--button-protection", is_flag=True)
 @with_client
-def ping(client: "TrezorClient", message: str, button_protection: bool) -> str:
+def ping(client: TrezorClient, message: str, button_protection: bool) -> str:
     """Send ping message."""
-    return client.ping(message, button_protection=button_protection)
+    return client.ping(message, button_protection)
 
 
 @cli.command()
 @click.pass_obj
-def get_session(obj: TrezorConnection) -> str:
+@click.option("-c", "derive_cardano", is_flag=True, help="Derive Cardano session.")
+def get_session(obj: TrezorConnection, derive_cardano: bool = False) -> str:
     """Get a session ID for subsequent commands.
 
     Unlocks Trezor with a passphrase and returns a session ID. Use this session ID with
     `trezorctl -s SESSION_ID`, or set it to an environment variable `TREZOR_SESSION_ID`,
     to avoid having to enter passphrase for subsequent commands.
-
-    The session ID is valid until another client starts using Trezor, until the next
-    get-session call, or until Trezor is disconnected.
     """
-    # make sure session is not resumed
-    obj.session_id = None
+    if obj.features.bootloader_mode:
+        raise click.ClickException("Bootloader mode does not support sessions.")
+    if obj.features.model == "1" and obj.version < (1, 9, 0):
+        raise click.ClickException("Upgrade your firmware to enable session support.")
 
+    session = obj.get_new_session(derive_cardano=derive_cardano, randomize_id=True)
+    return SessionIdentifier.from_session(session).to_session_str()
+
+
+@cli.command()
+@click.pass_obj
+def clear_session(obj: TrezorConnection) -> None:
+    """Clear current session and lock the device.
+
+    Clears cached passphrase from the current session previously obtained
+    with `trezorctl get-session`.
+
+    Additionally, locks the device with PIN, if configured.
+    """
+    if obj.session is not None:
+        try:
+            session = obj.get_session()
+            session.close()
+        except Exception:
+            LOG.debug("Failed to clear session.", exc_info=True)
     with obj.client_context() as client:
-        if client.features.model == "1" and client.version < (1, 9, 0):
-            raise click.ClickException(
-                "Upgrade your firmware to enable session support."
-            )
-
-        client.ensure_unlocked()
-        if client.session_id is None:
-            raise click.ClickException("Passphrase not enabled or firmware too old.")
-        else:
-            return client.session_id.hex()
+        client.lock()
 
 
 @cli.command()
 @with_client
-def clear_session(client: "TrezorClient") -> None:
-    """Clear session (remove cached PIN, passphrase, etc.)."""
-    return client.clear_session()
-
-
-@cli.command()
-@with_client
-def get_features(client: "TrezorClient") -> messages.Features:
+def get_features(client: TrezorClient) -> messages.Features:
     """Retrieve device features and settings."""
     return client.features
 
@@ -374,24 +425,26 @@ def wait_for_emulator(obj: TrezorConnection, timeout: float) -> None:
 # Basic coin functions
 #
 
-cli.add_command(binance.cli)
 cli.add_command(btc.cli)
 cli.add_command(cardano.cli)
-cli.add_command(cosi.cli)
 cli.add_command(crypto.cli)
 cli.add_command(device.cli)
-cli.add_command(eos.cli)
 cli.add_command(ethereum.cli)
+cli.add_command(evolu.cli)
 cli.add_command(fido.cli)
 cli.add_command(monero.cli)
-cli.add_command(nem.cli)
+cli.add_command(nostr.cli)
 cli.add_command(ripple.cli)
 cli.add_command(settings.cli)
+cli.add_command(solana.cli)
 cli.add_command(stellar.cli)
-cli.add_command(tezos.cli)
+cli.add_command(telemetry.cli)
+cli.add_command(tron.cli)
 
 cli.add_command(firmware.cli)
 cli.add_command(debug.cli)
+cli.add_command(benchmark.cli)
+cli.add_command(ble.cli)
 
 #
 # Main

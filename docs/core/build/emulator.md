@@ -1,77 +1,70 @@
 # Build instructions for Emulator (Unix port)
 
-First clone, initialize submodules, install Poetry and enter the Poetry shell as
-defined [here](index.md). **Do not forget you need to be in a `poetry shell`
-environment!**
+> **Hint**:
+Using emulator as described here is useful during firmware development. If you intend to use the emulator without modifying the firmware, you might be looking for [Trezor User Env](https://github.com/trezor/trezor-user-env/tree/master).
 
-## Dependencies
+Complete the setup (nix-shell + uv) described in [index.md](index.md) before proceeding.
 
-Install the required packages, depending on your operating system.
+### Manual Requirements Installation
+
+If you prefer not to use nix-shell, install the following dependencies manually:
 
 * __Debian/Ubuntu__:
 
 ```sh
-sudo apt-get install scons libsdl2-dev libsdl2-image-dev llvm-dev libclang-dev clang
+sudo apt-get install libsdl2-dev libsdl2-image-dev llvm-dev libclang-dev clang
 ```
 
 * __Fedora__:
 
 ```sh
-sudo yum install scons SDL2-devel SDL2_image-devel clang-devel
+sudo yum install SDL2-devel SDL2_image-devel clang-devel
 ```
 
 * __OpenSUSE__:
 
 ```sh
-sudo zypper install scons libSDL2-devel libSDL2_image-devel
+sudo zypper install libSDL2-devel libSDL2_image-devel
 ```
 
 * __Arch__:
 
 ```sh
-sudo pacman -S scons sdl2 sdl2_image clang-devel
-```
-
-* __NixOS__:
-
-There is a `shell.nix` file in the root of the project. Just run the following **before** entering the `core` directory:
-
-```sh
-nix-shell
+sudo pacman -S sdl2 sdl2_image clang-devel
 ```
 
 * __Mac OS X__:
 
-_Consider using [Nix](https://nixos.org/download.html). With Nix all you need to do is `nix-shell`._
-
-For other users:
-
 ```sh
-brew install scons sdl2 sdl2_image pkg-config llvm
+brew install sdl2 sdl2_image pkg-config llvm
 ```
 
 * __Windows__: not supported yet, sorry.
 
-## Rust
+You will also need the protocol buffer compiler `protoc`. [Follow the installation instructions for your system](https://grpc.io/docs/protoc-installation/).
 
-You will require Rust and Cargo. The currently supported version is 1.58 stable.
-The recommended way to install both is with [`rustup`](https://rustup.rs/). If you
-are installing `rustup` for the first time, the stable toolchain will be installed
-for you automatically. Otherwise, make sure you are up to date:
+And Rust (currently 1.96 nightly) via [`rustup`](https://rustup.rs/):
 
 ```sh
+rustup default nightly
 rustup update
 ```
 
-The [bindgen crate](https://rust-lang.github.io/rust-bindgen/requirements.html)
-requires libclang for generating MicroPython FFI.
+The [bindgen crate](https://rust-lang.github.io/rust-bindgen/requirements.html) requires libclang for generating MicroPython FFI.
 
 ## Build
+
+Most `xtask` commands require specifying the model via the `--model` or `-m` option. You can select one of the following models:
+
+- `t2t1` - Model T
+- `t3b1` - Trezor Safe 3
+- `t3t1` - Trezor Safe 5
+- `t3w1` - Trezor Safe 7
 
 Run the build with:
 
 ```sh
-make build_unix
+xtask build firmware --emulator -m t2b1
 ```
 
 ## Run
@@ -83,14 +76,3 @@ Now you can start the emulator:
 ```
 
 The emulator has a number of interesting features all documented in the [Emulator](../emulator/index.md) section.
-
-## Building for debugging and hacking in Emulator (Unix port)
-
-Build the debuggable unix binary so you can attach the gdb or lldb.
-This removes optimizations and reduces address space randomization.
-Beware that this will significantly bloat the final binary
-and the firmware runtime memory limit HEAPSIZE may have to be increased.
-
-```sh
-DEBUG_BUILD=1 make build_unix
-```

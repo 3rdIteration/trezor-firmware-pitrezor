@@ -1,67 +1,106 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(clippy::all)]
+#![deny(clippy::cast_lossless)]
 #![allow(clippy::new_without_default)]
+#![allow(clippy::ptr_offset_with_cast)] // workaround https://github.com/rust-lang/rust-bindgen/issues/3053
+#![deny(unused_imports)]
 #![deny(unsafe_op_in_unsafe_fn)]
+#![allow(internal_features)]
+// Allowing dead code not to cause a lot of warnings when building for a specific target
+// (when building for TR, a lot of code only used in TT would get marked as unused).
 #![allow(dead_code)]
+#![feature(const_trait_impl)]
+#![feature(custom_test_frameworks)]
+#![feature(pointer_is_aligned_to)]
+#![no_main]
+#![reexport_test_harness_main = "test_main"]
+#![cfg_attr(
+    all(
+        not(target_arch = "arm"),
+        not(test),
+        any(not(feature = "test"), feature = "clippy")
+    ),
+    feature(lang_items)
+)]
+#![cfg_attr(feature = "layout_bolt", feature(trait_alias))]
 
-mod error;
-#[cfg(feature = "micropython")]
 #[macro_use]
+extern crate num_derive;
+
+#[macro_use]
+mod macros;
+
+#[cfg(all(feature = "tracked_allocator", feature = "micropython"))]
+mod allocator;
+
+mod align;
+#[cfg(feature = "debug")]
+mod coverage;
+#[cfg(feature = "universal_fw")]
+mod definitions;
+mod io;
+mod maybe_trace;
+#[cfg(feature = "micropython")]
 mod micropython;
 #[cfg(feature = "protobuf")]
 mod protobuf;
+#[cfg(feature = "storage")]
+mod storage;
+mod strutil;
+#[cfg(feature = "thp")]
+mod thp;
 mod time;
 #[cfg(feature = "ui_debug")]
 mod trace;
+#[cfg(feature = "translations")]
+mod translations;
 mod trezorhal;
+#[cfg(feature = "ward")]
+mod ward;
 
-#[cfg(feature = "ui")]
-#[macro_use]
+// mod ui is `pub` because of the re-export pattern in individual models, which
+// would trigger a brickload of "unused symbol" warnings otherwise.
+// TODO: maybe get rid of the re-export pattern :shrugs:
 pub mod ui;
 
-#[cfg(feature = "debug")]
-#[panic_handler]
-/// More detailed panic handling. The difference against
-/// default `panic` below is that this "debug" version
-/// takes around 10 kB more space in the flash region.
-fn panic_debug(panic_info: &core::panic::PanicInfo) -> ! {
-    use cstr_core::CStr;
+pub mod util;
 
-    // SAFETY: Safe because we are passing in \0-terminated literals.
-    let empty = unsafe { CStr::from_bytes_with_nul_unchecked(b"\0") };
-    let msg = unsafe { CStr::from_bytes_with_nul_unchecked(b"rs\0") };
+#[cfg(feature = "bootloader")]
+mod bootloader;
 
-    // Filling at least the file and line information, if available.
-    // TODO: find out how to display message from panic_info.message()
-    if let Some(location) = panic_info.location() {
-        let file = location.file();
-        let line = location.line();
-        let mut file_str = heapless::String::<100>::from(file);
-        file_str.push('\0').unwrap();
-        let file_cstr = unsafe { CStr::from_bytes_with_nul_unchecked(file_str.as_bytes()) };
-        trezorhal::common::fatal_error(empty, msg, file_cstr, line as _, empty);
-    } else {
-        trezorhal::common::fatal_error(empty, msg, empty, 0, empty);
-    }
-}
+// pull in the unwrap! / ensure! / fatal_error! macros
+#[macro_use]
+extern crate rtl;
 
-#[cfg(not(feature = "debug"))]
+#[cfg(not(target_arch = "arm"))]
 #[cfg(not(test))]
 #[cfg(any(not(feature = "test"), feature = "clippy"))]
-#[panic_handler]
-/// Default panic handling. Not showing any details - thus saving flash space.
-fn panic(_info: &core::panic::PanicInfo) -> ! {
-    use cstr_core::CStr;
+#[lang = "eh_personality"]
+/// Needed by full debuginfo `opt-level = 0` builds for some reason.
+extern "C" fn eh_personality() {}
 
-    // Although it would be ideal to use the original error message, ignoring it
-    // lets us avoid the `fmt` machinery and its code size and is also important for
-    // security reasons, as we do not always controls the message contents. We
-    // should also avoid printing "panic" or "rust" on the user screen to avoid any
-    // confusion.
+#[cfg(test)]
+#[no_mangle]
+pub fn main() -> i32 {
+    // Initialize the C driver code before running tests
+    unsafe {
+        extern "C" {
+            fn rust_tests_c_setup();
+        }
+        rust_tests_c_setup();
+    }
 
-    // SAFETY: Safe because we are passing in \0-terminated literals.
-    let empty = unsafe { CStr::from_bytes_with_nul_unchecked(b"\0") };
-    let msg = unsafe { CStr::from_bytes_with_nul_unchecked(b"rs\0") };
+    match std::env::var("RUST_LOG") {
+        Ok(s) if s != "0" => sys::syslog::init_external_logging(),
+        _ => eprintln!("Set RUST_LOG=1 to enable logs."),
+    }
 
-    trezorhal::common::fatal_error(empty, msg, empty, 0, empty);
+    // Call the Rust test harness main function
+    // The function panics if any test fails.
+    // Asserting that it returns () to ensure that if a future Rust version
+    // changes the signature and behavior, we'll be notified.
+    assert_eq!(test_main(), ());
+
+    // Return 0 to indicate success
+    0
 }

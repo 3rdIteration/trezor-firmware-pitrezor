@@ -29,6 +29,7 @@
 #include "bip39.h"
 #include "common.h"
 #include "config.h"
+#include "consteq.h"
 #include "curves.h"
 #include "debug.h"
 #include "fsm.h"
@@ -128,6 +129,8 @@ typedef struct {
   uint32_t last_use;
   uint8_t seed[64];
   secbool seedCached;
+  MessageType authorization_type;
+  AuthorizeCoinJoin coinjoin_authorization;
 } Session;
 
 static void session_clearCache(Session *session);
@@ -320,8 +323,7 @@ static secbool config_upgrade_v10(void) {
   if (config.has_pin) {
     size_t pin_len =
         MIN(strnlen(config.pin, sizeof(config.pin)), (size_t)MAX_PIN_LEN);
-    storage_change_pin(PIN_EMPTY, PIN_EMPTY_LEN, (const uint8_t *)config.pin,
-                       pin_len, NULL, NULL);
+    storage_change_pin((const uint8_t *)config.pin, pin_len, NULL);
   }
 
   while (pin_wait != 0) {
@@ -429,6 +431,9 @@ void session_clearCache(Session *session) {
   memzero(session->id, sizeof(session->id));
   memzero(session->seed, sizeof(session->seed));
   session->seedCached = false;
+  session->authorization_type = 0;
+  memzero(&session->coinjoin_authorization,
+          sizeof(session->coinjoin_authorization));
 }
 
 void config_lockDevice(void) {
@@ -500,7 +505,7 @@ void config_loadDevice(const LoadDevice *msg) {
                                  msg->passphrase_protection);
 
   if (msg->has_pin) {
-    config_changePin("", msg->pin);
+    config_changePin(msg->pin);
   }
 
   if (msg->mnemonics_count) {
@@ -524,6 +529,10 @@ void config_loadDevice(const LoadDevice *msg) {
 
   if (msg->has_no_backup && msg->no_backup) {
     config_setNoBackup();
+  }
+
+  if (msg->has_unfinished_backup) {
+    config_setUnfinishedBackup(msg->unfinished_backup);
   }
 }
 
@@ -615,16 +624,6 @@ const uint8_t *config_getSeed(void) {
         return NULL;
       }
     }
-    // if storage was not imported (i.e. it was properly generated or recovered)
-    bool imported = false;
-    config_get_bool(KEY_IMPORTED, &imported);
-    if (!imported) {
-      // test whether mnemonic is a valid BIP-0039 mnemonic
-      if (!mnemonic_check(mnemonic)) {
-        // and if not then halt the device
-        error_shutdown(_("Storage failure"), _("detected."), NULL, NULL);
-      }
-    }
     char oldTiny = usbTiny(1);
     mnemonic_to_seed(mnemonic, passphrase, activeSessionCache->seed,
                      get_root_node_callback);  // BIP-0039
@@ -639,6 +638,50 @@ const uint8_t *config_getSeed(void) {
   }
 
   return NULL;
+}
+
+bool config_setCoinJoinAuthorization(const AuthorizeCoinJoin *authorization) {
+  if (activeSessionCache == NULL) {
+    fsm_sendFailure(FailureType_Failure_InvalidSession, "Invalid session");
+    return false;
+  }
+
+  if (authorization != NULL) {
+    activeSessionCache->authorization_type =
+        MessageType_MessageType_AuthorizeCoinJoin;
+    memcpy(&activeSessionCache->coinjoin_authorization, authorization,
+           sizeof(AuthorizeCoinJoin));
+  } else {
+    activeSessionCache->authorization_type = 0;
+    memzero(&activeSessionCache->coinjoin_authorization,
+            sizeof(AuthorizeCoinJoin));
+  }
+
+  return true;
+}
+
+MessageType config_getAuthorizationType(void) {
+  if (activeSessionCache == NULL) {
+    return 0;
+  }
+
+  return activeSessionCache->authorization_type;
+}
+
+const AuthorizeCoinJoin *config_getCoinJoinAuthorization(void) {
+  if (activeSessionCache == NULL) {
+    fsm_sendFailure(FailureType_Failure_InvalidSession, "Invalid session");
+    return NULL;
+  }
+
+  if (activeSessionCache->authorization_type !=
+      MessageType_MessageType_AuthorizeCoinJoin) {
+    fsm_sendFailure(FailureType_Failure_InvalidSession,
+                    "Coinjoin not authorized");
+    return NULL;
+  }
+
+  return &activeSessionCache->coinjoin_authorization;
 }
 
 static bool config_loadNode(const StorageHDNode *node, const char *curve,
@@ -755,38 +798,33 @@ bool config_containsMnemonic(const char *mnemonic) {
   uint8_t digest_input[SHA256_DIGEST_LENGTH] = {0};
   sha256_Raw((const uint8_t *)mnemonic, strnlen(mnemonic, MAX_MNEMONIC_LEN),
              digest_input);
-
-  uint8_t diff = 0;
-  for (size_t i = 0; i < sizeof(digest_input); i++) {
-    diff |= (digest_stored[i] - digest_input[i]);
-  }
+  bool result = consteq(digest_stored, digest_input, sizeof(digest_input));
   memzero(digest_stored, sizeof(digest_stored));
   memzero(digest_input, sizeof(digest_input));
-  return diff == 0;
+  return result;
 }
 
 /* Check whether pin matches storage.  The pin must be
- * a null-terminated string with at most 9 characters.
+ * a null-terminated string with at most 50 characters.
  */
 bool config_unlock(const char *pin) {
   char oldTiny = usbTiny(1);
-  secbool ret =
+  storage_unlock_result_t ret =
       storage_unlock((const uint8_t *)pin, strnlen(pin, MAX_PIN_LEN), NULL);
   usbTiny(oldTiny);
-  return sectrue == ret;
+  return UNLOCK_OK == ret;
 }
 
 bool config_hasPin(void) { return sectrue == storage_has_pin(); }
 
-bool config_changePin(const char *old_pin, const char *new_pin) {
+bool config_changePin(const char *new_pin) {
   char oldTiny = usbTiny(1);
-  secbool ret = storage_change_pin(
-      (const uint8_t *)old_pin, strnlen(old_pin, MAX_PIN_LEN),
-      (const uint8_t *)new_pin, strnlen(new_pin, MAX_PIN_LEN), NULL, NULL);
+  storage_pin_change_result_t ret = storage_change_pin(
+      (const uint8_t *)new_pin, strnlen(new_pin, MAX_PIN_LEN), NULL);
   usbTiny(oldTiny);
 
 #if DEBUG_LINK
-  if (sectrue == ret) {
+  if (PIN_CHANGE_OK == ret) {
     if (new_pin[0] != '\0') {
       storage_set(KEY_DEBUG_LINK_PIN, new_pin, strnlen(new_pin, MAX_PIN_LEN));
     } else {
@@ -795,7 +833,7 @@ bool config_changePin(const char *old_pin, const char *new_pin) {
   }
 #endif
 
-  return sectrue == ret;
+  return PIN_CHANGE_OK == ret;
 }
 
 #if DEBUG_LINK
@@ -930,7 +968,7 @@ void config_setU2FCounter(uint32_t u2fcounter) {
   storage_set_counter(KEY_U2F_COUNTER, u2fcounter);
 }
 
-uint32_t config_getAutoLockDelayMs() {
+uint32_t config_getAutoLockDelayMs(void) {
   if (sectrue == autoLockDelayMsCached) {
     return autoLockDelayMs;
   }
@@ -943,12 +981,14 @@ uint32_t config_getAutoLockDelayMs() {
     autoLockDelayMs = autoLockDelayMsDefault;
   }
   autoLockDelayMs = MAX(autoLockDelayMs, MIN_AUTOLOCK_DELAY_MS);
+  autoLockDelayMs = MIN(autoLockDelayMs, MAX_AUTOLOCK_DELAY_MS);
   autoLockDelayMsCached = sectrue;
   return autoLockDelayMs;
 }
 
 void config_setAutoLockDelayMs(uint32_t auto_lock_delay_ms) {
   auto_lock_delay_ms = MAX(auto_lock_delay_ms, MIN_AUTOLOCK_DELAY_MS);
+  auto_lock_delay_ms = MIN(auto_lock_delay_ms, MAX_AUTOLOCK_DELAY_MS);
   if (sectrue == storage_set(KEY_AUTO_LOCK_DELAY_MS, &auto_lock_delay_ms,
                              sizeof(auto_lock_delay_ms))) {
     autoLockDelayMs = auto_lock_delay_ms;
@@ -976,6 +1016,7 @@ void config_wipe(void) {
   storage_set(KEY_UUID, config_uuid, sizeof(config_uuid));
   storage_set(KEY_VERSION, &CONFIG_VERSION, sizeof(CONFIG_VERSION));
   session_clear(false);
+  fsm_abortWorkflows();
 
 #if USE_BIP32_CACHE
   bip32_cache_clear();

@@ -1,52 +1,45 @@
-.PHONY: vendor
 
-JOBS = 4
-MAKE = make -j $(JOBS)
-SCONS = scons -Q -j $(JOBS)
+.PHONY: help \
+	vendor \
+	run emu \
+	test test_rust \
+	test_emu_sanity test_emu test_emu_multicore test_emu_monero \
+	test_emu_u2f test_emu_fido2 \
+	test_emu_click test_emu_click_ui test_emu_click_ui_multicore \
+	test_emu_persistence test_emu_persistence_ui test_emu_upgrade \
+	test_emu_ui test_emu_ui_multicore test_emu_ui_record test_emu_ui_record_multicore \
+	test_emu_clear_signing_ui test_emu_clear_signing_ui_record \
+	test_emu_prodtest test_emu_bootloader test_emu_bootloader_ui \
+	pylint mypy typecheck pyright clippy \
+	audit_rust vet_rust \
+	templates templates_check translations translations_check \
+	translations_crowdin_push translations_crowdin_pull \
+	build build_embed \
+	build_boardloader build_bootloader build_bootloader_ci \
+	build_bootloader_emu build_bootloader_emu_debug \
+	build_prodtest build_prodtest_emu build_secmon build_firmware \
+	build_unix build_unix_frozen build_unix_debug \
+	clean \
+	flash flash_boardloader flash_bootloader flash_bootloader_ci \
+	flash_prodtest flash_firmware \
+	flash_erase flash_erase_bootloader flash_erase_firmware flash_erase_storage \
+	gdb_boardloader gdb_bootloader gdb_prodtest gdb_firmware \
+	bloaty combine combine_fw upload upload_prodtest \
+	coverage unused
 
-BUILD_DIR             = build
-BOARDLOADER_BUILD_DIR = $(BUILD_DIR)/boardloader
-BOOTLOADER_BUILD_DIR  = $(BUILD_DIR)/bootloader
-BOOTLOADER_CI_BUILD_DIR  = $(BUILD_DIR)/bootloader_ci
-PRODTEST_BUILD_DIR    = $(BUILD_DIR)/prodtest
-REFLASH_BUILD_DIR     = $(BUILD_DIR)/reflash
-FIRMWARE_BUILD_DIR    = $(BUILD_DIR)/firmware
-UNIX_BUILD_DIR        = $(BUILD_DIR)/unix
-RUST_BUILD_DIR        = $(BUILD_DIR)/rust
+BUILD_DIR = build/artifacts/latest
 
-UNAME_S := $(shell uname -s)
-UNIX_PORT_OPTS ?=
-CROSS_PORT_OPTS ?=
+TREZOR_MODEL ?= T3W1
+PYTEST_TIMEOUT ?= 500
+TEST_LANG ?= "en"
+XTASK_BUILD_OPTS ?=
 
-PRODUCTION ?= 0
-PYOPT      ?= 1
-BITCOIN_ONLY ?= 0
-TREZOR_MODEL ?= T
-TREZOR_MEMPERF ?= 0
-ADDRESS_SANITIZER ?= 0
-UI2 ?= 0
-
-# OpenOCD interface default. Alternative: ftdi/olimex-arm-usb-tiny-h
-OPENOCD_INTERFACE ?= stlink
-# OpenOCD transport default. Alternative: jtag
-OPENOCD_TRANSPORT ?= hla_swd
-OPENOCD = openocd -f interface/$(OPENOCD_INTERFACE).cfg -c "transport select $(OPENOCD_TRANSPORT)" -f target/stm32f4x.cfg
-OPENOCD_T1 = openocd -f interface/$(OPENOCD_INTERFACE).cfg -c "transport select $(OPENOCD_TRANSPORT)" -f target/stm32f2x.cfg
-
-BOARDLOADER_START   = 0x08000000
-BOOTLOADER_START    = 0x08020000
-FIRMWARE_P1_START   = 0x08040000
-FIRMWARE_P2_START   = 0x08120000
-PRODTEST_START      = 0x08040000
-FIRMWARE_T1_START   = 0x08010000
-
-BOARDLOADER_MAXSIZE = 49152
-BOOTLOADER_MAXSIZE  = 131072
-FIRMWARE_P1_MAXSIZE = 786432
-FIRMWARE_P2_MAXSIZE = 917504
-FIRMWARE_MAXSIZE    = 1703936
-
-CFLAGS += -DSCM_REVISION='\"$(shell git rev-parse HEAD | sed 's:\(..\):\\x\1:g')\"'
+ifeq ($(PRODUCTION),1)
+ifeq ($(BOOTLOADER_DEVEL),1)
+$(error PRODUCTION and BOOTLOADER_DEVEL cannot be set at the same time)
+# remove this check if you know what you are doing and need to build this way
+endif
+endif
 
 TESTPATH = $(CURDIR)/../tests
 
@@ -55,9 +48,62 @@ EMU_LOG_FILE ?= $(TESTPATH)/trezor.log
 EMU_TEST_ARGS = --disable-animation --headless --output=$(EMU_LOG_FILE) --temporary-profile
 EMU_TEST = $(EMU) $(EMU_TEST_ARGS) -c
 
+PRODTEST_EMU = $(CURDIR)/prodtest_emu.py
+
 JUNIT_XML ?= $(TESTPATH)/junit.xml
 PYTEST = pytest --junitxml=$(JUNIT_XML)
 TREZOR_FIDO2_UDP_PORT = 21326
+
+MULTICORE ?= "auto"
+RANDOM=$(shell python -c 'import random; print(random.randint(0, 1000000))')
+
+# Please only add options used by CI, otherwise just run xtask directly.
+XTASK_BUILD_OPTS += --model $(TREZOR_MODEL)
+ifeq ($(ADDRESS_SANITIZER),1)
+XTASK_BUILD_OPTS += --asan
+endif
+ifeq ($(BITCOIN_ONLY),1)
+XTASK_BUILD_OPTS += --btc-only
+endif
+ifeq ($(BOOTLOADER_DEVEL),1)
+XTASK_BUILD_OPTS += --bootloader-devel
+endif
+ifeq ($(MINISCRIPT),1)
+XTASK_BUILD_OPTS += --miniscript
+endif
+ifeq ($(K1N1),1)
+XTASK_BUILD_OPTS += --k1n1
+endif
+ifeq ($(PRODUCTION),1)
+XTASK_BUILD_OPTS += --production
+endif
+ifeq ($(PYOPT),1)
+XTASK_BUILD_OPTS += --pyopt true
+else ifeq ($(PYOPT),0)
+XTASK_BUILD_OPTS += --pyopt false
+XTASK_BUILD_OPTS += --disable-animation
+XTASK_BUILD_OPTS += --dbg-console vcp
+XTASK_BUILD_OPTS += --debug-link
+endif
+ifeq ($(TREZOR_MEMPERF),1)
+XTASK_BUILD_OPTS += --mem-perf
+endif
+ifeq ($(UNSAFE_FW),1)
+XTASK_BUILD_OPTS += --unsafe-fw
+endif
+
+ifeq ($(STORAGE_INSECURE_TESTING_MODE),1)
+XTASK_BUILD_OPTS += --storage-insecure-testing-mode
+XTASK_BUILD_OPTS += --disable-tropic
+XTASK_BUILD_OPTS += --disable-optiga
+else
+ifeq ($(DISABLE_OPTIGA),1)
+XTASK_BUILD_OPTS += --disable-optiga
+endif
+ifeq ($(DISABLE_TROPIC),1)
+XTASK_BUILD_OPTS += --disable-tropic
+endif
+endif
 
 ## help commands:
 
@@ -72,7 +118,7 @@ vendor: ## update git submodules
 ## emulator commands:
 
 run: ## run unix port
-	cd src ; ../$(UNIX_BUILD_DIR)/trezor-emu-core
+	cd src ; ../$(BUILD_DIR)/firmware-emu
 
 emu: ## run emulator
 	$(EMU)
@@ -83,10 +129,24 @@ test: ## run unit tests
 	cd tests ; ./run_tests.sh $(TESTOPTS)
 
 test_rust: ## run rs unit tests
-	cd embed/rust ; cargo test --no-default-features --features model_t$(shell echo $(TREZOR_MODEL) | tr "TR" "tr"),test -- --test-threads=1
+	xtask test crypto
+	xtask test rtl
+	xtask test sys
+	xtask test io
+	xtask test trezor_lib
+	# TODO:
+	# xtask test all
+
+test_emu_sanity: ## make sure the emulator doesn't crash on startup
+	timeout -v 10 $(EMU) --disable-animation --headless --temporary-profile --command true
 
 test_emu: ## run selected device tests from python-trezor
-	$(EMU_TEST) $(PYTEST) $(TESTPATH)/device_tests $(TESTOPTS)
+	$(EMU_TEST) $(PYTEST) $(TESTPATH)/device_tests $(TESTOPTS) --lang=$(TEST_LANG)
+
+test_emu_multicore: ## run device tests using multiple cores
+	$(PYTEST) -n $(MULTICORE) $(TESTPATH)/device_tests $(TESTOPTS) --timeout $(PYTEST_TIMEOUT) \
+		--control-emulators --model=core --random-order-seed=$(RANDOM) \
+		--lang=$(TEST_LANG)
 
 test_emu_monero: ## run selected monero device tests from monero-agent
 	cd tests ; $(EMU_TEST) ./run_tests_device_emu_monero.sh $(TESTOPTS)
@@ -100,13 +160,71 @@ test_emu_fido2: ## run fido2 device tests
 		$(EMU_TEST) --slip0014 $(PYTEST) --maxfail=5 --sim tests/standard/ --vendor trezor $(TESTOPTS)
 
 test_emu_click: ## run click tests
-	$(EMU_TEST) $(PYTEST) $(TESTPATH)/click_tests $(TESTOPTS)
+	$(EMU_TEST) $(PYTEST) $(TESTPATH)/click_tests $(TESTOPTS) --lang=$(TEST_LANG)
+
+test_emu_click_ui: ## run click tests with UI testing
+	$(EMU_TEST) $(PYTEST) $(TESTPATH)/click_tests $(TESTOPTS) \
+		--ui=test --ui-check-missing --do-master-diff --lang=$(TEST_LANG)
+
+test_emu_click_ui_multicore: ## run click tests with UI testing using multiple cores
+	$(PYTEST) -n $(MULTICORE) $(TESTPATH)/click_tests $(TESTOPTS) --timeout $(PYTEST_TIMEOUT) \
+		--ui=test --ui-check-missing --do-master-diff --lang=$(TEST_LANG) \
+		--control-emulators --model=core --random-order-seed=$(RANDOM)
+
+test_emu_persistence: ## run persistence tests
+	$(PYTEST) $(TESTPATH)/persistence_tests $(TESTOPTS) --lang=$(TEST_LANG)
+
+test_emu_persistence_ui: ## run persistence tests with UI testing
+	$(PYTEST) $(TESTPATH)/persistence_tests $(TESTOPTS) \
+		--ui=test --ui-check-missing --do-master-diff --lang=$(TEST_LANG)
+
+test_emu_upgrade: ## run upgrade tests
+	$(PYTEST) $(TESTPATH)/upgrade_tests $(TESTOPTS) --lang=$(TEST_LANG)
 
 test_emu_ui: ## run ui integration tests
-	UI2="$(UI2)" $(EMU_TEST) $(PYTEST) $(TESTPATH)/device_tests --ui=test --ui-check-missing $(TESTOPTS)
+	$(EMU_TEST) $(PYTEST) $(TESTPATH)/device_tests $(TESTOPTS) \
+		--ui=test --ui-check-missing --do-master-diff \
+		--lang=$(TEST_LANG)
+
+test_emu_ui_multicore: ## run ui integration tests using multiple cores
+	$(PYTEST) -n $(MULTICORE) $(TESTPATH)/device_tests $(TESTOPTS) --timeout $(PYTEST_TIMEOUT) \
+		--ui=test --ui-check-missing --do-master-diff \
+		--control-emulators --model=core --random-order-seed=$(RANDOM) \
+		--lang=$(TEST_LANG)
 
 test_emu_ui_record: ## record and hash screens for ui integration tests
-	UI2="$(UI2)" $(EMU_TEST) $(PYTEST) $(TESTPATH)/device_tests --ui=record --ui-check-missing $(TESTOPTS)
+	$(EMU_TEST) $(PYTEST) $(TESTPATH)/device_tests $(TESTOPTS) \
+		--ui=record --ui-check-missing --do-master-diff --lang=$(TEST_LANG)
+
+test_emu_ui_record_multicore: ## quickly record all screens
+	make test_emu_ui_multicore || echo "All errors are recorded in fixtures.json"
+	../tests/update_fixtures.py local --remove-missing
+
+# Nightly clear-signing tests, with their own UI fixtures; see docs/tests/clear-signing-tests.md.
+# They need TREZOR_CLEAR_SIGNING_REGISTRY and TREZOR_CLEAR_SIGNING_DEFINITIONS. CI sets
+# CLEAR_SIGNING_FIXTURES to the screens of the last nightly run (nightly.py fetch-baseline).
+CLEAR_SIGNING_FIXTURES ?= $(TESTPATH)/clear_signing_tests/fixtures.json
+CLEAR_SIGNING_UI_FIXTURES = TREZOR_UI_FIXTURES=$(CLEAR_SIGNING_FIXTURES)
+
+test_emu_clear_signing_ui: ## run the clear-signing registry tests with UI testing using multiple cores
+	rm -rf $(TESTPATH)/clear_signing_tests/results
+	$(CLEAR_SIGNING_UI_FIXTURES) $(PYTEST) -n $(MULTICORE) $(TESTPATH)/clear_signing_tests $(TESTOPTS) \
+		--timeout $(PYTEST_TIMEOUT) --ui=test --ui-check-missing --lang=en \
+		--control-emulators --model=core --random-order-seed=$(RANDOM)
+
+test_emu_clear_signing_ui_record: ## record the screens of all clear-signing registry tests
+	make test_emu_clear_signing_ui || echo "All errors are recorded in the fixtures"
+	$(CLEAR_SIGNING_UI_FIXTURES) ../tests/update_fixtures.py local --remove-missing
+
+test_emu_prodtest: ## run prodtest device tests
+	$(PRODTEST_EMU) --headless -c $(PYTEST) $(TESTPATH)/prodtest_tests $(TESTOPTS)
+
+test_emu_bootloader: ## run bootloader emulator tests
+	TREZOR_PYTEST_LOGS_DIR=$(TESTPATH) $(PYTEST) $(TESTPATH)/bootloader_tests $(TESTOPTS)
+
+test_emu_bootloader_ui: ## run bootloader emulator tests with UI recording
+	TREZOR_PYTEST_LOGS_DIR=$(TESTPATH) $(PYTEST) $(TESTPATH)/bootloader_tests $(TESTOPTS) \
+		--ui=test --ui-check-missing --do-master-diff
 
 pylint: ## run pylint on application sources and tests
 	pylint -E $(shell find src tests -name *.py)
@@ -121,15 +239,42 @@ pyright:
 	python ../tools/pyright_tool.py
 
 clippy:
-	cd embed/rust ; cargo clippy --all-features
+	xtask clippy -e -m $(TREZOR_MODEL) bootloader
+	xtask clippy -e -m $(TREZOR_MODEL) firmware
+
+audit_rust: ## run cargo audit on rust dependencies
+	cd embed ; cargo audit --deny warnings
+
+vet_rust: ## run cargo vet on rust dependencies
+	cd embed ; cargo vet --locked
 
 ## code generation:
 
-templates: ## render Mako templates (for lists of coins, tokens, etc.)
+templates: translations ## render Mako templates (for lists of coins, tokens, etc.)
 	./tools/build_templates
 
-templates_check: ## check that Mako-rendered files match their templates
+templates_check: translations_check ## check that Mako-rendered files match their templates
 	./tools/build_templates --check
+
+translations: ## update translations
+	python ./translations/order.py
+	python ./translations/cli.py gen
+
+translations_check: ## check that translations are up to date
+	python ./translations/order.py --check
+	python ./translations/cli.py gen --check
+	# spits out error if the stored merkle root is not up to date
+	python ./translations/cli.py merkle-root > /dev/null
+
+translations_crowdin_push: translations  ## split translations and push to crowdin
+	## prepare source files from joint `en.json` into split `en_<layout_type>.json`
+	cd translations; python crowdin.py split
+	cd translations; crowdin push sources
+
+translations_crowdin_pull: ## pull translations from crowdin
+	cd translations; crowdin pull --skip-untranslated-strings
+	# prepare joint `<lang>.json` from split `<lang>_<layout_type>.json`
+	cd translations; python crowdin.py merge
 
 ## build commands:
 
@@ -138,165 +283,132 @@ build: build_boardloader build_bootloader build_firmware build_prodtest build_un
 build_embed: build_boardloader build_bootloader build_firmware # build boardloader, bootloader, firmware
 
 build_boardloader: ## build boardloader
-	$(SCONS) CFLAGS="$(CFLAGS)" PRODUCTION="$(PRODUCTION)" TREZOR_MODEL="$(TREZOR_MODEL)" $(BOARDLOADER_BUILD_DIR)/boardloader.bin
+	xtask build boardloader $(XTASK_BUILD_OPTS)
 
 build_bootloader: ## build bootloader
-	$(SCONS) CFLAGS="$(CFLAGS)" PRODUCTION="$(PRODUCTION)" TREZOR_MODEL="$(TREZOR_MODEL)" $(BOOTLOADER_BUILD_DIR)/bootloader.bin
+	xtask build bootloader $(XTASK_BUILD_OPTS)
 
 build_bootloader_ci: ## build CI device testing bootloader
-	$(SCONS) CFLAGS="$(CFLAGS)" PRODUCTION="$(PRODUCTION)" TREZOR_MODEL="$(TREZOR_MODEL)" $(BOOTLOADER_CI_BUILD_DIR)/bootloader.bin
+	xtask build bootloader_ci $(XTASK_BUILD_OPTS)
+
+build_bootloader_emu: ## build the unix bootloader emulator
+	xtask build bootloader --emulator $(XTASK_BUILD_OPTS)
+
+build_bootloader_emu_debug: ## build the unix bootloader emulator
+	xtask build bootloader --debug true --emulator $(XTASK_BUILD_OPTS)
 
 build_prodtest: ## build production test firmware
-	$(SCONS) CFLAGS="$(CFLAGS)" PRODUCTION="$(PRODUCTION)" TREZOR_MODEL="$(TREZOR_MODEL)" $(PRODTEST_BUILD_DIR)/prodtest.bin
+	xtask build prodtest $(XTASK_BUILD_OPTS)
 
-build_reflash: ## build reflash firmware + reflash image
-	$(SCONS) CFLAGS="$(CFLAGS)" PRODUCTION="$(PRODUCTION)" TREZOR_MODEL="$(TREZOR_MODEL)" $(REFLASH_BUILD_DIR)/reflash.bin
-	dd if=build/boardloader/boardloader.bin of=$(REFLASH_BUILD_DIR)/sdimage.bin bs=1 seek=0
-	dd if=build/bootloader/bootloader.bin of=$(REFLASH_BUILD_DIR)/sdimage.bin bs=1 seek=49152
+build_prodtest_emu: ## build the unix prodtest emulator
+	xtask build prodtest --emulator $(XTASK_BUILD_OPTS)
 
-build_firmware: templates build_cross ## build firmware with frozen modules
-	$(SCONS) CFLAGS="$(CFLAGS)" PRODUCTION="$(PRODUCTION)" TREZOR_MODEL="$(TREZOR_MODEL)" PYOPT="$(PYOPT)" BITCOIN_ONLY="$(BITCOIN_ONLY)" UI2="$(UI2)" $(FIRMWARE_BUILD_DIR)/firmware.bin
+build_secmon: ## build security monitor image
+	xtask build secmon $(XTASK_BUILD_OPTS)
 
-build_unix: templates ## build unix port
-	$(SCONS) CFLAGS="$(CFLAGS)" $(UNIX_BUILD_DIR)/trezor-emu-core $(UNIX_PORT_OPTS) TREZOR_MODEL="$(TREZOR_MODEL)" PYOPT="0" BITCOIN_ONLY="$(BITCOIN_ONLY)" TREZOR_EMULATOR_ASAN="$(ADDRESS_SANITIZER)" UI2="$(UI2)"
+build_firmware: ## build firmware with frozen modules
+	xtask build firmware $(XTASK_BUILD_OPTS)
 
-build_unix_frozen: templates build_cross ## build unix port with frozen modules
-	$(SCONS) CFLAGS="$(CFLAGS)" $(UNIX_BUILD_DIR)/trezor-emu-core $(UNIX_PORT_OPTS) TREZOR_MODEL="$(TREZOR_MODEL)" PYOPT="$(PYOPT)" BITCOIN_ONLY="$(BITCOIN_ONLY)" TREZOR_EMULATOR_ASAN="$(ADDRESS_SANITIZER)" UI2="$(UI2)" TREZOR_MEMPERF="$(TREZOR_MEMPERF)" TREZOR_EMULATOR_FROZEN=1
+build_unix: ## build unix port
+	xtask build firmware --emulator $(XTASK_BUILD_OPTS) --pyopt=false
 
-build_unix_debug: templates ## build unix port
-	$(SCONS) --max-drift=1 CFLAGS="$(CFLAGS)" $(UNIX_BUILD_DIR)/trezor-emu-core $(UNIX_PORT_OPTS) TREZOR_MODEL="$(TREZOR_MODEL)" BITCOIN_ONLY="$(BITCOIN_ONLY)" TREZOR_EMULATOR_ASAN=1 UI2="$(UI2)" TREZOR_EMULATOR_DEBUGGABLE=1
+build_unix_frozen: ## build unix port with frozen modules
+	xtask build firmware --emulator --frozen $(XTASK_BUILD_OPTS)
 
-build_cross: ## build mpy-cross port
-	$(MAKE) -C vendor/micropython/mpy-cross $(CROSS_PORT_OPTS)
+build_unix_debug: ## build unix port
+	xtask build firmware --emulator --asan --debug true $(XTASK_BUILD_OPTS)
 
 ## clean commands:
 
-clean: clean_boardloader clean_bootloader clean_bootloader_ci clean_prodtest clean_reflash clean_firmware clean_unix clean_cross ## clean all
-	rm -f ".sconsign.dblite"
-
-clean_boardloader: ## clean boardloader build
-	rm -rf $(BOARDLOADER_BUILD_DIR)
-
-clean_bootloader: ## clean bootloader build
-	rm -rf $(BOOTLOADER_BUILD_DIR)
-
-clean_bootloader_ci: ## clean bootloader_ci build
-	rm -rf $(BOOTLOADER_CI_BUILD_DIR)
-
-clean_prodtest: ## clean prodtest build
-	rm -rf $(PRODTEST_BUILD_DIR)
-
-clean_reflash: ## clean reflash build
-	rm -rf $(REFLASH_BUILD_DIR)
-
-clean_firmware: ## clean firmware build
-	rm -rf $(FIRMWARE_BUILD_DIR) $(RUST_BUILD_DIR)
-
-clean_unix: ## clean unix build
-	rm -rf $(UNIX_BUILD_DIR) $(RUST_BUILD_DIR)
-
-clean_cross: ## clean mpy-cross build
-	$(MAKE) -C vendor/micropython/mpy-cross clean $(CROSS_PORT_OPTS)
+clean: ## clean all
+	xtask clean
 
 ## flash commands:
 
 flash: flash_boardloader flash_bootloader flash_firmware ## flash everything using OpenOCD
 
-flash_boardloader: $(BOARDLOADER_BUILD_DIR)/boardloader.bin ## flash boardloader using OpenOCD
-	$(OPENOCD) -c "init; reset halt; flash write_image erase $< $(BOARDLOADER_START); exit"
+flash_boardloader: ## flash boardloader using OpenOCD
+	xtask flash --model $(TREZOR_MODEL) boardloader
 
-flash_bootloader: $(BOOTLOADER_BUILD_DIR)/bootloader.bin ## flash bootloader using OpenOCD
-	$(OPENOCD) -c "init; reset halt; flash write_image erase $< $(BOOTLOADER_START); exit"
+flash_bootloader: ## flash bootloader using OpenOCD
+	xtask flash --model $(TREZOR_MODEL) bootloader
 
-flash_bootloader_ci: $(BOOTLOADER_CI_BUILD_DIR)/bootloader.bin ## flash CI bootloader using OpenOCD
-	$(OPENOCD) -c "init; reset halt; flash write_image erase $< $(BOOTLOADER_START); exit"
+flash_bootloader_ci: ## flash CI bootloader using OpenOCD
+	xtask flash --model $(TREZOR_MODEL) bootloader_ci
 
-flash_prodtest: $(PRODTEST_BUILD_DIR)/prodtest.bin ## flash prodtest using OpenOCD
-	$(OPENOCD) -c "init; reset halt; flash write_image erase $< $(PRODTEST_START); exit"
+flash_prodtest: ## flash prodtest using OpenOCD
+	xtask flash --model $(TREZOR_MODEL) prodtest
 
-flash_firmware: $(FIRMWARE_BUILD_DIR)/firmware.bin ## flash firmware using OpenOCD
-	$(OPENOCD) -c "init; reset halt; flash write_image erase $<.p1 $(FIRMWARE_P1_START); flash write_image erase $<.p2 $(FIRMWARE_P2_START); exit"
-
-flash_firmware_t1: $(FIRMWARE_BUILD_DIR)/firmware.bin ## flash T1 core port on T1 using OpenOCD
-	$(OPENOCD_T1) -c "init; reset halt; flash write_image erase $< $(FIRMWARE_T1_START); exit"
-
-flash_combine: $(PRODTEST_BUILD_DIR)/combined.bin ## flash combined using OpenOCD
-	$(OPENOCD) -c "init; reset halt; flash write_image erase $< $(BOARDLOADER_START); exit"
+flash_firmware: ## flash firmware using OpenOCD
+	xtask flash --model $(TREZOR_MODEL) firmware
 
 flash_erase: ## erase all sectors in flash bank 0
-	$(OPENOCD) -c "init; reset halt; flash info 0; flash erase_sector 0 0 last; flash erase_check 0; exit"
+	xtask flash-erase --model $(TREZOR_MODEL) all
 
-flash_read_storage: ## read storage sectors from flash
-	$(OPENOCD) -c "init; flash read_bank 0 storage1.data 0x10000 65536; flash read_bank 0 storage2.data 0x110000 65536; exit"
+flash_erase_bootloader: ## erase bootloader
+	xtask flash-erase --model $(TREZOR_MODEL) bootloader
+
+flash_erase_firmware: ## erase bootloader
+	xtask flash-erase --model $(TREZOR_MODEL) firmware
 
 flash_erase_storage: ## erase storage sectors from flash
-	$(OPENOCD) -c "init; flash erase_sector 0 4 4; flash erase_sector 0 16 16; exit"
+	xtask flash-erase --model $(TREZOR_MODEL) storage
 
-flash_bootloader_jlink: $(BOOTLOADER_BUILD_DIR)/bootloader.bin ## flash bootloader using JLink
-	JLinkExe -nogui 1 -commanderscript embed/bootloader/bootloader_flash.jlink
-
-flash_bootloader_ci_jlink: $(BOOTLOADER_CI_BUILD_DIR)/bootloader.bin ## flash CI bootloader using JLink
-	JLinkExe -nogui 1 -commanderscript embed/bootloader_ci/bootloader_flash.jlink
-
-flash_firmware_jlink: $(FIRMWARE_BUILD_DIR)/firmware.bin ## flash firmware using JLink. file names must end in .bin for JLink
-	cp -f $<.p1 $<.p1.bin
-	cp -f $<.p2 $<.p2.bin
-	JLinkExe -nogui 1 -commanderscript embed/firmware/firmware_flash.jlink
-
-flash_firmware_t1_jlink: $(FIRMWARE_BUILD_DIR)/firmware.bin ## flash T1 core port via JLink
-	JLinkExe -nogui 1 -commanderscript embed/firmware/firmware_flash_t1.jlink
-
-## openocd debug commands:
-
-openocd: ## start openocd which connects to the device
-	$(OPENOCD)
-
-openocd_reset: ## cause a system reset using OpenOCD
-	$(OPENOCD) -c "init; reset; exit"
+#flash_bootloader_jlink: $(BUILD_DIR)/bootloader.bin ## flash bootloader using JLink
+#	JLinkExe -nogui 1 -commanderscript embed/projects/bootloader/bootloader_flash.jlink
+#
+#flash_bootloader_ci_jlink: $(BUILD_DIR)/bootloader.bin ## flash CI bootloader using JLink
+#	JLinkExe -nogui 1 -commanderscript embed/projects/bootloader_ci/bootloader_flash.jlink
+#
+#flash_firmware_jlink: $(BUILD_DIR)/firmware.bin ## flash firmware using JLink. file names must end in .bin for JLink
+#	cp -f $<.p1 $<.p1.bin
+#	cp -f $<.p2 $<.p2.bin
+#	## pad 2nd part so that FW integrity works after flash
+#	## read&compare in flashing will avoid erasing unmodified sectors
+#	truncate -s $(FIRMWARE_P2_MAXSIZE) $<.p2.bin
+#	JLinkExe -nogui 1 -commanderscript embed/projects/firmware/firmware_flash.jlink
 
 GDB = arm-none-eabi-gdb --nx -ex 'set remotetimeout unlimited' -ex 'set confirm off' -ex 'target remote 127.0.0.1:3333' -ex 'monitor reset halt'
 
-gdb_boardloader: $(BOARDLOADER_BUILD_DIR)/boardloader.elf ## start remote gdb session to openocd with boardloader symbols
+gdb_boardloader: $(BUILD_DIR)/boardloader.elf ## start remote gdb session to openocd with boardloader symbols
 	$(GDB) $<
 
-gdb_bootloader: $(BOOTLOADER_BUILD_DIR)/bootloader.elf ## start remote gdb session to openocd with bootloader symbols
+gdb_bootloader: $(BUILD_DIR)/bootloader.elf ## start remote gdb session to openocd with bootloader symbols
 	$(GDB) $<
 
-gdb_prodtest: $(PRODTEST_BUILD_DIR)/prodtest.elf ## start remote gdb session to openocd with prodtest symbols
+gdb_prodtest: $(BUILD_DIR)/prodtest.elf ## start remote gdb session to openocd with prodtest symbols
 	$(GDB) $<
 
-gdb_firmware: $(FIRMWARE_BUILD_DIR)/firmware.elf ## start remote gdb session to openocd with firmware symbols
+gdb_firmware: $(BUILD_DIR)/firmware.elf ## start remote gdb session to openocd with firmware symbols
 	$(GDB) $<
 
 ## misc commands:
 
-binctl: ## print info about binary files
-	./tools/headertool.py $(BOOTLOADER_BUILD_DIR)/bootloader.bin
-	./tools/headertool.py $(FIRMWARE_BUILD_DIR)/firmware.bin
-
 bloaty: ## run bloaty size profiler
-	bloaty -d symbols -n 0 -s file $(FIRMWARE_BUILD_DIR)/firmware.elf | less
-	bloaty -d compileunits -n 0 -s file $(FIRMWARE_BUILD_DIR)/firmware.elf | less
-
-sizecheck: ## check sizes of binary files
-	test $(BOARDLOADER_MAXSIZE) -ge $(shell wc -c < $(BOARDLOADER_BUILD_DIR)/boardloader.bin)
-	test $(BOOTLOADER_MAXSIZE) -ge $(shell wc -c < $(BOOTLOADER_BUILD_DIR)/bootloader.bin)
-	test $(FIRMWARE_P1_MAXSIZE) -ge $(shell wc -c < $(FIRMWARE_BUILD_DIR)/firmware.bin.p1)
-	test $(FIRMWARE_P2_MAXSIZE) -ge $(shell wc -c < $(FIRMWARE_BUILD_DIR)/firmware.bin.p2)
-	test $(FIRMWARE_MAXSIZE) -ge $(shell wc -c < $(FIRMWARE_BUILD_DIR)/firmware.bin)
+	bloaty -d symbols -n 0 -s file $(BUILD_DIR)/firmware.elf | less
+	bloaty -d compileunits -n 0 -s file $(BUILD_DIR)/firmware.elf | less
 
 combine: ## combine boardloader + bootloader + prodtest into one combined image
-	./tools/combine_firmware \
-		$(BOARDLOADER_START) $(BOARDLOADER_BUILD_DIR)/boardloader.bin \
-		$(BOOTLOADER_START) $(BOOTLOADER_BUILD_DIR)/bootloader.bin \
-		$(PRODTEST_START) $(PRODTEST_BUILD_DIR)/prodtest.bin \
-		> $(PRODTEST_BUILD_DIR)/combined.bin
+	xtask combine --model $(TREZOR_MODEL) prodtest
+
+combine_fw: ## combine boardloader + bootloader + firmware into one combined image
+	xtask combine --model $(TREZOR_MODEL) firmware
 
 upload: ## upload firmware using trezorctl
-	trezorctl firmware_update -f $(FIRMWARE_BUILD_DIR)/firmware.bin
+	xtask upload firmware --model $(TREZOR_MODEL)
 
 upload_prodtest: ## upload prodtest using trezorctl
-	trezorctl firmware_update -f $(PRODTEST_BUILD_DIR)/prodtest.bin
+	xtask upload prodtest --model $(TREZOR_MODEL)
 
-coverage:  # generate coverage report
+# Skip the frozen-build rebuild when preprocessed `.i` files are already
+# present (e.g. downloaded as a CI artifact); otherwise build first so local
+# `make coverage` is self-contained.
+COVERAGE_I_SENTINEL := $(BUILD_DIR)/mpy-files/trezor/utils.i
+COVERAGE_BUILD_DEP  := $(if $(wildcard $(COVERAGE_I_SENTINEL)),,build_unix_frozen)
+
+coverage: $(COVERAGE_BUILD_DEP) ## generate coverage report
 	./tools/coverage-report
+	./tools/coverage-annotate.py $(shell find . -name '.coverage*.json*') > htmlcov/hits.md
+
+unused:  ## find unused micropython code
+	vulture src src/_vulture_ignore.txt --exclude "messages.py,*/enums/*"

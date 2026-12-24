@@ -1,4 +1,5 @@
-from common import *
+# flake8: noqa: F403,F405
+from common import *  # isort:skip
 
 from trezor.crypto import random
 from trezor.crypto.curve import bip340
@@ -32,12 +33,12 @@ class TestCryptoBip340(unittest.TestCase):
             self.assertTrue(sk != b"\x00" * 32)
             self.assertTrue(
                 sk
-                < b"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFE\xBA\xAE\xDC\xE6\xAF\x48\xA0\x3B\xBF\xD2\x5E\x8C\xD0\x36\x41\x41"
+                < b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xba\xae\xdc\xe6\xaf\x48\xa0\x3b\xbf\xd2\x5e\x8c\xd0\x36\x41\x41"
             )
 
     def test_publickey(self):
         for sk, pk in self.vectors:
-            pk_computed = hexlify(bip340.publickey(unhexlify(sk))).decode()
+            pk_computed = bip340.publickey(bytes.fromhex(sk)).hex()
             self.assertEqual(str(pk_computed).upper(), pk)
 
     def test_sign_verify_random(self):

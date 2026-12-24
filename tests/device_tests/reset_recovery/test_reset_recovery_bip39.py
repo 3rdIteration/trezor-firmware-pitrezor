@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,132 +14,85 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
-
-from unittest import mock
-
 import pytest
 
 from trezorlib import btc, device, messages
-from trezorlib.debuglink import TrezorClientDebugLink as Client
-from trezorlib.messages import BackupType, ButtonRequestType as B
+from trezorlib.debuglink import DebugSession as Session
+from trezorlib.debuglink import TrezorTestContext as Client
+from trezorlib.messages import BackupMethod, BackupType
+from trezorlib.testing.translations import set_language
 from trezorlib.tools import parse_path
 
-from ...common import EXTERNAL_ENTROPY, click_through, read_and_confirm_mnemonic
+from ...common import MOCK_GET_ENTROPY
+from ...input_flows import InputFlowBip39Recovery, InputFlowBip39ResetBackup
 
 
-@pytest.mark.skip_t1
+@pytest.mark.ble(wipe=True)
+@pytest.mark.models("core")
 @pytest.mark.setup_client(uninitialized=True)
-def test_reset_recovery(client: Client):
-    mnemonic = reset(client)
-    address_before = btc.get_address(client, "Bitcoin", parse_path("m/44h/0h/0h/0/0"))
+def test_reset_recovery(client: Client, backup_method: BackupMethod):
+    session = client.get_seedless_session()
+    mnemonic = reset(session, backup_method=backup_method)
+    session = client.get_session()
+    address_before = btc.get_address(session, "Bitcoin", parse_path("m/44h/0h/0h/0/0"))
 
-    device.wipe(client)
-    recover(client, mnemonic)
-    address_after = btc.get_address(client, "Bitcoin", parse_path("m/44h/0h/0h/0/0"))
+    lang = client.features.language or "en"
+    device.wipe(session)
+    session = client.get_seedless_session()
+    set_language(session, lang[:2])
+    recover(session, mnemonic, backup_method=backup_method)
+    session = client.get_session()
+    address_after = btc.get_address(session, "Bitcoin", parse_path("m/44h/0h/0h/0/0"))
     assert address_before == address_after
 
 
-def reset(client: Client, strength=128, skip_backup=False):
-    mnemonic = None
-
-    def input_flow():
-        nonlocal mnemonic
-
-        # 1. Confirm Reset
-        # 2. Backup your seed
-        # 3. Confirm warning
-        yield from click_through(client.debug, screens=3, code=B.ResetDevice)
-
-        # mnemonic phrases
-        mnemonic = yield from read_and_confirm_mnemonic(client.debug)
-
-        # confirm recovery seed check
-        br = yield
-        assert br.code == B.Success
-        client.debug.press_yes()
-
-        # confirm success
-        br = yield
-        assert br.code == B.Success
-        client.debug.press_yes()
-
-    os_urandom = mock.Mock(return_value=EXTERNAL_ENTROPY)
-    with mock.patch("os.urandom", os_urandom), client:
-        client.set_expected_responses(
-            [
-                messages.ButtonRequest(code=B.ResetDevice),
-                messages.EntropyRequest(),
-                messages.ButtonRequest(code=B.ResetDevice),
-                messages.ButtonRequest(code=B.ResetDevice),
-                messages.ButtonRequest(code=B.ResetDevice),
-                messages.ButtonRequest(code=B.Success),
-                messages.ButtonRequest(code=B.Success),
-                messages.Success,
-                messages.Features,
-            ]
-        )
-        client.set_input_flow(input_flow)
+def reset(
+    session: Session,
+    strength: int = 128,
+    skip_backup: bool = False,
+    backup_method: BackupMethod = BackupMethod.Display,
+) -> str:
+    with session.test_ctx as client:
+        IF = InputFlowBip39ResetBackup(session, backup_method)
+        client.set_input_flow(IF.get())
 
         # No PIN, no passphrase, don't display random
-        device.reset(
-            client,
-            display_random=False,
+        device.setup(
+            session,
             strength=strength,
             passphrase_protection=False,
             pin_protection=False,
             label="test",
-            language="en-US",
             backup_type=BackupType.Bip39,
+            backup_method=backup_method,
+            entropy_check_count=0,
+            _get_entropy=MOCK_GET_ENTROPY,
         )
 
     # Check if device is properly initialized
-    assert client.features.initialized is True
-    assert client.features.needs_backup is False
-    assert client.features.pin_protection is False
-    assert client.features.passphrase_protection is False
+    assert session.features.initialized is True
+    assert (
+        session.features.backup_availability == messages.BackupAvailability.NotAvailable
+    )
+    assert session.features.pin_protection is False
+    assert session.features.passphrase_protection is False
 
-    return mnemonic
+    assert IF.mnemonic is not None
+    return IF.mnemonic
 
 
-def recover(client: Client, mnemonic):
-    debug = client.debug
+def recover(session: Session, mnemonic: str, backup_method: BackupMethod):
     words = mnemonic.split(" ")
-
-    def input_flow():
-        yield  # Confirm recovery
-        debug.press_yes()
-        yield  # Homescreen
-        debug.press_yes()
-
-        yield  # Enter word count
-        debug.input(str(len(words)))
-
-        yield  # Homescreen
-        debug.press_yes()
-        yield  # Enter words
-        for word in words:
-            debug.input(word)
-
-        yield  # confirm success
-        debug.press_yes()
-
-    with client:
-        client.set_input_flow(input_flow)
-        client.set_expected_responses(
-            [
-                messages.ButtonRequest(code=B.ProtectCall),
-                messages.ButtonRequest(code=B.RecoveryHomepage),
-                messages.ButtonRequest(code=B.MnemonicWordCount),
-                messages.ButtonRequest(code=B.RecoveryHomepage),
-                messages.ButtonRequest(code=B.MnemonicInput),
-                messages.ButtonRequest(code=B.Success),
-                messages.Success,
-                messages.Features,
-            ]
+    with session.test_ctx as client:
+        IF = InputFlowBip39Recovery(session, words, method=backup_method)
+        client.set_input_flow(IF.get())
+        device.recover(
+            session,
+            pin_protection=False,
+            label="label",
+            backup_method=backup_method,
         )
-        ret = device.recover(client, pin_protection=False, label="label")
 
     # Workflow successfully ended
-    assert ret == messages.Success(message="Device recovered")
-    assert client.features.pin_protection is False
-    assert client.features.passphrase_protection is False
+    assert session.features.pin_protection is False
+    assert session.features.passphrase_protection is False

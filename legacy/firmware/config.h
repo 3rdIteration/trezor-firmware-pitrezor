@@ -21,8 +21,10 @@
 #define __CONFIG_H__
 
 #include "bip32.h"
+#include "messages-bitcoin.pb.h"
 #include "messages-common.pb.h"
 #include "messages-management.pb.h"
+#include "messages.pb.h"
 
 #define STORAGE_FIELD(TYPE, NAME) \
   bool has_##NAME;                \
@@ -91,7 +93,8 @@ extern Storage configUpdate;
 #else
 #define MIN_AUTOLOCK_DELAY_MS (60 * 1000U)  // 1 minute
 #endif
-#define MAX_AUTOLOCK_DELAY_MS 0x20000000U  // ~6 days
+// The value matches the core firmware
+#define MAX_AUTOLOCK_DELAY_MS (149 * 60 * 60 * 1000U)  // 149 hours
 
 void config_init(void);
 void session_clear(bool lock);
@@ -101,6 +104,10 @@ void config_lockDevice(void);
 void config_loadDevice(const LoadDevice *msg);
 
 const uint8_t *config_getSeed(void);
+
+bool config_setCoinJoinAuthorization(const AuthorizeCoinJoin *authorization);
+MessageType config_getAuthorizationType(void);
+const AuthorizeCoinJoin *config_getCoinJoinAuthorization(void);
 
 bool config_getU2FRoot(HDNode *node);
 bool config_getRootNode(HDNode *node, const char *curve);
@@ -133,7 +140,7 @@ bool config_getPin(char *dest, uint16_t dest_size);
 
 bool config_unlock(const char *pin);
 bool config_hasPin(void);
-bool config_changePin(const char *old_pin, const char *new_pin);
+bool config_changePin(const char *new_pin);
 bool session_isUnlocked(void);
 
 bool config_hasWipeCode(void);

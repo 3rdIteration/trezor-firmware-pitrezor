@@ -215,7 +215,6 @@ def detect_and_convert_hex(data):
     global counter_wycheproof_hex_reconstruction
     match_result1 = regex_hex_character_input_complete.search(data)
     if match_result1:
-
         match_result2 = regex_hex_character_input_inner.search(match_result1.string)
         isolated_substring = match_result2.group(0)
         if len(isolated_substring) % 2 == 1:
@@ -270,7 +269,6 @@ def print_verbose(text):
 def recursive_dictionary_extraction(directory):
     """handle the central extraction logic"""
     # TODO split this function up into subfunctions
-    global counter_hex_content
     # handle as a set structure to de-duplicate results automatically
     candidate_lines = set()
 

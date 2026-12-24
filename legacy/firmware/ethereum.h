@@ -23,13 +23,18 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "bip32.h"
+#include "ethereum_definitions.h"
 #include "messages-ethereum.pb.h"
 
 #define CHAIN_ID_UNKNOWN UINT64_MAX
+#define CHAIN_ID_MAINNET 1
+#define CHAIN_ID_HOODI_TESTNET 560048
 
-void ethereum_signing_init(const EthereumSignTx *msg, const HDNode *node);
+void ethereum_signing_init(const EthereumSignTx *msg, const HDNode *node,
+                           const EthereumDefinitionsDecoded *defs);
 void ethereum_signing_init_eip1559(const EthereumSignTxEIP1559 *msg,
-                                   const HDNode *node);
+                                   const HDNode *node,
+                                   const EthereumDefinitionsDecoded *defs);
 void ethereum_signing_abort(void);
 void ethereum_signing_txack(const EthereumTxAck *msg);
 
@@ -42,5 +47,6 @@ void ethereum_typed_hash_sign(const EthereumSignTypedHash *msg,
 bool ethereum_parse(const char *address, uint8_t pubkeyhash[20]);
 
 bool ethereum_path_check(uint32_t address_n_count, const uint32_t *address_n,
-                         bool pubkey_export, uint64_t chain);
+                         bool pubkey_export,
+                         const EthereumNetworkInfo *network);
 #endif

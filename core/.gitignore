@@ -1,10 +1,10 @@
 build/
 build-docker/
-.sconsign.dblite
-compile_commands.json
+build-xtask/
 emu.config
 tests/trezor_monero_tests*
 .coverage
 .coverage.*
 htmlcov/
 mypy_report
+tools/gdb_scripts/*.log

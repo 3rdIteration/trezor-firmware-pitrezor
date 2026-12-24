@@ -1,10 +1,8 @@
-from typing import Sequence
+from micropython import const
+from typing import TYPE_CHECKING, Protocol
 
-from trezor import ui, utils, wire
-from trezor.enums import ButtonRequestType
-from trezor.ui.layouts import confirm_action, confirm_blob, show_success, show_warning
+from trezor import utils
 from trezor.ui.layouts.reset import (  # noqa: F401
-    confirm_word,
     show_share_words,
     slip39_advanced_prompt_group_threshold,
     slip39_advanced_prompt_number_of_groups,
@@ -13,25 +11,102 @@ from trezor.ui.layouts.reset import (  # noqa: F401
     slip39_show_checklist,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
 
-async def show_internal_entropy(ctx: wire.GenericContext, entropy: bytes) -> None:
-    await confirm_blob(
-        ctx,
-        "entropy",
-        "Internal entropy",
-        data=entropy,
-        icon=ui.ICON_RESET,
-        icon_color=ui.ORANGE_ICON,
-        br_code=ButtonRequestType.ResetDevice,
+    from trezor.messages import BackupMethod
+
+_NUM_OF_CHOICES = const(3)
+
+
+async def _confirm_word(
+    share_index: int | None,
+    share_words: Sequence[str],
+    offset: int,
+    count: int,
+    group_index: int | None = None,
+) -> bool:
+    from trezor.crypto import random
+    from trezor.ui.layouts.reset import select_word
+
+    # remove duplicates
+    # sort list to make UI tests independent on micropython hash function
+    non_duplicates = sorted(set(share_words))
+    # shuffle list
+    random.shuffle(non_duplicates)
+    # take top _NUM_OF_CHOICES words
+    choices = non_duplicates[:_NUM_OF_CHOICES]
+    # select first of them
+    checked_word = choices[0]
+    # find its index
+    checked_index = share_words.index(checked_word) + offset
+    # shuffle again so the confirmed word is not always the first choice
+    random.shuffle(choices)
+    # let the user pick a word
+    selected_word: str = await select_word(
+        choices, share_index, checked_index, count, group_index
+    )
+    # confirm it is the correct one
+    return selected_word == checked_word
+
+
+class ShareInfo:
+    def __init__(
+        self,
+        *,
+        words: Sequence[str],
+        index: int | None,
+        num_of_shares: int | None = None,
+        group_index: int | None = None,
+    ) -> None:
+        self.words = words
+        self.index = index
+        self.num_of_shares = num_of_shares
+        self.group_index = group_index
+
+
+if TYPE_CHECKING:
+
+    class BackupHandler(Protocol):
+        async def intro(self, num_of_words: int | None = None) -> None:
+            """Show introductory layout about the backup."""
+
+        async def backup(self, iter_shares: Iterable[ShareInfo]) -> None:
+            """Backup all the provided shares."""
+
+
+async def _share_words_confirmed(share: ShareInfo) -> bool:
+    """Shows initial dialog asking the user to select words, then presents
+    word selectors. Shows success popup if the user is done, failure if the confirmation
+    went wrong.
+
+    Return true if the words are confirmed successfully.
+    """
+    from trezor.ui.layouts.reset import (
+        show_share_confirmation_failure,
+        show_share_confirmation_success,
     )
 
+    if await _do_confirm_share_words(share.index, share.words, share.group_index):
+        await show_share_confirmation_success(
+            share.index,
+            share.num_of_shares,
+            share.group_index,
+        )
+        return True
+    else:
+        await show_share_confirmation_failure()
 
-async def _confirm_share_words(
-    ctx: wire.GenericContext,
+    return False
+
+
+async def _do_confirm_share_words(
     share_index: int | None,
     share_words: Sequence[str],
     group_index: int | None = None,
 ) -> bool:
+    from trezor import utils
+
     # divide list into thirds, rounding up, so that chunking by `third` always yields
     # three parts (the last one might be shorter)
     third = (len(share_words) + 2) // 3
@@ -39,154 +114,190 @@ async def _confirm_share_words(
     offset = 0
     count = len(share_words)
     for part in utils.chunks(share_words, third):
-        if not await confirm_word(ctx, share_index, part, offset, count, group_index):
+        if not await _confirm_word(share_index, part, offset, count, group_index):
             return False
         offset += len(part)
 
     return True
 
 
-async def _show_confirmation_success(
-    ctx: wire.GenericContext,
-    share_index: int | None = None,
-    num_of_shares: int | None = None,
-    group_index: int | None = None,
-) -> None:
-    if share_index is None or num_of_shares is None:  # it is a BIP39 backup
-        subheader = "You have finished\nverifying your\nrecovery seed."
-        text = ""
+async def show_backup_success() -> None:
+    from trezor.ui.layouts.reset import show_success_backup
 
-    elif share_index == num_of_shares - 1:
-        if group_index is None:
-            subheader = "You have finished\nverifying your\nrecovery shares."
-        else:
-            subheader = f"You have finished\nverifying your\nrecovery shares\nfor group {group_index + 1}."
-        text = ""
-
-    else:
-        if group_index is None:
-            subheader = f"Recovery share #{share_index + 1}\nchecked successfully."
-            text = f"Continue with share #{share_index + 2}."
-        else:
-            subheader = f"Group {group_index + 1} - Share {share_index + 1}\nchecked successfully."
-            text = "Continue with the next\nshare."
-
-    return await show_success(ctx, "success_recovery", text, subheader=subheader)
+    await show_success_backup()
 
 
-async def _show_confirmation_failure(
-    ctx: wire.GenericContext, share_index: int | None
-) -> None:
-    if share_index is None:
-        header = "Recovery seed"
-    else:
-        header = f"Recovery share #{share_index + 1}"
-    await show_warning(
-        ctx,
-        "warning_backup_check",
-        header=header,
-        subheader="That is the wrong word.",
-        content="Please check again.",
-        button="Check again",
-        br_code=ButtonRequestType.ResetDevice,
-    )
-
-
-async def show_backup_warning(ctx: wire.GenericContext, slip39: bool = False) -> None:
-    if slip39:
-        description = "Never make a digital copy of your recovery shares and never upload them online!"
-    else:
-        description = "Never make a digital copy of your recovery seed and never upload\nit online!"
-    await confirm_action(
-        ctx,
-        "backup_warning",
-        "Caution",
-        description=description,
-        verb="I understand",
-        verb_cancel=None,
-        icon=ui.ICON_NOCOPY,
-        br_code=ButtonRequestType.ResetDevice,
-    )
-
-
-async def show_backup_success(ctx: wire.GenericContext) -> None:
-    text = "Use your backup\nwhen you need to\nrecover your wallet."
-    await show_success(ctx, "success_backup", text, subheader="Your backup is done.")
-
-
-# BIP39
+# Simple setups: BIP39 or SLIP39 1-of-1
 # ===
 
 
-async def bip39_show_and_confirm_mnemonic(
-    ctx: wire.GenericContext, mnemonic: str
+async def show_and_confirm_single_share(
+    handler: BackupHandler, words: Sequence[str]
 ) -> None:
-    # warn user about mnemonic safety
-    await show_backup_warning(ctx)
-
-    words = mnemonic.split()
-
-    while True:
-        # display paginated mnemonic on the screen
-        await show_share_words(ctx, share_words=words)
-
-        # make the user confirm some words from the mnemonic
-        if await _confirm_share_words(ctx, None, words):
-            await _show_confirmation_success(ctx)
-            break  # this share is confirmed, go to next one
-        else:
-            await _show_confirmation_failure(ctx, None)
+    return await handler.backup((ShareInfo(words=words, index=None),))
 
 
-# SLIP39
+# Complex setups: SLIP39, except 1-of-1
 # ===
 
 
 async def slip39_basic_show_and_confirm_shares(
-    ctx: wire.GenericContext, shares: Sequence[str]
+    handler: BackupHandler, shares: Sequence[str]
 ) -> None:
-    # warn user about mnemonic safety
-    await show_backup_warning(ctx, slip39=True)
-
-    for index, share in enumerate(shares):
-        share_words = share.split(" ")
-        while True:
-            # display paginated share on the screen
-            await show_share_words(ctx, share_words, index)
-
-            # make the user confirm words from the share
-            if await _confirm_share_words(ctx, index, share_words):
-                await _show_confirmation_success(
-                    ctx, share_index=index, num_of_shares=len(shares)
-                )
-                break  # this share is confirmed, go to next one
-            else:
-                await _show_confirmation_failure(ctx, index)
+    return await handler.backup(
+        ShareInfo(words=share.split(" "), index=index, num_of_shares=len(shares))
+        for index, share in enumerate(shares)
+    )
 
 
 async def slip39_advanced_show_and_confirm_shares(
-    ctx: wire.GenericContext, shares: Sequence[Sequence[str]]
+    handler: BackupHandler,
+    shares: Sequence[Sequence[str]],
 ) -> None:
-    # warn user about mnemonic safety
-    await show_backup_warning(ctx, slip39=True)
+    return await handler.backup(
+        ShareInfo(
+            words=share.split(" "),
+            index=share_index,
+            num_of_shares=len(group),
+            group_index=group_index,
+        )
+        for group_index, group in enumerate(shares)
+        for share_index, share in enumerate(group)
+    )
 
-    for group_index, group in enumerate(shares):
-        for share_index, share in enumerate(group):
-            share_words = share.split(" ")
+
+class _DisplayBackup:
+    async def intro(self, num_of_words: int | None = None) -> None:
+        from trezor.ui.layouts.reset import show_intro_backup
+
+        # show backup information (`num_of_words` is unset for multi-share backups)
+        await show_intro_backup(num_of_words=num_of_words)
+
+    async def backup(self, iter_shares: Iterable[ShareInfo]) -> None:
+        from trezor.ui.layouts.reset import show_warning_backup
+
+        # warn user about mnemonic safety
+        await show_warning_backup()
+
+        # backup all shares
+        for share in iter_shares:
+            await self._backup_share(share)
+
+    async def _backup_share(self, share: ShareInfo) -> None:
+        while True:
+            # display paginated share on the screen
+            await show_share_words(
+                share_words=share.words,
+                share_index=share.index,
+                group_index=share.group_index,
+            )
+
+            # make the user confirm words from the share
+            if await _share_words_confirmed(share):
+                break  # this share is confirmed, go to next one
+
+
+async def choose_backup_handler(method: BackupMethod | None) -> BackupHandler:
+    from trezor.enums import BackupMethod
+
+    if utils.USE_K1N1:
+        if method is None:
+            from trezor.ui.layouts.recovery import choose_method
+
+            method = await choose_method(
+                TR.backup__title_create_wallet_backup,
+                TR.backup__type_create,
+            )
+
+        if method is BackupMethod.K1N1:
+            return _K1N1Backup()
+
+    if method not in (None, BackupMethod.Display):
+        from trezor import log
+
+        if __debug__:
+            log.warning(__name__, "Unsupported backup method: %s", method)
+
+    return _DisplayBackup()
+
+
+if utils.USE_K1N1:
+    from trezor import TR
+
+    if TYPE_CHECKING:
+        from buffer_types import AnyBytes
+
+        from apps.debug.k1n1_mock import K1N1Context
+
+    class RetryWrite(Exception):
+        def __init__(self, msg: str) -> None:
+            self.msg = msg
+
+    class _K1N1Backup:
+        async def intro(self, num_of_words: int | None = None) -> None:
+            # TODO(K1N1): design/copy
+            pass
+
+        async def backup(self, iter_shares: Iterable[ShareInfo]) -> None:
+            # TODO(K1N1): warn user about safety
+
+            # backup all shares
+            for share in iter_shares:
+                await self._backup_share(share)
+
+        async def _backup_share(self, share: ShareInfo) -> None:
+            from apps.debug import k1n1_mock
+
+            # TODO(K1N1): use protobuf?
+            blob = " ".join(share.words).encode()
+
+            if share.index == 0 or share.num_of_shares is None:
+                description, button = TR.k1n1__hold_first, TR.k1n1__footer_first
+            elif share.index == share.num_of_shares - 1:
+                description, button = TR.k1n1__hold_last, TR.k1n1__footer_last
+            else:
+                description, button = TR.k1n1__hold_next, TR.k1n1__footer_next
+
             while True:
-                # display paginated share on the screen
-                await show_share_words(ctx, share_words, share_index, group_index)
+                try:
+                    with k1n1_mock.ctx as ctx:
+                        return await _write_share(ctx, description, button, blob)
+                except RetryWrite as exc:
+                    import trezorui_api
+                    from trezor.ui.layouts.common import raise_if_not_confirmed
 
-                # make the user confirm words from the share
-                if await _confirm_share_words(
-                    ctx, share_index, share_words, group_index
-                ):
-                    await _show_confirmation_success(
-                        ctx,
-                        share_index=share_index,
-                        num_of_shares=len(group),
-                        group_index=group_index,
-                    )
-                    break  # this share is confirmed, go to next one
-                else:
-                    await _show_confirmation_failure(ctx, share_index)
+                    with trezorui_api.show_warning(
+                        title=TR.words__important,
+                        button=TR.buttons__continue,
+                        description=exc.msg,
+                        danger=True,
+                    ) as layout:
+                        await raise_if_not_confirmed(layout, br_name="backup_retry")
+                    # wait for a new K1N1 tag
+                    continue
+
+    async def _write_share(
+        ctx: K1N1Context, description: str, button: str, blob: AnyBytes
+    ) -> None:
+        from trezor.ui.layouts.progress import progress
+
+        await ctx.confirm_connect(
+            title=TR.backup__title_create_wallet_backup,
+            description=description,
+            button=button,
+            br_name="backup_write",
+        )
+        # continue K1N1 communication (the tag is connected)
+        result = await ctx.read(key="mnemonic")
+        if result is not None:
+            raise RetryWrite(TR.k1n1__err_nonempty)
+
+        progress_obj = progress(description=TR.k1n1__writing)
+        progress_obj.start()
+        progress_obj.report(100)
+        try:
+            await ctx.write(key="mnemonic", value=blob)
+            # TODO(K1N1): animate during I/O?
+            progress_obj.report(1000)
+        finally:
+            progress_obj.stop()

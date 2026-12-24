@@ -1,15 +1,40 @@
 pub mod bip39;
-pub mod common;
-#[cfg(feature = "ui")]
+pub mod bitblt;
+#[cfg(feature = "ble")]
+pub mod ble;
 pub mod display;
 mod ffi;
-pub mod qr;
+
+#[cfg(feature = "button")]
+pub mod button;
+
+#[cfg(feature = "touch")]
+pub mod touch;
+
+#[cfg(feature = "hw_jpeg_decoder")]
+pub mod jpegdec;
+pub mod model;
 pub mod random;
-#[cfg(feature = "model_tr")]
+#[cfg(feature = "rgb_led")]
 pub mod rgb_led;
 pub mod slip39;
+#[cfg(feature = "storage")]
+pub mod storage;
+#[cfg(feature = "translations")]
+pub mod translations;
+pub mod usb;
+pub mod uzlib;
+pub mod wordlist;
 
-#[cfg(not(feature = "micropython"))]
-pub mod time;
-#[cfg(feature = "micropython")]
-pub use crate::micropython::time;
+pub mod secbool;
+
+pub mod sysevent;
+
+#[cfg(feature = "power_manager")]
+pub mod power_manager;
+
+#[cfg(feature = "bootloader")]
+pub mod bootloader;
+
+#[cfg(any(feature = "bootloader", feature = "prodtest"))]
+pub mod layout_buf;

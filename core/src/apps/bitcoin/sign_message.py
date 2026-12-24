@@ -1,19 +1,9 @@
 from typing import TYPE_CHECKING
 
-from trezor import wire
-from trezor.crypto.curve import secp256k1
-from trezor.enums import InputScriptType
-from trezor.messages import MessageSignature
-from trezor.ui.layouts import confirm_signverify
-
-from apps.common.paths import validate_path
-from apps.common.signverify import decode_message, message_digest
-
-from .addresses import address_short, get_address
-from .keychain import validate_path_against_script_type, with_keychain
+from .keychain import with_keychain
 
 if TYPE_CHECKING:
-    from trezor.messages import SignMessage
+    from trezor.messages import MessageSignature, SignMessage
 
     from apps.common.coininfo import CoinInfo
     from apps.common.keychain import Keychain
@@ -21,24 +11,44 @@ if TYPE_CHECKING:
 
 @with_keychain
 async def sign_message(
-    ctx: wire.Context, msg: SignMessage, keychain: Keychain, coin: CoinInfo
+    msg: SignMessage, keychain: Keychain, coin: CoinInfo
 ) -> MessageSignature:
+    from trezor import wire
+    from trezor.crypto.curve import secp256k1
+    from trezor.enums import InputScriptType
+    from trezor.messages import MessageSignature
+    from trezor.ui.layouts import confirm_signverify
+
+    from apps.common.paths import address_n_to_str, validate_path
+    from apps.common.signverify import decode_message, message_digest
+
+    from .addresses import address_short, get_address
+    from .keychain import (
+        address_n_to_name_or_unknown,
+        validate_path_against_script_type,
+    )
+
     message = msg.message
     address_n = msg.address_n
     script_type = msg.script_type or InputScriptType.SPENDADDRESS
 
     await validate_path(
-        ctx, keychain, address_n, validate_path_against_script_type(coin, msg)
+        keychain, address_n, validate_path_against_script_type(coin, msg)
     )
 
     node = keychain.derive(address_n)
     address = get_address(script_type, coin, node)
+    path = address_n_to_str(address_n)
+    account = address_n_to_name_or_unknown(
+        coin, address_n, script_type, allow_export_point=True
+    )
     await confirm_signverify(
-        ctx,
-        coin.coin_shortcut,
         decode_message(message),
         address_short(coin, address),
         verify=False,
+        account=account,
+        path=path,
+        chunkify=bool(msg.chunkify),
     )
 
     seckey = node.private_key()

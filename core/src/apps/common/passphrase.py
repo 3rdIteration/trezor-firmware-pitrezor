@@ -1,86 +1,131 @@
 from micropython import const
+from typing import TYPE_CHECKING
 
-import storage.device
-from trezor import wire, workflow
+import storage.device as storage_device
+from trezor import utils
+from trezor.wire import DataError
 
-_MAX_PASSPHRASE_LEN = const(50)
+MAX_PASSPHRASE_LEN = const(128)
+
+if TYPE_CHECKING:
+    from trezor.messages import ThpCreateNewSession
+
+if __debug__:
+    from trezor import log
 
 
 def is_enabled() -> bool:
-    return storage.device.is_passphrase_enabled()
+    return storage_device.is_passphrase_enabled()
 
 
-async def get(ctx: wire.Context) -> str:
-    if is_enabled():
-        return await _request_from_user(ctx)
-    else:
-        return ""
+async def get_passphrase(msg: ThpCreateNewSession) -> str:
+    passphrase_always_on_device = storage_device.get_passphrase_always_on_device()
 
+    # Device setting "disabled passphrase protection" is ignored
+    if __debug__:
+        if not is_enabled() and msg.passphrase:
+            log.warning(
+                __name__,
+                "Creating new session with passphrase, ignoring device settings.",
+            )
 
-async def _request_from_user(ctx: wire.Context) -> str:
-    workflow.close_others()  # request exclusive UI access
-    if storage.device.get_passphrase_always_on_device():
-        from trezor.ui.layouts import request_passphrase_on_device
-
-        passphrase = await request_passphrase_on_device(ctx, _MAX_PASSPHRASE_LEN)
-    else:
-        passphrase = await _request_on_host(ctx)
-    if len(passphrase.encode()) > _MAX_PASSPHRASE_LEN:
-        raise wire.DataError(
-            f"Maximum passphrase length is {_MAX_PASSPHRASE_LEN} bytes"
+    # When always_on_device is True, messages with passphrase raise a DataError
+    if passphrase_always_on_device and msg.passphrase is not None:
+        raise DataError(
+            "Providing passphrase in message is not allowed when PASSPHRASE_ALWAYS_ON_DEVICE is True."
         )
+
+    if msg.on_device or passphrase_always_on_device:
+        passphrase = await _get_on_device()
+    else:
+        passphrase = msg.passphrase or ""
+        if passphrase:
+            await _handle_displaying_passphrase_from_host(passphrase)
+
+    if len(passphrase.encode()) > MAX_PASSPHRASE_LEN:
+        raise DataError(f"Maximum passphrase length is {MAX_PASSPHRASE_LEN} bytes")
 
     return passphrase
 
 
-async def _request_on_host(ctx: wire.Context) -> str:
-    from trezor.messages import PassphraseAck, PassphraseRequest
+async def _get_on_device() -> str:
+    from trezor import workflow
+    from trezor.ui.layouts import request_passphrase_on_device
 
-    _entry_dialog()
+    workflow.close_others()  # request exclusive UI access
+    passphrase = await request_passphrase_on_device(MAX_PASSPHRASE_LEN)
 
-    request = PassphraseRequest()
-    ack = await ctx.call(request, PassphraseAck)
-    if ack.on_device:
-        from trezor.ui.layouts import request_passphrase_on_device
-
-        if ack.passphrase is not None:
-            raise wire.DataError("Passphrase provided when it should not be")
-        return await request_passphrase_on_device(ctx, _MAX_PASSPHRASE_LEN)
-
-    if ack.passphrase is None:
-        raise wire.DataError(
-            "Passphrase not provided and on_device is False. Use empty string to set an empty passphrase."
-        )
-
-    # non-empty passphrase
-    if ack.passphrase:
-        from trezor import ui
-        from trezor.ui.layouts import confirm_action, confirm_blob
-
-        await confirm_action(
-            ctx,
-            "passphrase_host1",
-            title="Hidden wallet",
-            description="Access hidden wallet?\n\nNext screen will show\nthe passphrase!",
-            icon=ui.ICON_CONFIG,
-        )
-
-        await confirm_blob(
-            ctx,
-            "passphrase_host2",
-            title="Hidden wallet",
-            description="Use this passphrase?\n",
-            data=ack.passphrase,
-            icon=ui.ICON_CONFIG,
-            icon_color=ui.ORANGE_ICON,
-        )
-
-    return ack.passphrase
+    return passphrase
 
 
-def _entry_dialog() -> None:
-    from trezor.ui.layouts import draw_simple_text
-
-    draw_simple_text(
-        "Passphrase entry", "Please type your\npassphrase on the\nconnected host."
+async def _handle_displaying_passphrase_from_host(passphrase: str) -> None:
+    from trezor.ui.layouts import (
+        confirm_hidden_passphrase_from_host,
+        show_passphrase_from_host,
     )
+
+    # We want to hide the passphrase, or show it, according to settings.
+    if storage_device.get_hide_passphrase_from_host():
+        await confirm_hidden_passphrase_from_host()
+    else:
+        await show_passphrase_from_host(passphrase)
+
+
+if not utils.USE_THP:
+
+    async def get() -> str:
+        from trezor import workflow
+
+        if not is_enabled():
+            return ""
+        else:
+            workflow.close_others()  # request exclusive UI access
+            if storage_device.get_passphrase_always_on_device():
+                from trezor.ui.layouts import request_passphrase_on_device
+
+                passphrase = await request_passphrase_on_device(MAX_PASSPHRASE_LEN)
+            else:
+                passphrase = await _request_on_host()
+            if len(passphrase.encode()) > MAX_PASSPHRASE_LEN:
+                raise DataError(
+                    f"Maximum passphrase length is {MAX_PASSPHRASE_LEN} bytes"
+                )
+
+            return passphrase
+
+    async def _request_on_host() -> str:
+        from trezor import loop, workflow
+        from trezor.messages import PassphraseAck, PassphraseRequest
+        from trezor.ui.layouts import request_passphrase_on_host
+        from trezor.wire.context import call
+
+        async def _delay_request_passphrase_on_host() -> None:
+            await loop.sleep(100)
+            await request_passphrase_on_host()
+
+        on_host = workflow.spawn(_delay_request_passphrase_on_host())
+        try:
+            request = PassphraseRequest()
+            ack = await call(request, PassphraseAck)
+            passphrase = ack.passphrase  # local_cache_attribute
+        finally:
+            # make sure on-host passphrase prompt closed after receiving an ack
+            on_host.close()
+
+        if ack.on_device:
+            from trezor.ui.layouts import request_passphrase_on_device
+
+            if passphrase is not None:
+                raise DataError("Passphrase provided when it should not be")
+            return await request_passphrase_on_device(MAX_PASSPHRASE_LEN)
+
+        if passphrase is None:
+            raise DataError(
+                "Passphrase not provided and on_device is False. Use empty string to set an empty passphrase."
+            )
+
+        # non-empty passphrase
+        if passphrase:
+            await _handle_displaying_passphrase_from_host(passphrase)
+
+        return passphrase

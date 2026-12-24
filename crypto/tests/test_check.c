@@ -24,6 +24,7 @@
 #include <assert.h>
 #include <check.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,6 +42,8 @@
 
 #include "address.h"
 #include "aes/aes.h"
+#include "aes/aesccm.h"
+#include "aes/aesgcm.h"
 #include "base32.h"
 #include "base58.h"
 #include "bignum.h"
@@ -49,18 +52,24 @@
 #include "blake256.h"
 #include "blake2b.h"
 #include "blake2s.h"
+#include "buffer.h"
 #include "cardano.h"
 #include "chacha_drbg.h"
 #include "curves.h"
+#include "der.h"
 #include "ecdsa.h"
+#include "ecdsa_internal.h"
 #include "ed25519-donna/ed25519-donna.h"
 #include "ed25519-donna/ed25519-keccak.h"
 #include "ed25519-donna/ed25519.h"
+#include "elligator2.h"
+#include "hash_to_curve.h"
 #include "hmac_drbg.h"
 #include "memzero.h"
 #include "monero/monero.h"
-#include "nem.h"
 #include "nist256p1.h"
+#include "noise_kk1.h"
+#include "noise_xxpsk3.h"
 #include "pbkdf2.h"
 #include "rand.h"
 #include "rc4.h"
@@ -72,6 +81,7 @@
 #include "shamir.h"
 #include "slip39.h"
 #include "slip39_wordlist.h"
+#include "tls_prf.h"
 #include "zkp_bip340.h"
 #include "zkp_context.h"
 #include "zkp_ecdsa.h"
@@ -1183,17 +1193,17 @@ START_TEST(test_base58) {
   const char **str = base58_vector + 1;
   uint8_t rawn[34];
   char strn[53];
-  int r;
+  size_t r;
   while (*raw && *str) {
-    int len = strlen(*raw) / 2;
+    size_t len = strlen(*raw) / 2;
 
     memcpy(rawn, fromhex(*raw), len);
     r = base58_encode_check(rawn, len, HASHER_SHA2D, strn, sizeof(strn));
-    ck_assert_int_eq((size_t)r, strlen(*str) + 1);
+    ck_assert_uint_eq(r, strlen(*str) + 1);
     ck_assert_str_eq(strn, *str);
 
     r = base58_decode_check(strn, HASHER_SHA2D, rawn, len);
-    ck_assert_int_eq(r, len);
+    ck_assert_uint_eq(r, len);
     ck_assert_mem_eq(rawn, fromhex(*raw), len);
 
     raw += 2;
@@ -1201,47 +1211,6 @@ START_TEST(test_base58) {
   }
 }
 END_TEST
-
-#if USE_GRAPHENE
-
-// Graphene Base85CheckEncoding
-START_TEST(test_base58gph) {
-  static const char *base58_vector[] = {
-      "02e649f63f8e8121345fd7f47d0d185a3ccaa843115cd2e9392dcd9b82263bc680",
-      "6dumtt9swxCqwdPZBGXh9YmHoEjFFnNfwHaTqRbQTghGAY2gRz",
-      "021c7359cd885c0e319924d97e3980206ad64387aff54908241125b3a88b55ca16",
-      "5725vivYpuFWbeyTifZ5KevnHyqXCi5hwHbNU9cYz1FHbFXCxX",
-      "02f561e0b57a552df3fa1df2d87a906b7a9fc33a83d5d15fa68a644ecb0806b49a",
-      "6kZKHSuxqAwdCYsMvwTcipoTsNE2jmEUNBQufGYywpniBKXWZK",
-      "03e7595c3e6b58f907bee951dc29796f3757307e700ecf3d09307a0cc4a564eba3",
-      "8b82mpnH8YX1E9RHnU2a2YgLTZ8ooevEGP9N15c1yFqhoBvJur",
-      0,
-      0,
-  };
-  const char **raw = base58_vector;
-  const char **str = base58_vector + 1;
-  uint8_t rawn[34];
-  char strn[53];
-  int r;
-  while (*raw && *str) {
-    int len = strlen(*raw) / 2;
-
-    memcpy(rawn, fromhex(*raw), len);
-    r = base58gph_encode_check(rawn, len, strn, sizeof(strn));
-    ck_assert_int_eq((size_t)r, strlen(*str) + 1);
-    ck_assert_str_eq(strn, *str);
-
-    r = base58gph_decode_check(strn, rawn, len);
-    ck_assert_int_eq(r, len);
-    ck_assert_mem_eq(rawn, fromhex(*raw), len);
-
-    raw += 2;
-    str += 2;
-  }
-}
-END_TEST
-
-#endif
 
 START_TEST(test_bignum_divmod) {
   uint32_t r;
@@ -2001,6 +1970,193 @@ START_TEST(test_bip32_vector_4) {
 }
 END_TEST
 
+// Base58Check-encodes a 78-byte extended key with the given key material.
+static void build_xkey(uint32_t version, const uint8_t *key33, char *str,
+                       size_t strsize) {
+  uint8_t node_data[78] = {0};
+  node_data[0] = version >> 24;
+  node_data[1] = version >> 16;
+  node_data[2] = version >> 8;
+  node_data[3] = version;
+  node_data[4] = 1;                   // depth
+  memset(node_data + 13, 0x42, 32);   // chain code
+  memcpy(node_data + 45, key33, 33);  // key material
+  base58_encode_check(node_data, sizeof(node_data), HASHER_SHA2D, str, strsize);
+}
+
+START_TEST(test_bip32_deserialize_invalid) {
+  char str[XPUB_MAXLEN] = {0};
+  uint8_t key[33] = {0};
+  HDNode node = {0};
+
+  const curve_info *secp = get_curve_by_name(SECP256K1_NAME);
+  const curve_info *ed = get_curve_by_name(ED25519_NAME);
+  ck_assert(secp != NULL);
+  ck_assert(ed != NULL);
+
+  // secp256k1 group order
+  uint8_t order[32] = {0};
+  memcpy(
+      order,
+      fromhex(
+          "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"),
+      32);
+  uint8_t order_minus_one[32] = {0};
+  memcpy(order_minus_one, order, 32);
+  order_minus_one[31] -= 1;
+
+  // hdnode_validate_private_key() accepts exactly [1, order-1]
+  uint8_t priv[32] = {0};
+  ck_assert(!hdnode_validate_private_key(secp, priv));
+  memcpy(priv, order, 32);
+  ck_assert(!hdnode_validate_private_key(secp, priv));
+  memcpy(priv, order_minus_one, 32);
+  ck_assert(hdnode_validate_private_key(secp, priv));
+  memset(priv, 0, sizeof(priv));
+  priv[31] = 1;
+  ck_assert(hdnode_validate_private_key(secp, priv));
+  // curves without ecdsa parameters take any 32-byte string
+  memset(priv, 0, sizeof(priv));
+  ck_assert(hdnode_validate_private_key(ed, priv));
+
+  // hdnode_validate_public_key() accepts genuine keys of both parities
+  bool seen_even = false, seen_odd = false;
+  for (uint8_t i = 0; i < 16; i++) {
+    uint8_t seed[16] = {0};
+    seed[0] = i;
+    hdnode_from_seed(seed, sizeof(seed), SECP256K1_NAME, &node);
+    ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+    ck_assert(hdnode_validate_public_key(secp, node.public_key));
+    if (node.public_key[0] == 0x02) seen_even = true;
+    if (node.public_key[0] == 0x03) seen_odd = true;
+  }
+  ck_assert(seen_even);
+  ck_assert(seen_odd);
+  memcpy(key, node.public_key, 33);
+
+  // the generator point is on the curve
+  uint8_t generator[33] = {0};
+  generator[0] = 0x02;
+  memcpy(
+      generator + 1,
+      fromhex(
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"),
+      32);
+  ck_assert(hdnode_validate_public_key(secp, generator));
+
+  // flipping the parity byte of a valid key keeps it on the curve
+  uint8_t flipped[33] = {0};
+  memcpy(flipped, key, 33);
+  flipped[0] ^= 0x01;
+  ck_assert(hdnode_validate_public_key(secp, flipped));
+
+  // only 0x02 and 0x03 prefixes are accepted
+  uint8_t bad_prefix[33] = {0};
+  memcpy(bad_prefix, key, 33);
+  const uint8_t prefixes[] = {0x00, 0x01, 0x04, 0x05, 0x06, 0x07, 0xff};
+  for (size_t i = 0; i < sizeof(prefixes); i++) {
+    bad_prefix[0] = prefixes[i];
+    ck_assert(!hdnode_validate_public_key(secp, bad_prefix));
+  }
+
+  // x with no square root on the curve
+  uint8_t offcurve[33] = {0};
+  offcurve[0] = 0x02;
+  offcurve[32] = 0x05;  // x^3 + 7 is not a quadratic residue for x = 5
+  ck_assert(!hdnode_validate_public_key(secp, offcurve));
+  offcurve[32] = 0x00;  // nor for x = 0
+  ck_assert(!hdnode_validate_public_key(secp, offcurve));
+  offcurve[32] = 0x01;  // but x = 1 is a valid point
+  ck_assert(hdnode_validate_public_key(secp, offcurve));
+  offcurve[32] = 0x05;  // restore the off-curve x for the tests below
+
+  // x must be reduced modulo the field prime
+  uint8_t too_large[33] = {0};
+  memset(too_large, 0xff, sizeof(too_large));
+  too_large[0] = 0x02;
+  ck_assert(!hdnode_validate_public_key(secp, too_large));
+  memcpy(
+      too_large + 1,  // x == p exactly
+      fromhex(
+          "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f"),
+      32);
+  ck_assert(!hdnode_validate_public_key(secp, too_large));
+
+  // curves without ecdsa parameters check prefix is 0x00
+  uint8_t ed_key[33] = {0};
+  ck_assert(hdnode_validate_public_key(ed, ed_key));
+  // a valid secp256k1 key is not a valid ed25519 node key
+  ck_assert(!hdnode_validate_public_key(ed, generator));
+  ck_assert(!hdnode_validate_public_key(ed, offcurve));
+  // invalid prefix is rejected
+  ed_key[0] = 0x40;
+  ck_assert(!hdnode_validate_public_key(ed, ed_key));
+  // key material is not checked
+  ed_key[0] = 0x00;
+  memset(ed_key + 1, 0xff, 32);
+  ck_assert(hdnode_validate_public_key(ed, ed_key));
+
+  // the deserializer rejects a private key outside [1, order-1]
+  memset(key, 0, sizeof(key));
+  build_xkey(VERSION_PRIVATE, key, str, sizeof(str));
+  ck_assert_int_eq(hdnode_deserialize_private(str, VERSION_PRIVATE,
+                                              SECP256K1_NAME, &node, NULL),
+                   -5);
+
+  memset(key, 0, sizeof(key));
+  memcpy(key + 1, order, 32);
+  build_xkey(VERSION_PRIVATE, key, str, sizeof(str));
+  ck_assert_int_eq(hdnode_deserialize_private(str, VERSION_PRIVATE,
+                                              SECP256K1_NAME, &node, NULL),
+                   -5);
+
+  memset(key, 0, sizeof(key));
+  memcpy(key + 1, order_minus_one, 32);
+  build_xkey(VERSION_PRIVATE, key, str, sizeof(str));
+  ck_assert_int_eq(hdnode_deserialize_private(str, VERSION_PRIVATE,
+                                              SECP256K1_NAME, &node, NULL),
+                   0);
+  ck_assert_mem_eq(node.private_key, order_minus_one, 32);
+
+  // and a public key that is not a point on the curve
+  build_xkey(VERSION_PUBLIC, offcurve, str, sizeof(str));
+  ck_assert_int_eq(hdnode_deserialize_public(str, VERSION_PUBLIC,
+                                             SECP256K1_NAME, &node, NULL),
+                   -5);
+  ck_assert_int_eq(
+      hdnode_from_xpub(1, 0, node.chain_code, offcurve, SECP256K1_NAME, &node),
+      0);
+
+  // hdnode_public_ckd() rejects an off-curve point
+  HDNode unchecked = {0};
+  unchecked.curve = secp;
+  memcpy(unchecked.public_key, offcurve, 33);
+  unchecked.is_public_key_set = true;
+  ck_assert_int_eq(hdnode_public_ckd(&unchecked, 0), 0);
+
+  build_xkey(VERSION_PUBLIC, too_large, str, sizeof(str));
+  ck_assert_int_eq(hdnode_deserialize_public(str, VERSION_PUBLIC,
+                                             SECP256K1_NAME, &node, NULL),
+                   -5);
+
+  // a genuine public key still round-trips
+  HDNode seeded = {0};
+  hdnode_from_seed(fromhex("000102030405060708090a0b0c0d0e0f"), 16,
+                   SECP256K1_NAME, &seeded);
+  ck_assert_int_eq(hdnode_fill_public_key(&seeded), 0);
+  build_xkey(VERSION_PUBLIC, seeded.public_key, str, sizeof(str));
+  ck_assert_int_eq(hdnode_deserialize_public(str, VERSION_PUBLIC,
+                                             SECP256K1_NAME, &node, NULL),
+                   0);
+  ck_assert_mem_eq(node.public_key, seeded.public_key, 33);
+
+  // an unknown curve name must not be dereferenced
+  ck_assert_int_eq(
+      hdnode_deserialize_public(str, VERSION_PUBLIC, "foobar", &node, NULL),
+      -4);
+}
+END_TEST
+
 START_TEST(test_bip32_compare) {
   HDNode node1, node2, node3;
   int i, r;
@@ -2043,34 +2199,6 @@ START_TEST(test_bip32_compare) {
     ck_assert_int_eq(hdnode_fill_public_key(&node1), 0);
     ck_assert_mem_eq(node1.public_key, node2.public_key, 33);
     ck_assert_mem_eq(node1.public_key, node3.public_key, 33);
-  }
-}
-END_TEST
-
-START_TEST(test_bip32_optimized) {
-  HDNode root;
-  hdnode_from_seed((uint8_t *)"NothingToSeeHere", 16, SECP256K1_NAME, &root);
-  ck_assert_int_eq(hdnode_fill_public_key(&root), 0);
-
-  curve_point pub;
-  ecdsa_read_pubkey(&secp256k1, root.public_key, &pub);
-
-  HDNode node;
-  char addr1[MAX_ADDR_SIZE], addr2[MAX_ADDR_SIZE];
-
-  for (int i = 0; i < 40; i++) {
-    // unoptimized
-    memcpy(&node, &root, sizeof(HDNode));
-    hdnode_public_ckd(&node, i);
-    ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
-    ecdsa_get_address(node.public_key, 0, HASHER_SHA2_RIPEMD, HASHER_SHA2D,
-                      addr1, sizeof(addr1));
-    // optimized
-    hdnode_public_ckd_address_optimized(&pub, root.chain_code, i, 0,
-                                        HASHER_SHA2_RIPEMD, HASHER_SHA2D, addr2,
-                                        sizeof(addr2), 0);
-    // check
-    ck_assert_str_eq(addr1, addr2);
   }
 }
 END_TEST
@@ -2184,6 +2312,32 @@ START_TEST(test_bip32_cache_2) {
   ck_assert_mem_eq(&(nodea[6]), &(nodeb[6]), sizeof(HDNode));
   ck_assert_mem_eq(&(nodea[7]), &(nodeb[7]), sizeof(HDNode));
   ck_assert_mem_eq(&(nodea[8]), &(nodeb[8]), sizeof(HDNode));
+}
+END_TEST
+
+START_TEST(test_bip32_cache_3) {
+  // Tests for a fixed memory corruption bug in the BIP32 cache.
+  HDNode node1 = {0};
+  HDNode node2 = {0};
+
+  const uint8_t *seed = fromhex(
+      "301133282ad079cbeb59bc446ad39d333928f74c46997d3609cd3e2801ca69d62788f9f1"
+      "74429946ff4e9be89f67c22fae28cb296a9b37734f75e73d1477af19");
+  hdnode_from_seed(seed, 64, SECP256K1_NAME, &node1);
+  hdnode_from_seed(seed, 64, SECP256K1_NAME, &node2);
+
+  uint32_t path[BIP32_CACHE_MAXDEPTH + 2] = {0};
+  size_t depth = sizeof(path) / sizeof(path[0]);
+  ck_assert_int_eq(hdnode_private_ckd_cached(&node1, path, depth, NULL), 1);
+
+  // In the presence of the memory corruption bug we cached the node under an
+  // incorrect path. Now we look up the corrupted path to make sure that the
+  // node we get is different.
+  path[BIP32_CACHE_MAXDEPTH] = BIP32_CACHE_MAXDEPTH + 1;
+  ck_assert_int_eq(hdnode_private_ckd_cached(&node2, path, depth, NULL), 1);
+
+  ck_assert_mem_ne(node1.private_key, node2.private_key,
+                   sizeof(node1.private_key));
 }
 END_TEST
 
@@ -2666,9 +2820,11 @@ START_TEST(test_bip32_nist_repeat) {
 }
 END_TEST
 
-// test vector 1 from https://en.bitcoin.it/wiki/BIP_0032_TestVectors
+// https://github.com/satoshilabs/slips/blob/master/slip-0010.md#test-vector-1-for-ed25519
 START_TEST(test_bip32_ed25519_vector_1) {
   HDNode node;
+  uint32_t fingerprint;
+  int r;
 
   // init m
   hdnode_from_seed(fromhex("000102030405060708090a0b0c0d0e0f"), 16,
@@ -2689,11 +2845,14 @@ START_TEST(test_bip32_ed25519_vector_1) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "01a4b2856bfec510abab89753fac1ac0e1112364e7d250545963f135f2a33188ed"),
+          "00a4b2856bfec510abab89753fac1ac0e1112364e7d250545963f135f2a33188ed"),
       33);
 
   // [Chain m/0']
-  hdnode_private_ckd_prime(&node, 0);
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0xddebc675);
+  r = hdnode_private_ckd_prime(&node, 0);
+  ck_assert_int_eq(r, 1);
   ck_assert_mem_eq(
       node.chain_code,
       fromhex(
@@ -2708,11 +2867,14 @@ START_TEST(test_bip32_ed25519_vector_1) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "018c8a13df77a28f3445213a0f432fde644acaa215fc72dcdf300d5efaa85d350c"),
+          "008c8a13df77a28f3445213a0f432fde644acaa215fc72dcdf300d5efaa85d350c"),
       33);
 
   // [Chain m/0'/1']
-  hdnode_private_ckd_prime(&node, 1);
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x13dab143);
+  r = hdnode_private_ckd_prime(&node, 1);
+  ck_assert_int_eq(r, 1);
   ck_assert_mem_eq(
       node.chain_code,
       fromhex(
@@ -2727,11 +2889,14 @@ START_TEST(test_bip32_ed25519_vector_1) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "011932a5270f335bed617d5b935c80aedb1a35bd9fc1e31acafd5372c30f5c1187"),
+          "001932a5270f335bed617d5b935c80aedb1a35bd9fc1e31acafd5372c30f5c1187"),
       33);
 
   // [Chain m/0'/1'/2']
-  hdnode_private_ckd_prime(&node, 2);
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0xebe4cb29);
+  r = hdnode_private_ckd_prime(&node, 2);
+  ck_assert_int_eq(r, 1);
   ck_assert_mem_eq(
       node.chain_code,
       fromhex(
@@ -2746,11 +2911,14 @@ START_TEST(test_bip32_ed25519_vector_1) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "01ae98736566d30ed0e9d2f4486a64bc95740d89c7db33f52121f8ea8f76ff0fc1"),
+          "00ae98736566d30ed0e9d2f4486a64bc95740d89c7db33f52121f8ea8f76ff0fc1"),
       33);
 
   // [Chain m/0'/1'/2'/2']
-  hdnode_private_ckd_prime(&node, 2);
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x316ec1c6);
+  r = hdnode_private_ckd_prime(&node, 2);
+  ck_assert_int_eq(r, 1);
   ck_assert_mem_eq(
       node.chain_code,
       fromhex(
@@ -2765,11 +2933,14 @@ START_TEST(test_bip32_ed25519_vector_1) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "018abae2d66361c879b900d204ad2cc4984fa2aa344dd7ddc46007329ac76c429c"),
+          "008abae2d66361c879b900d204ad2cc4984fa2aa344dd7ddc46007329ac76c429c"),
       33);
 
   // [Chain m/0'/1'/2'/2'/1000000000']
-  hdnode_private_ckd_prime(&node, 1000000000);
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0xd6322ccd);
+  r = hdnode_private_ckd_prime(&node, 1000000000);
+  ck_assert_int_eq(r, 1);
   ck_assert_mem_eq(
       node.chain_code,
       fromhex(
@@ -2784,14 +2955,15 @@ START_TEST(test_bip32_ed25519_vector_1) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "013c24da049451555d51a7014a37337aa4e12d41e485abccfa46b47dfb2af54b7a"),
+          "003c24da049451555d51a7014a37337aa4e12d41e485abccfa46b47dfb2af54b7a"),
       33);
 }
 END_TEST
 
-// test vector 2 from https://en.bitcoin.it/wiki/BIP_0032_TestVectors
+// https://github.com/satoshilabs/slips/blob/master/slip-0010.md#test-vector-2-for-ed25519
 START_TEST(test_bip32_ed25519_vector_2) {
   HDNode node;
+  uint32_t fingerprint;
   int r;
 
   // init m
@@ -2816,10 +2988,12 @@ START_TEST(test_bip32_ed25519_vector_2) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "018fe9693f8fa62a4305a140b9764c5ee01e455963744fe18204b4fb948249308a"),
+          "008fe9693f8fa62a4305a140b9764c5ee01e455963744fe18204b4fb948249308a"),
       33);
 
   // [Chain m/0']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x31981b50);
   r = hdnode_private_ckd_prime(&node, 0);
   ck_assert_int_eq(r, 1);
   ck_assert_mem_eq(
@@ -2836,10 +3010,12 @@ START_TEST(test_bip32_ed25519_vector_2) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "0186fab68dcb57aa196c77c5f264f215a112c22a912c10d123b0d03c3c28ef1037"),
+          "0086fab68dcb57aa196c77c5f264f215a112c22a912c10d123b0d03c3c28ef1037"),
       33);
 
   // [Chain m/0'/2147483647']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x1e9411b1);
   r = hdnode_private_ckd_prime(&node, 2147483647);
   ck_assert_int_eq(r, 1);
   ck_assert_mem_eq(
@@ -2856,10 +3032,12 @@ START_TEST(test_bip32_ed25519_vector_2) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "015ba3b9ac6e90e83effcd25ac4e58a1365a9e35a3d3ae5eb07b9e4d90bcf7506d"),
+          "005ba3b9ac6e90e83effcd25ac4e58a1365a9e35a3d3ae5eb07b9e4d90bcf7506d"),
       33);
 
   // [Chain m/0'/2147483647'/1']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0xfcadf38c);
   r = hdnode_private_ckd_prime(&node, 1);
   ck_assert_int_eq(r, 1);
   ck_assert_mem_eq(
@@ -2876,10 +3054,12 @@ START_TEST(test_bip32_ed25519_vector_2) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "012e66aa57069c86cc18249aecf5cb5a9cebbfd6fadeab056254763874a9352b45"),
+          "002e66aa57069c86cc18249aecf5cb5a9cebbfd6fadeab056254763874a9352b45"),
       33);
 
   // [Chain m/0'/2147483647'/1'/2147483646']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0xaca70953);
   r = hdnode_private_ckd_prime(&node, 2147483646);
   ck_assert_int_eq(r, 1);
   ck_assert_mem_eq(
@@ -2896,10 +3076,12 @@ START_TEST(test_bip32_ed25519_vector_2) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "01e33c0f7d81d843c572275f287498e8d408654fdf0d1e065b84e2e6f157aab09b"),
+          "00e33c0f7d81d843c572275f287498e8d408654fdf0d1e065b84e2e6f157aab09b"),
       33);
 
   // [Chain m/0'/2147483647'/1'/2147483646'/2']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x422c654b);
   r = hdnode_private_ckd_prime(&node, 2);
   ck_assert_int_eq(r, 1);
   ck_assert_mem_eq(
@@ -2916,8 +3098,353 @@ START_TEST(test_bip32_ed25519_vector_2) {
   ck_assert_mem_eq(
       node.public_key,
       fromhex(
-          "0147150c75db263559a70d5778bf36abbab30fb061ad69f69ece61a72b0cfa4fc0"),
+          "0047150c75db263559a70d5778bf36abbab30fb061ad69f69ece61a72b0cfa4fc0"),
       33);
+}
+END_TEST
+
+// https://github.com/satoshilabs/slips/blob/master/slip-0010.md#test-vector-1-for-curve25519
+START_TEST(test_bip32_curve25519_vector_1) {
+  HDNode node;
+  uint32_t fingerprint;
+  int r;
+
+  // init m
+  hdnode_from_seed(fromhex("000102030405060708090a0b0c0d0e0f"), 16,
+                   CURVE25519_NAME, &node);
+
+  // [Chain m]
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "77997ca3588a1a34f3589279ea2962247abfe5277d52770a44c706378c710768"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "d70a59c2e68b836cc4bbe8bcae425169b9e2384f3905091e3d60b890e90cd92c"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "005c7289dc9f7f3ea1c8c2de7323b9fb0781f69c9ecd6de4f095ac89a02dc80577"),
+      33);
+
+  // [Chain m/0']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x6f5a9c0d);
+  r = hdnode_private_ckd_prime(&node, 0);
+  ck_assert_int_eq(r, 1);
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "349a3973aad771c628bf1f1b4d5e071f18eff2e492e4aa7972a7e43895d6597f"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "cd7630d7513cbe80515f7317cdb9a47ad4a56b63c3f1dc29583ab8d4cc25a9b2"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "00cb8be6b256ce509008b43ae0dccd69960ad4f7ff2e2868c1fbc9e19ec3ad544b"),
+      33);
+
+  // [Chain m/0'/1']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0xfde474d7);
+  r = hdnode_private_ckd_prime(&node, 1);
+  ck_assert_int_eq(r, 1);
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "2ee5ba14faf2fe9d7ab532451c2be3a0a5375c5e8c44fb31d9ad7edc25cda000"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "a95f97cfc1a61dd833b882c89d36a78a030ea6b2fbe3ae2a70e4f1fc9008d6b1"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "00e9506455dce2526df42e5e4eb5585eaef712e5f9c6a28bf9fb175d96595ea872"),
+      33);
+
+  // [Chain m/0'/1'/2']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x6569dde7);
+  r = hdnode_private_ckd_prime(&node, 2);
+  ck_assert_int_eq(r, 1);
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "e1897d5a96459ce2a3d294cb2a6a59050ee61255818c50e03ac4263ef17af084"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "3d6cce04a9175929da907a90b02176077b9ae050dcef9b959fed978bb2200cdc"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "0018f008fcbc6d1cd8b4fe7a9eba00f6570a9da02a9b0005028cb2731b12ee4118"),
+      33);
+
+  // [Chain m/0'/1'/2'/2']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x1b7cce71);
+  r = hdnode_private_ckd_prime(&node, 2);
+  ck_assert_int_eq(r, 1);
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "1cccc84e2737cfe81b51fbe4c97bbdb000f6a76eddffb9ed03108fbff3ff7e4f"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "7ae7437efe0a3018999e6f00d72e810ebc50578dbf6728bfa1c7fe73501081a7"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "00512e288a8ef4d869620dc4b06bb06ad2524b350dee5a39fcfeb708dbac65c25c"),
+      33);
+
+  // [Chain m/0'/1'/2'/2'/1000000000']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0xde5dcb65);
+  r = hdnode_private_ckd_prime(&node, 1000000000);
+  ck_assert_int_eq(r, 1);
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "8ccf15d55b1dda246b0c1bf3e979a471a82524c1bd0c1eaecccf00dde72168bb"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "7a59954d387abde3bc703f531f67d659ec2b8a12597ae82824547d7e27991e26"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "00a077fcf5af53d210257d44a86eb2031233ac7237da220434ac01a0bebccc1919"),
+      33);
+}
+END_TEST
+
+// https://github.com/satoshilabs/slips/blob/master/slip-0010.md#test-vector-2-for-curve25519
+START_TEST(test_bip32_curve25519_vector_2) {
+  HDNode node;
+  uint32_t fingerprint;
+  int r;
+
+  // init m
+  hdnode_from_seed(
+      fromhex(
+          "fffcf9f6f3f0edeae7e4e1dedbd8d5d2cfccc9c6c3c0bdbab7b4b1aeaba8a5a29f9c"
+          "999693908d8a8784817e7b7875726f6c696663605d5a5754514e4b484542"),
+      64, CURVE25519_NAME, &node);
+
+  // [Chain m]
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "b62c0c81a80a0ee16b977abb3677eb47549d0eef090f7a6c2b2010e739875e34"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "088491f5b4dfafbe956de471f3db10e02d784bc76050ee3b7c3f11b9706d3730"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "0060cc3b40567729af08757e1efe62536dc864a57ec582f98b96f484201a260c7a"),
+      33);
+
+  // [Chain m/0']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x75edaf13);
+  r = hdnode_private_ckd_prime(&node, 0);
+  ck_assert_int_eq(r, 1);
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "341f386e571229e8adc52b82e824532817a31a35ba49ae334424e7228d020eed"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "8e73218a1ba5c7b95e94b6e7cf7b37fb6240fb3b2ecd801402a4439da7067ee2"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "007992b3f270ef15f266785fffb73246ad7f40d1fe8679b737fed0970d92cc5f39"),
+      33);
+
+  // [Chain m/0'/2147483647']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x5b26da66);
+  r = hdnode_private_ckd_prime(&node, 2147483647);
+  ck_assert_int_eq(r, 1);
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "942cbec088b4ae92e8db9336025e9185fec0985a3da89d7a408bc2a4e18a8134"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "29262b215c961bae20274588b33955c36f265c1f626df9feebb51034ce63c19d"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "002372feac417c38b833e1aba75f2420278122d698605b995cafc2fed7bb453d41"),
+      33);
+
+  // [Chain m/0'/2147483647'/1']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0xf701c832);
+  r = hdnode_private_ckd_prime(&node, 1);
+  ck_assert_int_eq(r, 1);
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "fe02397ae2ca71efe455f470fb23928baf026360a9e9090e21958f6fba9efc30"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "a4d2474bd98c5e9ff416f536697b89949627d6d2c384b81a86d29f1136f4c2d1"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "00eca4fd0458d3f729b6218eda871b350fa8870a744caf6d30cd84dad2b9dd9c2d"),
+      33);
+
+  // [Chain m/0'/2147483647'/1'/2147483646']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x6063347b);
+  r = hdnode_private_ckd_prime(&node, 2147483646);
+  ck_assert_int_eq(r, 1);
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "b3b49d550e732ee629f4aeb4bf7213c3ae0f239fd10add513253cddbb8efb868"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "d3500d9b30529c51d92497eded1d68d29f60c630c45c61a481c185e574c6e5cf"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "00edaa3d381a2b02f40a80d69b2ce7ba7c3c4a9421744808857cd48c50d29b5868"),
+      33);
+
+  // [Chain m/0'/2147483647'/1'/2147483646'/2']
+  fingerprint = hdnode_fingerprint(&node);
+  ck_assert_uint_eq(fingerprint, 0x86bf4fed);
+  r = hdnode_private_ckd_prime(&node, 2);
+  ck_assert_int_eq(r, 1);
+  ck_assert_mem_eq(
+      node.chain_code,
+      fromhex(
+          "f6ded904046e9758b9388dbf95ea5db837ab98b03b00e4db7009a8e3ac077685"),
+      32);
+  ck_assert_mem_eq(
+      node.private_key,
+      fromhex(
+          "e20fecd59312b63b37eee27714465aae1caa1c87840abd0d685ea88b3d598fdf"),
+      32);
+  ck_assert_int_eq(hdnode_fill_public_key(&node), 0);
+  ck_assert_mem_eq(
+      node.public_key,
+      fromhex(
+          "00aa705de68066e9534a238af35ea77c48016462a8aff358d22eaa6c7d5b034354"),
+      33);
+}
+END_TEST
+
+START_TEST(test_curve25519_scalarmult_low_order_points) {
+  static const char *points[] = {
+      // Vectors from
+      // https://www.ietf.org/archive/id/draft-irtf-cfrg-cpace-21.html#name-test-vectors-for-g_x25519sc
+      // Vectors ending in `_256` have the last bit set to 1, this bit should
+      // be ignored according to section 5 of RFC 7748.
+
+      // u0: identity, same u-coordinate as 4 * curve25519 generator and 2 *
+      // twist generator
+      "0000000000000000000000000000000000000000000000000000000000000000",
+      // u1: 2 * curve25519 generator, same u-coordinate as 6 * generator
+      "0100000000000000000000000000000000000000000000000000000000000000",
+      // u2: 1 * twist generator, same u-coordinate as 3 * twist generator
+      "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      // u3: 1 * curve25519 generator, same u-coordinate as 7 * generator
+      "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+      // u4: 3 * curve25519 generator, same u-coordinate as 5 * generator
+      "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+      // u5: u0 with p added to the u-coordinate, non-canonical encoding
+      "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      // u7: u1 with p added to the u-coordinate, non-canonical encoding
+      "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      // u0_256: u0 with bit 255 set, non-canonical encoding
+      "0000000000000000000000000000000000000000000000000000000000000080",
+      // u1_256: u1 with bit 255 set, non-canonical encoding
+      "0100000000000000000000000000000000000000000000000000000000000080",
+      // u2_256: u2 with bit 255 set, non-canonical encoding
+      "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      // u3_256: u3 with bit 255 set, non-canonical encoding
+      "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b880",
+      // u4_256: u4 with bit 255 set, non-canonical encoding
+      "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f11d7",
+      // u5_256: u5 with bit 255 set, non-canonical encoding
+      "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      // u7_256: u7 with bit 255 set, non-canonical encoding
+      "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  };
+
+  static const char *secrets[] = {
+      "0000000000000000000000000000000000000000000000000000000000000000",
+      "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  };
+
+  static const uint8_t zero[32] = {0};
+
+  for (size_t i = 0; i < sizeof(points) / sizeof(*points); i++) {
+    curve25519_key basepoint = {0};
+    memcpy(basepoint, fromhex(points[i]), 32);
+
+    for (size_t j = 0; j < sizeof(secrets) / sizeof(*secrets); j++) {
+      curve25519_key secret = {0};
+      curve25519_key result = {0};
+
+      memcpy(secret, fromhex(secrets[j]), 32);
+      curve25519_scalarmult(result, secret, basepoint);
+      ck_assert_mem_eq(result, zero, sizeof(zero));
+    }
+  }
 }
 END_TEST
 
@@ -3534,8 +4061,8 @@ static void test_ecdsa_get_public_key33_helper(int (*ecdsa_get_public_key33_fn)(
       33);
 }
 
-START_TEST(test_ecdsa_get_public_key33) {
-  test_ecdsa_get_public_key33_helper(ecdsa_get_public_key33);
+START_TEST(test_tc_ecdsa_get_public_key33) {
+  test_ecdsa_get_public_key33_helper(tc_ecdsa_get_public_key33);
 }
 END_TEST
 
@@ -3566,8 +4093,8 @@ static void test_ecdsa_get_public_key65_helper(int (*ecdsa_get_public_key65_fn)(
       65);
 }
 
-START_TEST(test_ecdsa_get_public_key65) {
-  test_ecdsa_get_public_key65_helper(ecdsa_get_public_key65);
+START_TEST(test_tc_ecdsa_get_public_key65) {
+  test_ecdsa_get_public_key65_helper(tc_ecdsa_get_public_key65);
 }
 END_TEST
 
@@ -3774,8 +4301,8 @@ static void test_ecdsa_recover_pub_from_sig_helper(int (
   ck_assert_int_eq(res, 1);
 }
 
-START_TEST(test_ecdsa_recover_pub_from_sig) {
-  test_ecdsa_recover_pub_from_sig_helper(ecdsa_recover_pub_from_sig);
+START_TEST(test_tc_ecdsa_recover_pub_from_sig) {
+  test_ecdsa_recover_pub_from_sig_helper(tc_ecdsa_recover_pub_from_sig);
 }
 END_TEST
 
@@ -3814,8 +4341,8 @@ static void test_ecdsa_verify_digest_helper(int (*ecdsa_verify_digest_fn)(
   ck_assert_int_eq(res, 0);
 }
 
-START_TEST(test_ecdsa_verify_digest) {
-  test_ecdsa_verify_digest_helper(ecdsa_verify_digest);
+START_TEST(test_tc_ecdsa_verify_digest) {
+  test_ecdsa_verify_digest_helper(tc_ecdsa_verify_digest);
 }
 END_TEST
 
@@ -3910,13 +4437,76 @@ static void test_ecdsa_sign_digest_deterministic_helper(
   }
 }
 
-START_TEST(test_ecdsa_sign_digest_deterministic) {
-  test_ecdsa_sign_digest_deterministic_helper(ecdsa_sign_digest);
+START_TEST(test_tc_ecdsa_sign_digest_deterministic) {
+  test_ecdsa_sign_digest_deterministic_helper(tc_ecdsa_sign_digest);
 }
 END_TEST
 
 START_TEST(test_zkp_ecdsa_sign_digest_deterministic) {
   test_ecdsa_sign_digest_deterministic_helper(zkp_ecdsa_sign_digest);
+}
+END_TEST
+
+START_TEST(test_ecdsa_masking) {
+  static struct {
+    const char *priv_key;
+    const char *masking_key;
+    const char *digest;
+  } tests[] = {
+      {"e3d70248ea2fc771fc8d5e62d76b9cfd5402c96990333549eaadce1ae9f737eb",
+       "5cfbdc7d1e0ec18cc9b57bbb18f0a57dc929ec3c4dfac9073c581705015f6a8a",
+       "312155017c70a204106e034520e0cdf17b3e54516e2ece38e38e38e38e38e38e"},
+      {"40666188895430715552a7e4c6b53851f37a93030fb94e043850921242db78e8",
+       "75aa2ac9fd7e5a19402973e60e64382cdc29a09ebf6cb37e92f23be5b9251aee",
+       "1edc8d307254296264aebfc3dc76cd8b668373a072fd64665b50000e9fcce522"},
+  };
+
+  const ecdsa_curve *curve = &nist256p1;
+  int res = 0;
+  uint8_t priv_key[ECDSA_PRIVATE_KEY_SIZE] = {0};
+  uint8_t masking_key[ECDSA_PRIVATE_KEY_SIZE] = {0};
+  uint8_t digest[SHA256_DIGEST_LENGTH] = {0};
+  uint8_t masked_digest[SHA256_DIGEST_LENGTH] = {0};
+  uint8_t masked_priv_key[ECDSA_PRIVATE_KEY_SIZE] = {0};
+  uint8_t pub_key[ECDSA_PUBLIC_KEY_SIZE] = {0};
+  uint8_t masked_pub_key[ECDSA_PUBLIC_KEY_SIZE] = {0};
+  uint8_t unmasked_pub_key[ECDSA_PUBLIC_KEY_SIZE] = {0};
+  uint8_t sig[ECDSA_RAW_SIGNATURE_SIZE] = {0};
+
+  for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {
+    memcpy(priv_key, fromhex(tests[i].priv_key), sizeof(priv_key));
+    memcpy(masking_key, fromhex(tests[i].masking_key), sizeof(masking_key));
+    memcpy(digest, fromhex(tests[i].digest), sizeof(digest));
+
+    // Get public key.
+    res = ecdsa_get_public_key65(curve, priv_key, pub_key);
+    ck_assert_int_eq(res, 0);
+
+    // Get masked private key.
+    res = ecdsa_mask_scalar(curve, masking_key, priv_key, masked_priv_key);
+    ck_assert_int_eq(res, 0);
+
+    // Test unmasking the masked public key.
+    res = ecdsa_get_public_key65(curve, masked_priv_key, masked_pub_key);
+    ck_assert_int_eq(res, 0);
+    res = ecdsa_unmask_public_key(curve, masking_key, masked_pub_key,
+                                  unmasked_pub_key);
+    ck_assert_int_eq(res, 0);
+    ck_assert_mem_eq(pub_key, unmasked_pub_key, sizeof(pub_key));
+
+    // Sign using masked private key.
+    res = ecdsa_mask_scalar(curve, masking_key, digest, masked_digest);
+    ck_assert_int_eq(res, 0);
+    res = ecdsa_sign_digest(curve, masked_priv_key, masked_digest, sig, NULL,
+                            NULL);
+    ck_assert_int_eq(res, 0);
+    res = ecdsa_unmask_scalar(curve, masking_key, &sig[32], &sig[32]);
+    ck_assert_int_eq(res, 0);
+
+    // Verify signature using unmasked public key.
+    res = ecdsa_verify_digest(curve, pub_key, sig, digest);
+    ck_assert_int_eq(res, 0);
+  }
 }
 END_TEST
 
@@ -3927,6 +4517,7 @@ START_TEST(test_aes) {
   aes_decrypt_ctx ctxd;
   uint8_t ibuf[16], obuf[16], iv[16], cbuf[16];
   const char **ivp, **plainp, **cipherp;
+  int res = 0;
 
   // ECB
   static const char *ecb_vector[] = {
@@ -3946,20 +4537,24 @@ START_TEST(test_aes) {
   cipherp = ecb_vector + 1;
   while (*plainp && *cipherp) {
     // encrypt
-    aes_encrypt_key256(
+    res = aes_encrypt_key256(
         fromhex(
             "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
         &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     memcpy(ibuf, fromhex(*plainp), 16);
-    aes_ecb_encrypt(ibuf, obuf, 16, &ctxe);
+    res = aes_ecb_encrypt(ibuf, obuf, 16, &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     ck_assert_mem_eq(obuf, fromhex(*cipherp), 16);
     // decrypt
-    aes_decrypt_key256(
+    res = aes_decrypt_key256(
         fromhex(
             "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
         &ctxd);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     memcpy(ibuf, fromhex(*cipherp), 16);
-    aes_ecb_decrypt(ibuf, obuf, 16, &ctxd);
+    res = aes_ecb_decrypt(ibuf, obuf, 16, &ctxd);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     ck_assert_mem_eq(obuf, fromhex(*plainp), 16);
     plainp += 2;
     cipherp += 2;
@@ -3989,22 +4584,26 @@ START_TEST(test_aes) {
   cipherp = cbc_vector + 2;
   while (*plainp && *cipherp) {
     // encrypt
-    aes_encrypt_key256(
+    res = aes_encrypt_key256(
         fromhex(
             "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
         &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     memcpy(iv, fromhex(*ivp), 16);
     memcpy(ibuf, fromhex(*plainp), 16);
-    aes_cbc_encrypt(ibuf, obuf, 16, iv, &ctxe);
+    res = aes_cbc_encrypt(ibuf, obuf, 16, iv, &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     ck_assert_mem_eq(obuf, fromhex(*cipherp), 16);
     // decrypt
-    aes_decrypt_key256(
+    res = aes_decrypt_key256(
         fromhex(
             "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
         &ctxd);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     memcpy(iv, fromhex(*ivp), 16);
     memcpy(ibuf, fromhex(*cipherp), 16);
-    aes_cbc_decrypt(ibuf, obuf, 16, iv, &ctxd);
+    res = aes_cbc_decrypt(ibuf, obuf, 16, iv, &ctxd);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     ck_assert_mem_eq(obuf, fromhex(*plainp), 16);
     ivp += 3;
     plainp += 3;
@@ -4034,22 +4633,26 @@ START_TEST(test_aes) {
   cipherp = cfb_vector + 2;
   while (*plainp && *cipherp) {
     // encrypt
-    aes_encrypt_key256(
+    res = aes_encrypt_key256(
         fromhex(
             "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
         &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     memcpy(iv, fromhex(*ivp), 16);
     memcpy(ibuf, fromhex(*plainp), 16);
-    aes_cfb_encrypt(ibuf, obuf, 16, iv, &ctxe);
+    res = aes_cfb_encrypt(ibuf, obuf, 16, iv, &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     ck_assert_mem_eq(obuf, fromhex(*cipherp), 16);
     // decrypt (uses encryption)
-    aes_encrypt_key256(
+    res = aes_encrypt_key256(
         fromhex(
             "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
         &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     memcpy(iv, fromhex(*ivp), 16);
     memcpy(ibuf, fromhex(*cipherp), 16);
-    aes_cfb_decrypt(ibuf, obuf, 16, iv, &ctxe);
+    res = aes_cfb_decrypt(ibuf, obuf, 16, iv, &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     ck_assert_mem_eq(obuf, fromhex(*plainp), 16);
     ivp += 3;
     plainp += 3;
@@ -4079,22 +4682,26 @@ START_TEST(test_aes) {
   cipherp = ofb_vector + 2;
   while (*plainp && *cipherp) {
     // encrypt
-    aes_encrypt_key256(
+    res = aes_encrypt_key256(
         fromhex(
             "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
         &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     memcpy(iv, fromhex(*ivp), 16);
     memcpy(ibuf, fromhex(*plainp), 16);
-    aes_ofb_encrypt(ibuf, obuf, 16, iv, &ctxe);
+    res = aes_ofb_encrypt(ibuf, obuf, 16, iv, &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     ck_assert_mem_eq(obuf, fromhex(*cipherp), 16);
     // decrypt (uses encryption)
-    aes_encrypt_key256(
+    res = aes_encrypt_key256(
         fromhex(
             "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
         &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     memcpy(iv, fromhex(*ivp), 16);
     memcpy(ibuf, fromhex(*cipherp), 16);
-    aes_ofb_decrypt(ibuf, obuf, 16, iv, &ctxe);
+    res = aes_ofb_decrypt(ibuf, obuf, 16, iv, &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     ck_assert_mem_eq(obuf, fromhex(*plainp), 16);
     ivp += 3;
     plainp += 3;
@@ -4119,13 +4726,15 @@ START_TEST(test_aes) {
   plainp = ctr_vector;
   cipherp = ctr_vector + 1;
   memcpy(cbuf, fromhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), 16);
-  aes_encrypt_key256(
+  res = aes_encrypt_key256(
       fromhex(
           "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
       &ctxe);
+  ck_assert_int_eq(res, EXIT_SUCCESS);
   while (*plainp && *cipherp) {
     memcpy(ibuf, fromhex(*plainp), 16);
-    aes_ctr_encrypt(ibuf, obuf, 16, cbuf, aes_ctr_cbuf_inc, &ctxe);
+    res = aes_ctr_encrypt(ibuf, obuf, 16, cbuf, aes_ctr_cbuf_inc, &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     ck_assert_mem_eq(obuf, fromhex(*cipherp), 16);
     plainp += 2;
     cipherp += 2;
@@ -4134,16 +4743,776 @@ START_TEST(test_aes) {
   plainp = ctr_vector;
   cipherp = ctr_vector + 1;
   memcpy(cbuf, fromhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), 16);
-  aes_encrypt_key256(
+  res = aes_encrypt_key256(
       fromhex(
           "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
       &ctxe);
+  ck_assert_int_eq(res, EXIT_SUCCESS);
   while (*plainp && *cipherp) {
     memcpy(ibuf, fromhex(*cipherp), 16);
-    aes_ctr_decrypt(ibuf, obuf, 16, cbuf, aes_ctr_cbuf_inc, &ctxe);
+    res = aes_ctr_decrypt(ibuf, obuf, 16, cbuf, aes_ctr_cbuf_inc, &ctxe);
+    ck_assert_int_eq(res, EXIT_SUCCESS);
     ck_assert_mem_eq(obuf, fromhex(*plainp), 16);
     plainp += 2;
     cipherp += 2;
+  }
+}
+END_TEST
+
+// the AES mode functions take a signed length parameter,
+// negative values have to be rejected
+START_TEST(test_aes_negative_length) {
+  aes_encrypt_ctx ctxe;
+  aes_decrypt_ctx ctxd;
+  uint8_t ibuf[16] = {0};
+  uint8_t obuf[16] = {0};
+  uint8_t iv[16] = {0};
+  uint8_t cbuf[16] = {0};
+
+  // -16 is a negative multiple of AES_BLOCK_SIZE
+  static const int lengths[] = {-1, -16, INT_MIN};
+
+  const uint8_t *key = fromhex(
+      "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
+  ck_assert_int_eq(aes_encrypt_key256(key, &ctxe), EXIT_SUCCESS);
+  ck_assert_int_eq(aes_decrypt_key256(key, &ctxd), EXIT_SUCCESS);
+
+  for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+    int len = lengths[i];
+
+    ck_assert_int_eq(aes_ecb_encrypt(ibuf, obuf, len, &ctxe), EXIT_FAILURE);
+    ck_assert_int_eq(aes_ecb_decrypt(ibuf, obuf, len, &ctxd), EXIT_FAILURE);
+    ck_assert_int_eq(aes_cbc_encrypt(ibuf, obuf, len, iv, &ctxe), EXIT_FAILURE);
+    ck_assert_int_eq(aes_cbc_decrypt(ibuf, obuf, len, iv, &ctxd), EXIT_FAILURE);
+    ck_assert_int_eq(aes_cfb_encrypt(ibuf, obuf, len, iv, &ctxe), EXIT_FAILURE);
+    ck_assert_int_eq(aes_cfb_decrypt(ibuf, obuf, len, iv, &ctxe), EXIT_FAILURE);
+    ck_assert_int_eq(aes_ofb_encrypt(ibuf, obuf, len, iv, &ctxe), EXIT_FAILURE);
+    ck_assert_int_eq(aes_ofb_decrypt(ibuf, obuf, len, iv, &ctxe), EXIT_FAILURE);
+    ck_assert_int_eq(
+        aes_ctr_encrypt(ibuf, obuf, len, cbuf, aes_ctr_cbuf_inc, &ctxe),
+        EXIT_FAILURE);
+    ck_assert_int_eq(
+        aes_ctr_decrypt(ibuf, obuf, len, cbuf, aes_ctr_cbuf_inc, &ctxe),
+        EXIT_FAILURE);
+  }
+}
+END_TEST
+
+static void test_ecdh_multiply_helper(
+    int (*ecdh_multiply_fn)(const ecdsa_curve *curve, const uint8_t *priv_key,
+                            const uint8_t *pub_key, uint8_t *session_key)) {
+  static struct {
+    const char *priv_key;
+    const char *pub_key;
+    int res;
+    const char *session_key;
+  } tests[] = {
+      // Compressed public key
+      {"1618cc490a4a5b38d9f877759a2c312026fe9f459edb9ba49e91b6de4a237cad",
+       "0322c16706cd0d80dbb4e314799ba1323420e7ffa859a0cf0c82a444192bb6c997", 0,
+       "047b27ebb15e8197c9a560afc1bd45e2a78b864829fc1257333a1a2d7d30d79eed17889"
+       "8ad4960f756cf155cf46d22f2e3b21df10ee5bad560c467ae0d79427a70"},
+      // Uncompressed public key
+      {"55b57f9ffc79d206eaa2b25dd5fe5a0be2d9d880ddfa777a3a0f9c0b2d3a191e",
+       "04816c5bb10c97b96a0b02382b8f8c1a8876218af04396976dace353a139752c6baef57"
+       "449121650cefca54cf9ac4e304890ada667512b5d98171b54a5a8347b09",
+       0,
+       "049b3ab299d119eb89b632ff63ed0b3790508a0020fd729bbc35f39d221101ac5edc3be"
+       "e252886ea8f68c835ed410b715d41e967d0bd10a01a4b01eaa2320a7f4d"},
+      // Invalid compressed public key
+      {"d2ffd4daa78a7fb253edb315e27f5841df00a581ab2c3330ffded22be98b7c96",
+       "026a575a9f3d4e945366a78e7961b312018451df8485ee1210767a0575225c2764", 1,
+       ""},
+      // Invalid uncompressed public key
+      {"7da05844e870b1674c14a9a80b45ef36d221680707b727a7b6c70b2a25e99717",
+       "71ebf221ab355d070a570525e4c4bff94b27ca97e67fcdfb993f6546e7e1ead0ea09ed1"
+       "f7e55282f2787c7fc54cc5815660641cd95148a4b56f15818a04c7f72",
+       1, ""},
+      // Invalid compressed public key - the point at infinity
+      {"6753537e70935a9c85b0bad5b2aa54fb565b50bcf086acc7836a94318bc442d4",
+       "000000000000000000000000000000000000000000000000000000000000000000", 1,
+       ""},
+      // Invalid uncompressed public key - the point at infinity
+      {"6753537e70935a9c85b0bad5b2aa54fb565b50bcf086acc7836a94318bc442d4",
+       "0000000000000000000000000000000000000000000000000000000000000000000000"
+       "0"
+       "00000000000000000000000000000000000000000000000000000000000",
+       1, ""},
+      // Invalid private key - the group order
+      {"fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+       "02e38ad3515c21358659ef113864b26e6caaa6bb780ce02daaf1c13f4fe24bb632", 2,
+       ""},
+      // Invalid private key - zero
+      {"0000000000000000000000000000000000000000000000000000000000000000",
+       "038325242a489e883afdc86da5a714e4ffc86530e1b6660ac87ffb87c0045e486c", 2,
+       ""},
+  };
+
+  const ecdsa_curve *curve = &secp256k1;
+  uint8_t priv_key[32] = {0};
+  uint8_t pub_key[65] = {0};
+  uint8_t session_key[65] = {0};
+  uint8_t expected_session_key[65] = {0};
+  int expected_res = 0;
+  int res = 0;
+
+  for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {
+    memcpy(priv_key, fromhex(tests[i].priv_key), 32);
+    memcpy(pub_key, fromhex(tests[i].pub_key), 65);
+    expected_res = tests[i].res;
+    if (expected_res == 0) {
+      memcpy(expected_session_key, fromhex(tests[i].session_key), 65);
+    }
+
+    res = ecdh_multiply_fn(curve, priv_key, pub_key, session_key);
+    ck_assert_int_eq(expected_res, res);
+    if (expected_res == 0) {
+      ck_assert_mem_eq(expected_session_key, session_key, 65);
+    }
+  }
+}
+
+START_TEST(test_tc_ecdh_multiply) {
+  test_ecdh_multiply_helper(tc_ecdh_multiply);
+}
+END_TEST
+
+START_TEST(test_zkp_ecdh_multiply) {
+  test_ecdh_multiply_helper(zkp_ecdh_multiply);
+}
+END_TEST
+
+static void test_ecdsa_tweak_pubkey_helper(ecdsa_tweak_pubkey_result (
+    *ecdsa_tweak_pubkey_fn)(const ecdsa_curve *curve, const uint8_t *pub_key,
+                            const uint8_t *priv_tweak,
+                            uint8_t *tweaked_pub_key)) {
+  static struct {
+    const char *pub_key;
+    const char *tweak;
+    ecdsa_tweak_pubkey_result res;
+    const char *tweaked_pub_key;
+  } tests[] = {
+      {"03062c585e0bf279a06f1741a481e1fc5d6f85fe98c66ba4535b80e72b8cff459e",
+       "ca3f9fcb28ca7a6819ad4d233a26b2d4cda78dea15278b162428bbb88c36b7f9",
+       ECDSA_TWEAK_PUBKEY_SUCCESS,
+       "03375d82263d6a01f13be81210d0c20cafd4b15f1896a9e4acb8bb9c4ee2e524e2"},
+      // Zero private tweak
+      {"03a61dfafced7279cda56dd9535d639b9eb1fde842ffb5c1741efb7a5de61f1784",
+       "0000000000000000000000000000000000000000000000000000000000000000",
+       ECDSA_TWEAK_PUBKEY_SUCCESS,
+       "03a61dfafced7279cda56dd9535d639b9eb1fde842ffb5c1741efb7a5de61f1784"},
+      // Invalid public key - uncompressed format
+      {"0480622d89bb56d2752861db0f0d95ab90dbd962030655d85ab5fc8072ca43e1b0f8e1b"
+       "63f0949ab0803c471d09a279c93cd85161d35c8efc2acfd21dd4a77e8d3",
+       "5862cd69aabb8a6804656b4adea447ea89bf384875dfb3a19591ec910e29dae9",
+       ECDSA_TWEAK_PUBKEY_INVALID_PUBKEY_ERR, ""},
+      // Invalid public key - the point at infinity
+      {"0000000000000000000000000000000000000000000000000000000000000000",
+       "89406ab5f3e2be503dbbbaf4e63e0154ddedeea6793494296f42d4f88c9ae814",
+       ECDSA_TWEAK_PUBKEY_INVALID_PUBKEY_ERR, ""},
+      // Invalid public key - the point doesn't lie on the curve
+      {"025b685000eabe640bdb1fd714d6dea837d76e16a6dbd3f0c839ea18328091def9",
+       "9180a64d35e5b47b6c4eb296a0936334c0499fa27439b5d507372ee8af8c67bd",
+       ECDSA_TWEAK_PUBKEY_INVALID_PUBKEY_ERR, ""},
+      // Invalid private tweak - the group order
+      {"02b3303f7bc64cef5894f265a6f0412260359850bf5b57e6fd931791e21abcd1ff",
+       "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+       ECDSA_TWEAK_PUBKEY_INVALID_TWEAK_OR_RESULT_ERR, ""},
+      // Invalid tweaked public key - the point at infinity
+      {"023c0429e944048c61cdad02e73f3277806eaabfa92b3326f834f7a363f126a355",
+       "7b30f9ed2f8ec13ecbd77788815c53773ace8b2f6900f2b386c96e2c440bce02",
+       ECDSA_TWEAK_PUBKEY_INVALID_TWEAK_OR_RESULT_ERR, ""}};
+
+  const ecdsa_curve *curve = &secp256k1;
+  uint8_t pub_key[33] = {0};
+  uint8_t tweak[32] = {0};
+  uint8_t tweaked_pub_key[33] = {0};
+  uint8_t expected_tweaked_pub_key[33] = {0};
+  ecdsa_tweak_pubkey_result expected_res = 0;
+  ecdsa_tweak_pubkey_result res = 0;
+
+  for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {
+    memcpy(pub_key, fromhex(tests[i].pub_key), 33);
+    memcpy(tweak, fromhex(tests[i].tweak), 32);
+    expected_res = tests[i].res;
+    if (expected_res == ECDSA_TWEAK_PUBKEY_SUCCESS) {
+      memcpy(expected_tweaked_pub_key, fromhex(tests[i].tweaked_pub_key), 33);
+    }
+
+    res = ecdsa_tweak_pubkey_fn(curve, pub_key, tweak, tweaked_pub_key);
+    ck_assert_int_eq(expected_res, res);
+    if (expected_res == ECDSA_TWEAK_PUBKEY_SUCCESS) {
+      ck_assert_mem_eq(expected_tweaked_pub_key, tweaked_pub_key, 33);
+    }
+  }
+}
+
+START_TEST(test_tc_ecdsa_tweak_pubkey) {
+  test_ecdsa_tweak_pubkey_helper(tc_ecdsa_tweak_pubkey);
+}
+END_TEST
+
+START_TEST(test_zkp_ecdsa_tweak_pubkey) {
+  test_ecdsa_tweak_pubkey_helper(zkp_ecdsa_tweak_pubkey);
+}
+END_TEST
+
+// test vectors from
+// https://datatracker.ietf.org/doc/html/rfc3610
+// https://doi.org/10.6028/NIST.SP.800-38C
+START_TEST(test_aesccm) {
+  struct {
+    char *key;
+    char *nonce;
+    char *aad;
+    char *plaintext;
+    int mac_len;
+    char *ciphertext;
+  } vectors[] = {
+      {
+          // RFC 3610 Packet Vector #1
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "00000003020100A0A1A2A3A4A5",
+          "0001020304050607",
+          "08090A0B0C0D0E0F101112131415161718191A1B1C1D1E",
+          8,
+          "588C979A61C663D2F066D0C2C0F989806D5F6B61DAC38417E8D12CFDF926E0",
+      },
+      {
+          // RFC 3610 Packet Vector #2
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "00000004030201A0A1A2A3A4A5",
+          "0001020304050607",
+          "08090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F",
+          8,
+          "72C91A36E135F8CF291CA894085C87E3CC15C439C9E43A3BA091D56E10400916",
+      },
+      {
+          // RFC 3610 Packet Vector #3
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "00000005040302A0A1A2A3A4A5",
+          "0001020304050607",
+          "08090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F20",
+          8,
+          "51B1E5F44A197D1DA46B0F8E2D282AE871E838BB64DA8596574ADAA76FBD9FB0C5",
+      },
+      {
+          // RFC 3610 Packet Vector #4
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "00000006050403A0A1A2A3A4A5",
+          "000102030405060708090A0B",
+          "0C0D0E0F101112131415161718191A1B1C1D1E",
+          8,
+          "A28C6865939A9A79FAAA5C4C2A9D4A91CDAC8C96C861B9C9E61EF1",
+      },
+      {
+          // RFC 3610 Packet Vector #5
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "00000007060504A0A1A2A3A4A5",
+          "000102030405060708090A0B",
+          "0C0D0E0F101112131415161718191A1B1C1D1E1F",
+          8,
+          "DCF1FB7B5D9E23FB9D4E131253658AD86EBDCA3E51E83F077D9C2D93",
+      },
+      {
+          // RFC 3610 Packet Vector #6
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "00000008070605A0A1A2A3A4A5",
+          "000102030405060708090A0B",
+          "0C0D0E0F101112131415161718191A1B1C1D1E1F20",
+          8,
+          "6FC1B011F006568B5171A42D953D469B2570A4BD87405A0443AC91CB94",
+      },
+      {
+          // RFC 3610 Packet Vector #7
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "00000009080706A0A1A2A3A4A5",
+          "0001020304050607",
+          "08090A0B0C0D0E0F101112131415161718191A1B1C1D1E",
+          10,
+          "0135D1B2C95F41D5D1D4FEC185D166B8094E999DFED96C048C56602C97ACBB7490",
+      },
+      {
+          // RFC 3610 Packet Vector #8
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "0000000A090807A0A1A2A3A4A5",
+          "0001020304050607",
+          "08090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F",
+          10,
+          "7B75399AC0831DD2F0BBD75879A2FD8F6CAE6B6CD9B7DB24C17B4433F434963F34B"
+          "4",
+      },
+      {
+          // RFC 3610 Packet Vector #9
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "0000000B0A0908A0A1A2A3A4A5",
+          "0001020304050607",
+          "08090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F20",
+          10,
+          "82531A60CC24945A4B8279181AB5C84DF21CE7F9B73F42E197EA9C07E56B5EB17E5F"
+          "4E",
+      },
+      {
+          // RFC 3610 Packet Vector #10
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "0000000C0B0A09A0A1A2A3A4A5",
+          "000102030405060708090A0B",
+          "0C0D0E0F101112131415161718191A1B1C1D1E",
+          10,
+          "07342594157785152B074098330ABB141B947B566AA9406B4D999988DD",
+      },
+      {
+          // RFC 3610 Packet Vector #11
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "0000000D0C0B0AA0A1A2A3A4A5",
+          "000102030405060708090A0B",
+          "0C0D0E0F101112131415161718191A1B1C1D1E1F",
+          10,
+          "676BB20380B0E301E8AB79590A396DA78B834934F53AA2E9107A8B6C022C",
+      },
+      {
+          // RFC 3610 Packet Vector #12
+          "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF",
+          "0000000E0D0C0BA0A1A2A3A4A5",
+          "000102030405060708090A0B",
+          "0C0D0E0F101112131415161718191A1B1C1D1E1F20",
+          10,
+          "C0FFA0D6F05BDB67F24D43A4338D2AA4BED7B20E43CD1AA31662E7AD65D6DB",
+      },
+      {
+          // RFC 3610 Packet Vector #13
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "00412B4EA9CDBE3C9696766CFA",
+          "0BE1A88BACE018B1",
+          "08E8CF97D820EA258460E96AD9CF5289054D895CEAC47C",
+          8,
+          "4CB97F86A2A4689A877947AB8091EF5386A6FFBDD080F8E78CF7CB0CDDD7B3",
+      },
+      {
+          // RFC 3610 Packet Vector #14
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "0033568EF7B2633C9696766CFA",
+          "63018F76DC8A1BCB",
+          "9020EA6F91BDD85AFA0039BA4BAFF9BFB79C7028949CD0EC",
+          8,
+          "4CCB1E7CA981BEFAA0726C55D378061298C85C92814ABC33C52EE81D7D77C08A",
+      },
+      {
+          // RFC 3610 Packet Vector #15
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "00103FE41336713C9696766CFA",
+          "AA6CFA36CAE86B40",
+          "B916E0EACC1C00D7DCEC68EC0B3BBB1A02DE8A2D1AA346132E",
+          8,
+          "B1D23A2220DDC0AC900D9AA03C61FCF4A559A4417767089708A776796EDB723506",
+      },
+      {
+          // RFC 3610 Packet Vector #16
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "00764C63B8058E3C9696766CFA",
+          "D0D0735C531E1BECF049C244",
+          "12DAAC5630EFA5396F770CE1A66B21F7B2101C",
+          8,
+          "14D253C3967B70609B7CBB7C499160283245269A6F49975BCADEAF",
+      },
+      {
+          // RFC 3610 Packet Vector #17
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "00F8B678094E3B3C9696766CFA",
+          "77B60F011C03E1525899BCAE",
+          "E88B6A46C78D63E52EB8C546EFB5DE6F75E9CC0D",
+          8,
+          "5545FF1A085EE2EFBF52B2E04BEE1E2336C73E3F762C0C7744FE7E3C",
+      },
+      {
+          // RFC 3610 Packet Vector #18
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "00D560912D3F703C9696766CFA",
+          "CD9044D2B71FDB8120EA60C0",
+          "6435ACBAFB11A82E2F071D7CA4A5EBD93A803BA87F",
+          8,
+          "009769ECABDF48625594C59251E6035722675E04C847099E5AE0704551",
+      },
+      {
+          // RFC 3610 Packet Vector #19
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "0042FFF8F1951C3C9696766CFA",
+          "D85BC7E69F944FB8",
+          "8A19B950BCF71A018E5E6701C91787659809D67DBEDD18",
+          10,
+          "BC218DAA947427B6DB386A99AC1AEF23ADE0B52939CB6A637CF9BEC2408897C6BA",
+      },
+      {
+          // RFC 3610 Packet Vector #20
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "00920F40E56CDC3C9696766CFA",
+          "74A0EBC9069F5B37",
+          "1761433C37C5A35FC1F39F406302EB907C6163BE38C98437",
+          10,
+          "5810E6FD25874022E80361A478E3E9CF484AB04F447EFFF6F0A477CC2FC9BF54894"
+          "4",
+      },
+      {
+          // RFC 3610 Packet Vector #21
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "0027CA0C7120BC3C9696766CFA",
+          "44A3AA3AAE6475CA",
+          "A434A8E58500C6E41530538862D686EA9E81301B5AE4226BFA",
+          10,
+          "F2BEED7BC5098E83FEB5B31608F8E29C38819A89C8E776F1544D4151A4ED3A8B87B9"
+          "CE",
+      },
+      {
+          // RFC 3610 Packet Vector #22
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "005B8CCBCD9AF83C9696766CFA",
+          "EC46BB63B02520C33C49FD70",
+          "B96B49E21D621741632875DB7F6C9243D2D7C2",
+          10,
+          "31D750A09DA3ED7FDDD49A2032AABF17EC8EBF7D22C8088C666BE5C197",
+      },
+      {
+          // RFC 3610 Packet Vector #23
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "003EBE94044B9A3C9696766CFA",
+          "47A65AC78B3D594227E85E71",
+          "E2FCFBB880442C731BF95167C8FFD7895E337076",
+          10,
+          "E882F1DBD38CE3EDA7C23F04DD65071EB41342ACDF7E00DCCEC7AE52987D",
+      },
+      {
+          // RFC 3610 Packet Vector #24
+          "D7828D13B2B0BDC325A76236DF93CC6B",
+          "008D493B30AE8B3C9696766CFA",
+          "6E37A6EF546D955D34AB6059",
+          "ABF21C0B02FEB88F856DF4A37381BCE3CC128517D4",
+          10,
+          "F32905B88A641B04B9C9FFB58CC390900F3DA12AB16DCE9E82EFA16DA62059",
+      },
+      {
+          // NIST.SP.800-38C Example 1
+          "404142434445464748494a4b4c4d4e4f",
+          "10111213141516",
+          "0001020304050607",
+          "20212223",
+          4,
+          "7162015b4dac255d",
+      },
+      {
+          // NIST.SP.800-38C Example 2
+          "404142434445464748494a4b4c4d4e4f",
+          "1011121314151617",
+          "000102030405060708090a0b0c0d0e0f",
+          "202122232425262728292a2b2c2d2e2f",
+          6,
+          "d2a1f0e051ea5f62081a7792073d593d1fc64fbfaccd",
+      },
+      {
+          // NIST.SP.800-38C Example 3
+          "404142434445464748494a4b4c4d4e4f",
+          "101112131415161718191a1b",
+          "000102030405060708090a0b0c0d0e0f10111213",
+          "202122232425262728292a2b2c2d2e2f3031323334353637",
+          8,
+          "e3b201a9f5b71a7a9b1ceaeccd97e70b6176aad9a4428aa5484392fbc1b09951",
+      }};
+
+  uint8_t nonce[13] = {0};
+  uint8_t aad[20] = {0};
+  uint8_t plaintext[30] = {0};
+  uint8_t ciphertext[40] = {0};
+  for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); ++i) {
+    aes_encrypt_ctx ctx;
+    aes_encrypt_key128(fromhex(vectors[i].key), &ctx);
+    size_t nonce_len = strlen(vectors[i].nonce) / 2;
+    memcpy(nonce, fromhex(vectors[i].nonce), nonce_len);
+    size_t aad_len = strlen(vectors[i].aad) / 2;
+    memcpy(aad, fromhex(vectors[i].aad), aad_len);
+    size_t plaintext_len = strlen(vectors[i].plaintext) / 2;
+    memcpy(plaintext, fromhex(vectors[i].plaintext), plaintext_len);
+    size_t ciphertext_len = strlen(vectors[i].ciphertext) / 2;
+
+    // Test encryption.
+    AES_RETURN ret =
+        aes_ccm_encrypt(&ctx, nonce, nonce_len, aad, aad_len, plaintext,
+                        plaintext_len, vectors[i].mac_len, ciphertext);
+    ck_assert_int_eq(ret, EXIT_SUCCESS);
+    ck_assert_mem_eq(ciphertext, fromhex(vectors[i].ciphertext),
+                     ciphertext_len);
+
+    // Test decryption.
+    aes_encrypt_key128(fromhex(vectors[i].key), &ctx);
+    ret = aes_ccm_decrypt(&ctx, nonce, nonce_len, aad, aad_len, ciphertext,
+                          ciphertext_len, vectors[i].mac_len, plaintext);
+    ck_assert_int_eq(ret, EXIT_SUCCESS);
+    ck_assert_mem_eq(plaintext, fromhex(vectors[i].plaintext), plaintext_len);
+  }
+}
+END_TEST
+
+// test vectors from
+// https://csrc.nist.rip/groups/ST/toolkit/BCM/documents/proposedmodes/gcm/gcm-spec.pdf
+START_TEST(test_aesgcm) {
+  struct {
+    char *key;
+    char *iv;
+    char *aad;
+    char *plaintext;
+    char *ciphertext;
+    char *tag;
+  } vectors[] = {
+      // Test case 1
+      {
+          "00000000000000000000000000000000",
+          "000000000000000000000000",
+          "",
+          "",
+          "",
+          "58e2fccefa7e3061367f1d57a4e7455a",
+      },
+      // Test case 2
+      {
+          "00000000000000000000000000000000",
+          "000000000000000000000000",
+          "",
+          "00000000000000000000000000000000",
+          "0388dace60b6a392f328c2b971b2fe78",
+          "ab6e47d42cec13bdf53a67b21257bddf",
+      },
+      // Test case 3
+      {
+          "feffe9928665731c6d6a8f9467308308",
+          "cafebabefacedbaddecaf888",
+          "",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255",
+          "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d5"
+          "14b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091473f5985",
+          "4d5c2af327cd64a62cf35abd2ba6fab4",
+      },
+      // Test case 4
+      {
+          "feffe9928665731c6d6a8f9467308308",
+          "cafebabefacedbaddecaf888",
+          "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+          "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d5"
+          "14b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091",
+          "5bc94fbc3221a5db94fae95ae7121a47",
+      },
+      // Test case 5
+      {
+          "feffe9928665731c6d6a8f9467308308",
+          "cafebabefacedbad",
+          "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+          "61353b4c2806934a777ff51fa22a4755699b2a714fcdc6f83766e5f97b6c74237380"
+          "6900e49f24b22b097544d4896b424989b5e1ebac0f07c23f4598",
+          "3612d2e79e3b0785561be14aaca2fccb",
+      },
+      // Test case 6
+      {
+          "feffe9928665731c6d6a8f9467308308",
+          "9313225df88406e555909c5aff5269aa6a7a9538534f7da1e4c303d2a318a728c3c0"
+          "c95156809539fcf0e2429a6b525416aedbf5a0de6a57a637b39b",
+          "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+          "8ce24998625615b603a033aca13fb894be9112a5c3a211a8ba262a3cca7e2ca701e4"
+          "a9a4fba43c90ccdcb281d48c7c6fd62875d2aca417034c34aee5",
+          "619cc5aefffe0bfa462af43c1699d050",
+      },
+      // Test case 7
+      {
+          "000000000000000000000000000000000000000000000000",
+          "000000000000000000000000",
+          "",
+          "",
+          "",
+          "cd33b28ac773f74ba00ed1f312572435",
+      },
+      // Test case 8
+      {
+          "000000000000000000000000000000000000000000000000",
+          "000000000000000000000000",
+          "",
+          "00000000000000000000000000000000",
+          "98e7247c07f0fe411c267e4384b0f600",
+          "2ff58d80033927ab8ef4d4587514f0fb",
+      },
+      // Test case 9
+      {
+          "feffe9928665731c6d6a8f9467308308feffe9928665731c",
+          "cafebabefacedbaddecaf888",
+          "",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255",
+          "3980ca0b3c00e841eb06fac4872a2757859e1ceaa6efd984628593b40ca1e19c7d77"
+          "3d00c144c525ac619d18c84a3f4718e2448b2fe324d9ccda2710acade256",
+          "9924a7c8587336bfb118024db8674a14",
+      },
+      // Test case 10
+      {
+          "feffe9928665731c6d6a8f9467308308feffe9928665731c",
+          "cafebabefacedbaddecaf888",
+          "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+          "3980ca0b3c00e841eb06fac4872a2757859e1ceaa6efd984628593b40ca1e19c7d77"
+          "3d00c144c525ac619d18c84a3f4718e2448b2fe324d9ccda2710",
+          "2519498e80f1478f37ba55bd6d27618c",
+      },
+      // Test case 11
+      {
+          "feffe9928665731c6d6a8f9467308308feffe9928665731c",
+          "cafebabefacedbad",
+          "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+          "0f10f599ae14a154ed24b36e25324db8c566632ef2bbb34f8347280fc4507057fddc"
+          "29df9a471f75c66541d4d4dad1c9e93a19a58e8b473fa0f062f7",
+          "65dcc57fcf623a24094fcca40d3533f8",
+      },
+      // Test case 12
+      {
+          "feffe9928665731c6d6a8f9467308308feffe9928665731c",
+          "9313225df88406e555909c5aff5269aa6a7a9538534f7da1e4c303d2a318a728c3c0"
+          "c95156809539fcf0e2429a6b525416aedbf5a0de6a57a637b39b",
+          "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+          "d27e88681ce3243c4830165a8fdcf9ff1de9a1d8e6b447ef6ef7b79828666e4581e7"
+          "9012af34ddd9e2f037589b292db3e67c036745fa22e7e9b7373b",
+          "dcf566ff291c25bbb8568fc3d376a6d9",
+      },
+      // Test case 13
+      {
+          "0000000000000000000000000000000000000000000000000000000000000000",
+          "000000000000000000000000",
+          "",
+          "",
+          "",
+          "530f8afbc74536b9a963b4f1c4cb738b",
+      },
+      // Test case 14
+      {
+          "0000000000000000000000000000000000000000000000000000000000000000",
+          "000000000000000000000000",
+          "",
+          "00000000000000000000000000000000",
+          "cea7403d4d606b6e074ec5d3baf39d18",
+          "d0d1c8a799996bf0265b98b5d48ab919",
+      },
+      // Test case 15
+      {
+          "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
+          "cafebabefacedbaddecaf888",
+          "",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255",
+          "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb0"
+          "8e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662898015ad",
+          "b094dac5d93471bdec1a502270e3cc6c",
+      },
+      // Test case 16
+      {
+          "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
+          "cafebabefacedbaddecaf888",
+          "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+          "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb0"
+          "8e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662",
+          "76fc6ece0f4e1768cddf8853bb2d551b",
+      },
+      // Test case 17
+      {
+          "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
+          "cafebabefacedbad",
+          "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+          "c3762df1ca787d32ae47c13bf19844cbaf1ae14d0b976afac52ff7d79bba9de0feb5"
+          "82d33934a4f0954cc2363bc73f7862ac430e64abe499f47c9b1f",
+          "3a337dbf46a792c45e454913fe2ea8f2",
+      },
+      // Test case 18
+      {
+          "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
+          "9313225df88406e555909c5aff5269aa6a7a9538534f7da1e4c303d2a318a728c3c0"
+          "c95156809539fcf0e2429a6b525416aedbf5a0de6a57a637b39b",
+          "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+          "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c"
+          "0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+          "5a8def2f0c9e53f1f75d7853659e2a20eeb2b22aafde6419a058ab4f6f746bf40fc0"
+          "c3b780f244452da3ebf1c5d82cdea2418997200ef82e44ae7e3f",
+          "a44a8266ee1c8eb0c8b5d4cf5ae9f19a",
+      },
+  };
+
+  uint8_t iv[60] = {0};
+  uint8_t aad[20] = {0};
+  uint8_t msg[64] = {0};
+  uint8_t tag[16] = {0};
+  for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); ++i) {
+    size_t iv_len = strlen(vectors[i].iv) / 2;
+    memcpy(iv, fromhex(vectors[i].iv), iv_len);
+    size_t aad_len = strlen(vectors[i].aad) / 2;
+    memcpy(aad, fromhex(vectors[i].aad), aad_len);
+    size_t msg_len = strlen(vectors[i].plaintext) / 2;
+    memcpy(msg, fromhex(vectors[i].plaintext), msg_len);
+    size_t tag_len = strlen(vectors[i].tag) / 2;
+
+    // Set key.
+    gcm_ctx ctx = {0};
+    ret_type ret = gcm_init_and_key(fromhex(vectors[i].key),
+                                    strlen(vectors[i].key) / 2, &ctx);
+    ck_assert_int_eq(ret, RETURN_GOOD);
+
+    // Test encryption.
+    ret = gcm_encrypt_message(iv, iv_len, aad, aad_len, msg, msg_len, tag,
+                              tag_len, &ctx);
+    ck_assert_int_eq(ret, RETURN_GOOD);
+    ck_assert_mem_eq(msg, fromhex(vectors[i].ciphertext), msg_len);
+    ck_assert_mem_eq(tag, fromhex(vectors[i].tag), tag_len);
+
+    // Test decryption.
+    ret = gcm_decrypt_message(iv, iv_len, aad, aad_len, msg, msg_len, tag,
+                              tag_len, &ctx);
+    ck_assert_int_eq(ret, RETURN_GOOD);
+    ck_assert_mem_eq(msg, fromhex(vectors[i].plaintext), msg_len);
+
+    // Test encryption in three chunks.
+    size_t chunk1_len = msg_len / 6;
+    size_t chunk2_len = msg_len / 2;
+    size_t chunk3_len = msg_len - chunk1_len - chunk2_len;
+    ck_assert_int_eq(gcm_init_message(iv, iv_len, &ctx), RETURN_GOOD);
+    ck_assert_int_eq(gcm_auth_header(aad, aad_len, &ctx), RETURN_GOOD);
+    ck_assert_int_eq(gcm_encrypt(msg, chunk1_len, &ctx), RETURN_GOOD);
+    ret = gcm_encrypt(&msg[chunk1_len], chunk2_len, &ctx);
+    ck_assert_int_eq(ret, RETURN_GOOD);
+    ret = gcm_encrypt(&msg[chunk1_len + chunk2_len], chunk3_len, &ctx);
+    ck_assert_int_eq(ret, RETURN_GOOD);
+    ck_assert_int_eq(gcm_compute_tag(tag, tag_len, &ctx), RETURN_GOOD);
+    ck_assert_mem_eq(msg, fromhex(vectors[i].ciphertext), msg_len);
+    ck_assert_mem_eq(tag, fromhex(vectors[i].tag), tag_len);
+
+    // Test decryption in three chunks.
+    ck_assert_int_eq(gcm_init_message(iv, iv_len, &ctx), RETURN_GOOD);
+    ck_assert_int_eq(gcm_auth_header(aad, aad_len, &ctx), RETURN_GOOD);
+    ck_assert_int_eq(gcm_decrypt(msg, chunk3_len, &ctx), RETURN_GOOD);
+    ret = gcm_decrypt(&msg[chunk3_len], chunk2_len, &ctx);
+    ck_assert_int_eq(ret, RETURN_GOOD);
+    ret = gcm_decrypt(&msg[chunk3_len + chunk2_len], chunk1_len, &ctx);
+    ck_assert_int_eq(ret, RETURN_GOOD);
+    ck_assert_int_eq(gcm_compute_tag(tag, tag_len, &ctx), RETURN_GOOD);
+    ck_assert_mem_eq(msg, fromhex(vectors[i].plaintext), msg_len);
+    ck_assert_mem_eq(tag, fromhex(vectors[i].tag), tag_len);
+
+    // Clean up.
+    ck_assert_int_eq(gcm_end(&ctx), RETURN_GOOD);
   }
 }
 END_TEST
@@ -4317,6 +5686,97 @@ START_TEST(test_sha256) {
     }
     sha256_Final(&ctx, digest);
     ck_assert_mem_eq(digest, fromhex(tests[i].result), SHA256_DIGEST_LENGTH);
+  }
+}
+END_TEST
+
+#define TEST7_384 "\x8b\xc5\x00\xc7\x7c\xee\xd9\x87\x9d\xa9\x89\x10\x7c\xe0\xaa"
+#define TEST8_384 \
+  "\xa4\x1c\x49\x77\x79\xc0\x37\x5f\xf1\x0a\x7f\x4e\x08\x59\x17\x39"
+#define TEST9_384                                                    \
+  "\x68\xf5\x01\x79\x2d\xea\x97\x96\x76\x70\x22\xd9\x3d\xa7\x16\x79" \
+  "\x30\x99\x20\xfa\x10\x12\xae\xa3\x57\xb2\xb1\x33\x1d\x40\xa1\xd0" \
+  "\x3c\x41\xc2\x40\xb3\xc9\xa7\x5b\x48\x92\xf4\xc0\x72\x4b\x68\xc8" \
+  "\x75\x32\x1a\xb8\xcf\xe5\x02\x3b\xd3\x75\xbc\x0f\x94\xbd\x89\xfe" \
+  "\x04\xf2\x97\x10\x5d\x7b\x82\xff\xc0\x02\x1a\xeb\x1c\xcb\x67\x4f" \
+  "\x52\x44\xea\x34\x97\xde\x26\xa4\x19\x1c\x5f\x62\xe5\xe9\xa2\xd8" \
+  "\x08\x2f\x05\x51\xf4\xa5\x30\x68\x26\xe9\x1c\xc0\x06\xce\x1b\xf6" \
+  "\x0f\xf7\x19\xd4\x2f\xa5\x21\xc8\x71\xcd\x23\x94\xd9\x6e\xf4\x46" \
+  "\x8f\x21\x96\x6b\x41\xf2\xba\x80\xc2\x6e\x83\xa9"
+#define TEST10_384                                                   \
+  "\x39\x96\x69\xe2\x8f\x6b\x9c\x6d\xbc\xbb\x69\x12\xec\x10\xff\xcf" \
+  "\x74\x79\x03\x49\xb7\xdc\x8f\xbe\x4a\x8e\x7b\x3b\x56\x21\xdb\x0f" \
+  "\x3e\x7d\xc8\x7f\x82\x32\x64\xbb\xe4\x0d\x18\x11\xc9\xea\x20\x61" \
+  "\xe1\xc8\x4a\xd1\x0a\x23\xfa\xc1\x72\x7e\x72\x02\xfc\x3f\x50\x42" \
+  "\xe6\xbf\x58\xcb\xa8\xa2\x74\x6e\x1f\x64\xf9\xb9\xea\x35\x2c\x71" \
+  "\x15\x07\x05\x3c\xf4\xe5\x33\x9d\x52\x86\x5f\x25\xcc\x22\xb5\xe8" \
+  "\x77\x84\xa1\x2f\xc9\x61\xd6\x6c\xb6\xe8\x95\x73\x19\x9a\x2c\xe6" \
+  "\x56\x5c\xbd\xf1\x3d\xca\x40\x38\x32\xcf\xcb\x0e\x8b\x72\x11\xe8" \
+  "\x3a\xf3\x2a\x11\xac\x17\x92\x9f\xf1\xc0\x73\xa5\x1c\xc0\x27\xaa" \
+  "\xed\xef\xf8\x5a\xad\x7c\x2b\x7c\x5a\x80\x3e\x24\x04\xd9\x6d\x2a" \
+  "\x77\x35\x7b\xda\x1a\x6d\xae\xed\x17\x15\x1c\xb9\xbc\x51\x25\xa4" \
+  "\x22\xe9\x41\xde\x0c\xa0\xfc\x50\x11\xc2\x3e\xcf\xfe\xfd\xd0\x96" \
+  "\x76\x71\x1c\xf3\xdb\x0a\x34\x40\x72\x0e\x16\x15\xc1\xf2\x2f\xbc" \
+  "\x3c\x72\x1d\xe5\x21\xe1\xb9\x9b\xa1\xbd\x55\x77\x40\x86\x42\x14" \
+  "\x7e\xd0\x96"
+
+// test vectors from rfc-4634
+START_TEST(test_sha384) {
+  struct {
+    const char *test;
+    int length;
+    int repeatcount;
+    int extrabits;
+    int numberExtrabits;
+    const char *result;
+  } tests[] = {/* 1 */ {TEST1, length(TEST1), 1, 0, 0,
+                        "CB00753F45A35E8BB5A03D699AC65007272C32AB0EDED163"
+                        "1A8B605A43FF5BED8086072BA1E7CC2358BAECA134C825A7"},
+               /* 2 */
+               {TEST2_2, length(TEST2_2), 1, 0, 0,
+                "09330C33F71147E83D192FC782CD1B4753111B173B3B05D2"
+                "2FA08086E3B0F712FCC7C71A557E2DB966C3E9FA91746039"},
+               /* 3 */
+               {TEST3, length(TEST3), 1000000, 0, 0,
+                "9D0E1809716474CB086E834E310A4A1CED149E9C00F24852"
+                "7972CEC5704C2A5B07B8B3DC38ECC4EBAE97DDD87F3D8985"},
+               /* 4 */
+               {TEST4, length(TEST4), 10, 0, 0,
+                "2FC64A4F500DDB6828F6A3430B8DD72A368EB7F3A8322A70"
+                "BC84275B9C0B3AB00D27A5CC3C2D224AA6B61A0D79FB4596"},
+               /* 5 */
+               {"", 0, 0, 0x10, 5,
+                "8D17BE79E32B6718E07D8A603EB84BA0478F7FCFD1BB9399"
+                "5F7D1149E09143AC1FFCFC56820E469F3878D957A15A3FE4"},
+               /* 6 */
+               {"\xb9", 1, 1, 0, 0,
+                "BC8089A19007C0B14195F4ECC74094FEC64F01F90929282C"
+                "2FB392881578208AD466828B1C6C283D2722CF0AD1AB6938"},
+               /* 7 */
+               {TEST7_384, length(TEST7_384), 1, 0xA0, 3,
+                "D8C43B38E12E7C42A7C9B810299FD6A770BEF30920F17532"
+                "A898DE62C7A07E4293449C0B5FA70109F0783211CFC4BCE3"},
+               /* 8 */
+               {TEST8_384, length(TEST8_384), 1, 0, 0,
+                "C9A68443A005812256B8EC76B00516F0DBB74FAB26D66591"
+                "3F194B6FFB0E91EA9967566B58109CBC675CC208E4C823F7"},
+               /* 9 */
+               {TEST9_384, length(TEST9_384), 1, 0xE0, 3,
+                "5860E8DE91C21578BB4174D227898A98E0B45C4C760F0095"
+                "49495614DAEDC0775D92D11D9F8CE9B064EEAC8DAFC3A297"},
+               /* 10 */
+               {TEST10_384, length(TEST10_384), 1, 0, 0,
+                "4F440DB1E6EDD2899FA335F09515AA025EE177A79F4B4AAF"
+                "38E42B5C4DE660F5DE8FB2A5B2FBD2A3CBFFD20CFF1288C0"}};
+
+  for (int i = 0; i < 10; i++) {
+    uint8_t digest[SHA384_DIGEST_LENGTH];
+    /* extra bits are not supported */
+    if (tests[i].numberExtrabits) continue;
+    /* repeat count not supported */
+    if (tests[i].repeatcount != 1) continue;
+    sha384_Raw((const uint8_t *)tests[i].test, tests[i].length, digest);
+    ck_assert_mem_eq(digest, fromhex(tests[i].result), sizeof(digest));
   }
 }
 END_TEST
@@ -4946,6 +6406,19 @@ START_TEST(test_blake2b) {
                      0);
     ck_assert_int_eq(blake2b_Final(&ctx, digest, sizeof(digest)), 0);
     ck_assert_mem_eq(digest, fromhex(tests[i].hash), BLAKE2B_DIGEST_LENGTH);
+
+    // Test that `blake2b_Final` writes only the digest length
+    uint8_t out[2 * BLAKE2B_DIGEST_LENGTH];
+    memset(out, 0xcc, sizeof(out));
+    ck_assert_int_eq(
+        blake2b_InitKey(&ctx, BLAKE2B_DIGEST_LENGTH, key, sizeof(key)), 0);
+    ck_assert_int_eq(blake2b_Update(&ctx, fromhex(tests[i].msg), msg_len), 0);
+    ck_assert_int_eq(blake2b_Final(&ctx, out, BLAKE2B_DIGEST_LENGTH - 1), -1);
+    ck_assert_int_eq(blake2b_Final(&ctx, out, sizeof(out)), 0);
+    ck_assert_mem_eq(out, fromhex(tests[i].hash), BLAKE2B_DIGEST_LENGTH);
+    for (size_t j = BLAKE2B_DIGEST_LENGTH; j < sizeof(out); j++) {
+      ck_assert_uint_eq(out[j], 0xcc);
+    }
   }
 }
 END_TEST
@@ -5059,11 +6532,22 @@ START_TEST(test_blake2s) {
                      0);
     ck_assert_int_eq(blake2s_Final(&ctx, digest, sizeof(digest)), 0);
     ck_assert_mem_eq(digest, fromhex(tests[i].hash), BLAKE2S_DIGEST_LENGTH);
+
+    // Test that `blake2s_Final` writes only the digest length
+    uint8_t out[2 * BLAKE2S_DIGEST_LENGTH];
+    memset(out, 0xcc, sizeof(out));
+    ck_assert_int_eq(
+        blake2s_InitKey(&ctx, BLAKE2S_DIGEST_LENGTH, key, sizeof(key)), 0);
+    ck_assert_int_eq(blake2s_Update(&ctx, fromhex(tests[i].msg), msg_len), 0);
+    ck_assert_int_eq(blake2s_Final(&ctx, out, BLAKE2S_DIGEST_LENGTH - 1), -1);
+    ck_assert_int_eq(blake2s_Final(&ctx, out, sizeof(out)), 0);
+    ck_assert_mem_eq(out, fromhex(tests[i].hash), BLAKE2S_DIGEST_LENGTH);
+    for (size_t j = BLAKE2S_DIGEST_LENGTH; j < sizeof(out); j++) {
+      ck_assert_uint_eq(out[j], 0xcc);
+    }
   }
 }
 END_TEST
-
-#include <stdio.h>
 
 START_TEST(test_chacha_drbg) {
   char entropy[] =
@@ -5196,6 +6680,56 @@ START_TEST(test_pbkdf2_hmac_sha512) {
           "8c0511f4c6e597c6ac6315d8f0362e225f3c501495ba23b868c005174dc4ee71115b"
           "59f9e60cd9532fa33e0f75aefe30225c583a186cd82bd4daea9724a3d3b8"),
       64);
+}
+END_TEST
+
+START_TEST(test_tls_prf_sha256) {
+  static const struct {
+    const char *secret;
+    const char *label;
+    const char *seed;
+    const char *result;
+  } tests[] = {
+      {
+          // Test vector from
+          // https://github.com/Infineon/optiga-trust-m/tree/develop/pal
+          "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+          "426162796c6f6e20505246204170704e6f7465",
+          "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+          "bf88ebdefa7846a110559188d422f3f7fafef4a549bdaace3739c944657f2dd9bc30"
+          "831447d0ed1c89f65823b2ece052f3b795ede86cad59ca473b3a78986369446562c9"
+          "a40d6aac59a204fa0e44b7d7",
+      },
+      {
+          // Test vector from
+          // www.ietf.org/mail-archive/web/tls/current/msg03416.html
+          "9bbe436ba940f017b17652849a71db35",
+          "74657374206c6162656c",
+          "a0ba9f936cda311827a6f796ffd5198c",
+          "e3f229ba727be17b8d122620557cd453c2aab21d07c3d495329b52d4e61edb5a6b30"
+          "1791e90d35c9c9a46b4e14baf9af0fa022f7077def17abfd3797c0564bab4fbc9166"
+          "6e9def9b97fce34f796789baa48082d122ee42c5a72e5a5110fff70187347b66",
+      },
+  };
+
+  uint8_t secret[32] = {0};
+  uint8_t label[20] = {0};
+  uint8_t seed[32] = {0};
+  uint8_t output[100] = {0};
+
+  for (size_t i = 0; i < (sizeof(tests) / sizeof(*tests)); i++) {
+    size_t secret_len = strlen(tests[i].secret) / 2;
+    size_t label_len = strlen(tests[i].label) / 2;
+    size_t seed_len = strlen(tests[i].seed) / 2;
+    size_t result_len = strlen(tests[i].result) / 2;
+    memcpy(secret, fromhex(tests[i].secret), secret_len);
+    memcpy(label, fromhex(tests[i].label), label_len);
+    memcpy(seed, fromhex(tests[i].seed), seed_len);
+
+    tls_prf_sha256(secret, secret_len, label, label_len, seed, seed_len, output,
+                   result_len);
+    ck_assert_mem_eq(output, fromhex(tests[i].result), result_len);
+  }
 }
 END_TEST
 
@@ -5659,10 +7193,10 @@ START_TEST(test_mnemonic_to_bits) {
   a = vectors;
   b = vectors + 1;
   while (*a && *b) {
-    int mnemonic_bits_len = mnemonic_to_bits(*b, mnemonic_bits);
-    ck_assert_int_eq(mnemonic_bits_len % 33, 0);
+    size_t mnemonic_bits_len = mnemonic_to_bits(*b, mnemonic_bits);
+    ck_assert_uint_eq(mnemonic_bits_len % 33, 0);
     mnemonic_bits_len = mnemonic_bits_len * 4 / 33;
-    ck_assert_uint_eq((size_t)mnemonic_bits_len, strlen(*a) / 2);
+    ck_assert_uint_eq(mnemonic_bits_len, strlen(*a) / 2);
     ck_assert_mem_eq(mnemonic_bits, fromhex(*a), mnemonic_bits_len);
     a += 2;
     b += 2;
@@ -5671,12 +7205,24 @@ START_TEST(test_mnemonic_to_bits) {
 END_TEST
 
 START_TEST(test_mnemonic_find_word) {
-  ck_assert_int_eq(-1, mnemonic_find_word("aaaa"));
-  ck_assert_int_eq(-1, mnemonic_find_word("zzzz"));
+  char word1[BIP39_MAX_WORD_LEN + 1] = "aaaa";
+  found_word record = mnemonic_find_word(word1);
+  ck_assert_int_eq(-1, record.index);
+  ck_assert_int_eq(0, record.length);
+
+  char word2[BIP39_MAX_WORD_LEN + 1] = "zzzz";
+  record = mnemonic_find_word(word2);
+  ck_assert_int_eq(-1, record.index);
+  ck_assert_int_eq(0, record.length);
+
+  char word_buf[BIP39_MAX_WORD_LEN + 1] = {0};
   for (int i = 0; i < BIP39_WORD_COUNT; i++) {
     const char *word = mnemonic_get_word(i);
-    int index = mnemonic_find_word(word);
-    ck_assert_int_eq(i, index);
+    memset(word_buf, 0, sizeof(word_buf));
+    strncpy(word_buf, word, sizeof(word_buf) - 1);
+    record = mnemonic_find_word(word_buf);
+    ck_assert_int_eq(i, record.index);
+    ck_assert_int_eq(strlen(word), record.length);
   }
 }
 END_TEST
@@ -5768,8 +7314,8 @@ END_TEST
 START_TEST(test_slip39_word_completion) {
   const char t9[] = {1, 1, 2, 2, 3, 3, 4, 4, 4, 4, 5, 5, 5,
                      6, 6, 6, 6, 7, 7, 8, 8, 8, 9, 9, 9, 9};
-  for (size_t i = 0; i < WORDS_COUNT; ++i) {
-    const char *word = slip39_wordlist[i];
+  for (size_t i = 0; i < SLIP39_WORD_COUNT; ++i) {
+    const char *word = SLIP39_WORDLIST[i];
     uint16_t prefix = t9[word[0] - 'a'];
     for (size_t j = 1; j < 4; ++j) {
       uint16_t mask = slip39_word_completion_mask(prefix);
@@ -5915,9 +7461,6 @@ START_TEST(test_address) {
   ecdsa_get_address(pub_key, 48, HASHER_SHA2_RIPEMD, HASHER_SHA2D, address,
                     sizeof(address));
   ck_assert_str_eq(address, "LMNJqZbe89yrPbm7JVzrcXJf28hZ1rKPaH");
-  ecdsa_get_address(pub_key, 36, HASHER_SHA2_RIPEMD, HASHER_GROESTLD_TRUNC,
-                    address, sizeof(address));
-  ck_assert_str_eq(address, "FXK52G2BbzRLaQ651U12o23DU5cEQdhvU6");
   ecdsa_get_address_segwit_p2sh(pub_key, 5, HASHER_SHA2_RIPEMD, HASHER_SHA2D,
                                 address, sizeof(address));
   ck_assert_str_eq(address, "34PyTHn74syS796eTgsyoLfwoBC3cwLn6p");
@@ -5939,9 +7482,6 @@ START_TEST(test_address) {
   ecdsa_get_address(pub_key, 48, HASHER_SHA2_RIPEMD, HASHER_SHA2D, address,
                     sizeof(address));
   ck_assert_str_eq(address, "LTmtvyMmoZ49SpfLY73fhZMJEFRPdyohKh");
-  ecdsa_get_address(pub_key, 36, HASHER_SHA2_RIPEMD, HASHER_GROESTLD_TRUNC,
-                    address, sizeof(address));
-  ck_assert_str_eq(address, "Fdif7fnKHPVddczJF53qt45rgCL51yWN6x");
   ecdsa_get_address_segwit_p2sh(pub_key, 5, HASHER_SHA2_RIPEMD, HASHER_SHA2D,
                                 address, sizeof(address));
   ck_assert_str_eq(address, "35trq6eeuHf6VL9L8pQv46x3vegHnHoTuB");
@@ -5963,9 +7503,6 @@ START_TEST(test_address) {
   ecdsa_get_address(pub_key, 48, HASHER_SHA2_RIPEMD, HASHER_SHA2D, address,
                     sizeof(address));
   ck_assert_str_eq(address, "LZjBHp5sSAwfKDQnnP5UCFaaXKV9YheGxQ");
-  ecdsa_get_address(pub_key, 36, HASHER_SHA2_RIPEMD, HASHER_GROESTLD_TRUNC,
-                    address, sizeof(address));
-  ck_assert_str_eq(address, "FjfwUWWQv1P9W1jkVM5eNkK8yGPq5XyZZy");
   ecdsa_get_address_segwit_p2sh(pub_key, 5, HASHER_SHA2_RIPEMD, HASHER_SHA2D,
                                 address, sizeof(address));
   ck_assert_str_eq(address, "3456DYaKUWuY6RWWw8Hp5CftHLcQN29h9Y");
@@ -5987,9 +7524,6 @@ START_TEST(test_address) {
   ecdsa_get_address(pub_key, 48, HASHER_SHA2_RIPEMD, HASHER_SHA2D, address,
                     sizeof(address));
   ck_assert_str_eq(address, "LLCopoSTnHtz4eWdQQhLAVgNgT1zTi4QBK");
-  ecdsa_get_address(pub_key, 36, HASHER_SHA2_RIPEMD, HASHER_GROESTLD_TRUNC,
-                    address, sizeof(address));
-  ck_assert_str_eq(address, "FW9a1Vs1G8LUFSqb7NhWLzQw8PvfwAxmxA");
   ecdsa_get_address_segwit_p2sh(pub_key, 5, HASHER_SHA2_RIPEMD, HASHER_SHA2D,
                                 address, sizeof(address));
   ck_assert_str_eq(address, "3DBU4tJ9tkMR9fnmCtjW48kjvseoNLQZXd");
@@ -6012,9 +7546,6 @@ START_TEST(test_address) {
   ecdsa_get_address(pub_key, 48, HASHER_SHA2_RIPEMD, HASHER_SHA2D, address,
                     sizeof(address));
   ck_assert_str_eq(address, "LTHPpodwAcSFWzHV4VsGnMHr4NEJajMnKX");
-  ecdsa_get_address(pub_key, 36, HASHER_SHA2_RIPEMD, HASHER_GROESTLD_TRUNC,
-                    address, sizeof(address));
-  ck_assert_str_eq(address, "FdEA1W4UeSsjhncSmTsSxr2QWK8z2xGkjc");
 
   memcpy(
       pub_key,
@@ -6034,9 +7565,6 @@ START_TEST(test_address) {
   ecdsa_get_address(pub_key, 48, HASHER_SHA2_RIPEMD, HASHER_SHA2D, address,
                     sizeof(address));
   ck_assert_str_eq(address, "LUFTvPWtFxVzo5wYnDJz2uueoqfcMYiuxH");
-  ecdsa_get_address(pub_key, 36, HASHER_SHA2_RIPEMD, HASHER_GROESTLD_TRUNC,
-                    address, sizeof(address));
-  ck_assert_str_eq(address, "FeCE75wRjnwUytGWVBKADQeDFnaHpJ8t3B");
 
   memcpy(
       pub_key,
@@ -6056,9 +7584,6 @@ START_TEST(test_address) {
   ecdsa_get_address(pub_key, 48, HASHER_SHA2_RIPEMD, HASHER_SHA2D, address,
                     sizeof(address));
   ck_assert_str_eq(address, "LTX5GvADs5CjQGy7EDhtjjhxxoQB2Uhicd");
-  ecdsa_get_address(pub_key, 36, HASHER_SHA2_RIPEMD, HASHER_GROESTLD_TRUNC,
-                    address, sizeof(address));
-  ck_assert_str_eq(address, "FdTqTcamLueDb5J4wBi4vESXQkJrS54H6k");
 }
 END_TEST
 
@@ -6377,6 +7902,13 @@ START_TEST(test_ecdsa_der) {
           "0000000000000000000000000000000000000000000000000000000000000000",
           "3006020100020100",
       },
+      {NULL, NULL, "3008020200ee020200ff00"},
+      {NULL, NULL,
+       "304402207f0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1"
+       "f0220800102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"},
+      {NULL, NULL,
+       "30440220007f0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1"
+       "e022000800102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e"},
   };
 
   uint8_t sig[64];
@@ -6385,16 +7917,21 @@ START_TEST(test_ecdsa_der) {
   for (size_t i = 0; i < (sizeof(vectors) / sizeof(*vectors)); ++i) {
     size_t der_len = strlen(vectors[i].der) / 2;
     memcpy(der, fromhex(vectors[i].der), der_len);
-    memcpy(sig, fromhex(vectors[i].r), 32);
-    memcpy(sig + 32, fromhex(vectors[i].s), 32);
-    ck_assert_int_eq(ecdsa_sig_to_der(sig, out), der_len);
-    ck_assert_mem_eq(out, der, der_len);
-    ck_assert_int_eq(ecdsa_sig_from_der(der, der_len, out), 0);
-    ck_assert_mem_eq(out, sig, 64);
+    if (vectors[i].r != NULL) {
+      memcpy(sig, fromhex(vectors[i].r), 32);
+      memcpy(sig + 32, fromhex(vectors[i].s), 32);
+      ck_assert_int_eq(ecdsa_sig_to_der(sig, out), der_len);
+      ck_assert_mem_eq(out, der, der_len);
+      ck_assert_int_eq(ecdsa_sig_from_der(der, der_len, out), 0);
+      ck_assert_mem_eq(out, sig, 64);
+    } else {
+      ck_assert_int_eq(ecdsa_sig_from_der(der, der_len, out), 1);
+    }
   }
 }
 END_TEST
 
+#if USE_PRECOMPUTED_CP
 static void test_codepoints_curve(const ecdsa_curve *curve) {
   int i, j;
   bignum256 a;
@@ -6432,6 +7969,7 @@ START_TEST(test_codepoints_secp256k1) { test_codepoints_curve(&secp256k1); }
 END_TEST
 START_TEST(test_codepoints_nist256p1) { test_codepoints_curve(&nist256p1); }
 END_TEST
+#endif
 
 static void test_mult_border_cases_curve(const ecdsa_curve *curve) {
   bignum256 a;
@@ -7245,14 +8783,15 @@ static void test_bip32_ecdh_init_node(HDNode *node, const char *seed_str,
   hdnode_from_seed((const uint8_t *)seed_str, strlen(seed_str), curve_name,
                    node);
   ck_assert_int_eq(hdnode_fill_public_key(node), 0);
-  if (node->public_key[0] == 1) {
+  if (node->public_key[0] == 0) {
     node->public_key[0] = 0x40;  // Curve25519 public keys start with 0x40 byte
   }
 }
 
-static void test_bip32_ecdh(const char *curve_name, int expected_key_size,
+static void test_bip32_ecdh(const char *curve_name, size_t expected_key_size,
                             const uint8_t *expected_key) {
-  int res, key_size;
+  int res;
+  size_t key_size;
   HDNode alice, bob;
   uint8_t session_key1[expected_key_size], session_key2[expected_key_size];
 
@@ -7262,13 +8801,13 @@ static void test_bip32_ecdh(const char *curve_name, int expected_key_size,
   // Generate shared key from Alice's secret key and Bob's public key
   res = hdnode_get_shared_key(&alice, bob.public_key, session_key1, &key_size);
   ck_assert_int_eq(res, 0);
-  ck_assert_int_eq(key_size, expected_key_size);
+  ck_assert_uint_eq(key_size, expected_key_size);
   ck_assert_mem_eq(session_key1, expected_key, key_size);
 
   // Generate shared key from Bob's secret key and Alice's public key
   res = hdnode_get_shared_key(&bob, alice.public_key, session_key2, &key_size);
   ck_assert_int_eq(res, 0);
-  ck_assert_int_eq(key_size, expected_key_size);
+  ck_assert_uint_eq(key_size, expected_key_size);
   ck_assert_mem_eq(session_key2, expected_key, key_size);
 }
 
@@ -7292,22 +8831,23 @@ START_TEST(test_bip32_ecdh_errors) {
   HDNode node;
   const uint8_t peer_public_key[65] = {0};  // invalid public key
   uint8_t session_key[65];
-  int res, key_size = 0;
+  int res;
+  size_t key_size = 0;
 
   test_bip32_ecdh_init_node(&node, "Seed", ED25519_NAME);
   res = hdnode_get_shared_key(&node, peer_public_key, session_key, &key_size);
   ck_assert_int_eq(res, 1);
-  ck_assert_int_eq(key_size, 0);
+  ck_assert_uint_eq(key_size, 0);
 
   test_bip32_ecdh_init_node(&node, "Seed", CURVE25519_NAME);
   res = hdnode_get_shared_key(&node, peer_public_key, session_key, &key_size);
   ck_assert_int_eq(res, 1);
-  ck_assert_int_eq(key_size, 0);
+  ck_assert_uint_eq(key_size, 0);
 
   test_bip32_ecdh_init_node(&node, "Seed", NIST256P1_NAME);
   res = hdnode_get_shared_key(&node, peer_public_key, session_key, &key_size);
   ck_assert_int_eq(res, 1);
-  ck_assert_int_eq(key_size, 0);
+  ck_assert_uint_eq(key_size, 0);
 }
 END_TEST
 
@@ -7329,9 +8869,9 @@ START_TEST(test_output_script) {
   adr = vectors + 1;
   char address[60];
   while (*scr && *adr) {
-    int r =
+    size_t r =
         script_output_to_address(fromhex(*scr), strlen(*scr) / 2, address, 60);
-    ck_assert_uint_eq((size_t)r, strlen(*adr) + 1);
+    ck_assert_uint_eq(r, strlen(*adr) + 1);
     ck_assert_str_eq(address, *adr);
     scr += 2;
     adr += 2;
@@ -7497,1178 +9037,6 @@ START_TEST(test_rsk_address) {
     ck_assert_str_eq(address, *vec);
     vec++;
   }
-}
-END_TEST
-
-// test vectors from
-// https://raw.githubusercontent.com/NemProject/nem-test-vectors/master/1.test-keys.dat
-START_TEST(test_nem_address) {
-  static const struct {
-    const char *private_key;
-    const char *public_key;
-    const char *address;
-  } tests[] = {
-      {
-          "575dbb3062267eff57c970a336ebbc8fbcfe12c5bd3ed7bc11eb0481d7704ced",
-          "c5f54ba980fcbb657dbaaa42700539b207873e134d2375efeab5f1ab52f87844",
-          "NDD2CT6LQLIYQ56KIXI3ENTM6EK3D44P5JFXJ4R4",
-      },
-      {
-          "5b0e3fa5d3b49a79022d7c1e121ba1cbbf4db5821f47ab8c708ef88defc29bfe",
-          "96eb2a145211b1b7ab5f0d4b14f8abc8d695c7aee31a3cfc2d4881313c68eea3",
-          "NABHFGE5ORQD3LE4O6B7JUFN47ECOFBFASC3SCAC",
-      },
-      {
-          "738ba9bb9110aea8f15caa353aca5653b4bdfca1db9f34d0efed2ce1325aeeda",
-          "2d8425e4ca2d8926346c7a7ca39826acd881a8639e81bd68820409c6e30d142a",
-          "NAVOZX4HDVOAR4W6K4WJHWPD3MOFU27DFHC7KZOZ",
-      },
-      {
-          "e8bf9bc0f35c12d8c8bf94dd3a8b5b4034f1063948e3cc5304e55e31aa4b95a6",
-          "4feed486777ed38e44c489c7c4e93a830e4c4a907fa19a174e630ef0f6ed0409",
-          "NBZ6JK5YOCU6UPSSZ5D3G27UHAPHTY5HDQMGE6TT",
-      },
-      {
-          "c325ea529674396db5675939e7988883d59a5fc17a28ca977e3ba85370232a83",
-          "83ee32e4e145024d29bca54f71fa335a98b3e68283f1a3099c4d4ae113b53e54",
-          "NCQW2P5DNZ5BBXQVGS367DQ4AHC3RXOEVGRCLY6V",
-      },
-      {
-          "a811cb7a80a7227ae61f6da536534ee3c2744e3c7e4b85f3e0df3c6a9c5613df",
-          "6d34c04f3a0e42f0c3c6f50e475ae018cfa2f56df58c481ad4300424a6270cbb",
-          "NA5IG3XFXZHIPJ5QLKX2FBJPEZYPMBPPK2ZRC3EH",
-      },
-      {
-          "9c66de1ec77f4dfaaebdf9c8bc599ca7e8e6f0bc71390ffee2c9dd3f3619242a",
-          "a8fefd72a3b833dc7c7ed7d57ed86906dac22f88f1f4331873eb2da3152a3e77",
-          "NAABHVFJDBM74XMJJ52R7QN2MTTG2ZUXPQS62QZ7",
-      },
-      {
-          "c56bc16ecf727878c15e24f4ae68569600ac7b251218a44ef50ce54175776edc",
-          "c92f761e6d83d20068fd46fe4bd5b97f4c6ba05d23180679b718d1f3e4fb066e",
-          "NCLK3OLMHR3F2E3KSBUIZ4K5PNWUDN37MLSJBJZP",
-      },
-      {
-          "9dd73599283882fa1561ddfc9be5830b5dd453c90465d3fe5eeb646a3606374e",
-          "eaf16a4833e59370a04ccd5c63395058de34877b48c17174c71db5ed37b537ed",
-          "ND3AHW4VTI5R5QE5V44KIGPRU5FBJ5AFUCJXOY5H",
-      },
-      {
-          "d9639dc6f49dad02a42fd8c217f1b1b4f8ce31ccd770388b645e639c72ff24fa",
-          "0f74a2f537cd9c986df018994dde75bdeee05e35eb9fe27adf506ca8475064f7",
-          "NCTZ4YAP43ONK3UYTASQVNDMBO24ZHJE65F3QPYE",
-      },
-      {
-          "efc1992cd50b70ca55ac12c07aa5d026a8b78ffe28a7dbffc9228b26e02c38c1",
-          "2ebff201255f6cf948c78f528658b99a7c13ac791942fa22d59af610558111f5",
-          "NDQ2TMCMXBSFPZQPE2YKH6XLC24HD6LUMN6Z4GIC",
-      },
-      {
-          "143a815e92e43f3ed1a921ee48cd143931b88b7c3d8e1e981f743c2a5be3c5ba",
-          "419ed11d48730e4ae2c93f0ea4df853b8d578713a36dab227517cf965861af4e",
-          "NA32IDDW2C53BDSBJNFL3Z6UU3J5CJZJMCZDXCF4",
-      },
-      {
-          "bc1a082f5ac6fdd3a83ade211e5986ac0551bad6c7da96727ec744e5df963e2a",
-          "a160e6f9112233a7ce94202ed7a4443e1dac444b5095f9fecbb965fba3f92cac",
-          "NADUCEQLC3FTGB25GTA5HOUTB53CBVQNVOIP7NTJ",
-      },
-      {
-          "4e47b4c6f4c7886e49ec109c61f4af5cfbb1637283218941d55a7f9fe1053f72",
-          "fbb91b16df828e21a9802980a44fc757c588bc1382a4cea429d6fa2ae0333f56",
-          "NBAF3BFLLPWH33MYE6VUPP5T6DQBZBKIDEQKZQOE",
-      },
-      {
-          "efc4389da48ce49f85365cfa578c746530e9eac42db1b64ec346119b1becd347",
-          "2232f24dda0f2ded3ecd831210d4e8521a096b50cadd5a34f3f7083374e1ec12",
-          "NBOGTK2I2ATOGGD7ZFJHROG5MWL7XCKAUKSWIVSA",
-      },
-      {
-          "bdba57c78ca7da16a3360efd13f06276284db8c40351de7fcd38ba0c35ac754d",
-          "c334c6c0dad5aaa2a0d0fb4c6032cb6a0edd96bf61125b5ea9062d5a00ee0eee",
-          "NCLERTEFYXKLK7RA4MVACEFMXMK3P7QMWTM7FBW2",
-      },
-      {
-          "20694c1ec3c4a311bcdb29ed2edc428f6d4f9a4c429ad6a5bf3222084e35695f",
-          "518c4de412efa93de06a55947d11f697639443916ec8fcf04ebc3e6d17d0bd93",
-          "NB5V4BPIJHXVONO7UGMJDPFARMFA73BOBNOOYCOV",
-      },
-      {
-          "e0d4f3760ac107b33c22c2cac24ab2f520b282684f5f66a4212ff95d926323ce",
-          "b3d16f4ead9de67c290144da535a0ed2504b03c05e5f1ceb8c7863762f786857",
-          "NC4PBAO5TPCAVQKBVOC4F6DMZP3CFSQBU46PSKBD",
-      },
-      {
-          "efa9afc617412093c9c7a7c211a5332dd556f941e1a88c494ec860608610eea2",
-          "7e7716e4cebceb731d6f1fd28676f34888e9a0000fcfa1471db1c616c2ddf559",
-          "NCFW2LPXIWLBWAQN2QVIWEOD7IVDO3HQBD2OU56K",
-      },
-      {
-          "d98499b3db61944684ce06a91735af4e14105338473fcf6ebe2b0bcada3dfd21",
-          "114171230ad6f8522a000cdc73fbc5c733b30bb71f2b146ccbdf34499f79a810",
-          "NCUKWDY3J3THKQHAKOK5ALF6ANJQABZHCH7VN6DP",
-      },
-  };
-
-  HDNode node;
-  ed25519_secret_key private_key;
-  uint8_t chain_code[32];
-  char address[41];
-
-  for (size_t i = 0; i < (sizeof(tests) / sizeof(*tests)); i++) {
-    nem_private_key(tests[i].private_key, private_key);
-
-    ck_assert(hdnode_from_xprv(0, 0, chain_code, private_key,
-                               ED25519_KECCAK_NAME, &node));
-
-    ck_assert(hdnode_get_nem_address(&node, NEM_NETWORK_MAINNET, address));
-    ck_assert_str_eq(address, tests[i].address);
-
-    ck_assert_mem_eq(&node.public_key[1], fromhex(tests[i].public_key), 32);
-  }
-}
-END_TEST
-
-// test vectors from
-// https://raw.githubusercontent.com/NemProject/nem-test-vectors/master/3.test-derive.dat
-START_TEST(test_nem_derive) {
-  static const struct {
-    const char *salt;
-    const char *private_key;
-    const char *public_key;
-    const char *mul;
-    const char *shared_key;
-  } tests[] = {
-      {
-          "ad63ac08f9afc85eb0bf4f8881ca6eaa0215924c87aa2f137d56109bb76c6f98",
-          "e8857f8e488d4e6d4b71bcd44bb4cff49208c32651e1f6500c3b58cafeb8def6",
-          "9d8e5f200b05a2638fb084a375408cabd6d5989590d96e3eea5f2cb34668178e",
-          "a8352060ba5718745ee4d78b9df564e0fbe13f50d50ab15a8dd524159d81d18b",
-          "990a5f611c65fbcde735378bdec38e1039c5466503511e8c645bbe42795c752b",
-      },
-      {
-          "96104f0a28f9cca40901c066cd435134662a3b053eb6c8df80ee0d05dc941963",
-          "d7f67b5f52cbcd1a1367e0376a8eb1012b634acfcf35e8322bae8b22bb9e8dea",
-          "9735c92d150dcee0ade5a8d1822f46a4db22c9cda25f33773ae856fe374a3e8a",
-          "ea14d521d83328dba70982d42094300585818cc2da609fdb1f73bb32235576ff",
-          "b498aa21d4ba4879ea9fd4225e93bacc760dcd9c119f8f38ab0716457d1a6f85",
-      },
-      {
-          "d8f94a0bbb1de80aea17aab42e2ffb982e73fc49b649a318479e951e392d8728",
-          "d026ddb445fb3bbf3020e4b55ed7b5f9b7fd1278c34978ca1a6ed6b358dadbae",
-          "d19e6beca3b26b9d1abc127835ebeb7a6c19c33dec8ec472e1c4d458202f4ec8",
-          "0d561f54728ad837ae108ec66c2ece2bb3b26041d3ee9b77fdc6d36d9ebfb2e3",
-          "d012afe3d1d932304e613c91545bf571cf2c7281d6cafa8e81393a551f675540",
-      },
-      {
-          "3f8c969678a8abdbfb76866a142c284a6f01636c1c1607947436e0d2c30d5245",
-          "c522b38c391d1c3fa539cc58802bc66ac34bb3c73accd7f41b47f539bedcd016",
-          "ea5b6a0053237f7712b1d2347c447d3e83e0f2191762d07e1f53f8eb7f2dfeaa",
-          "23cccd3b63a9456e4425098b6df36f28c8999461a85e4b2b0c8d8f53c62c9ea9",
-          "7e27efa50eed1c2ac51a12089cbab6a192624709c7330c016d5bc9af146584c1",
-      },
-      {
-          "e66415c58b981c7f1f2b8f45a42149e9144616ff6de49ff83d97000ac6f6f992",
-          "2f1b82be8e65d610a4e588f000a89a733a9de98ffc1ac9d55e138b3b0a855da0",
-          "65aeda1b47f66c978a4a41d4dcdfbd8eab5cdeb135695c2b0c28f54417b1486d",
-          "43e5b0a5cc8146c03ac63e6f8cf3d8825a9ca1ed53ea4a88304af4ddf5461b33",
-          "bb4ab31c334e55d378937978c90bb33779b23cd5ef4c68342a394f4ec8fa1ada",
-      },
-      {
-          "58487c9818c9d28ddf97cb09c13331941e05d0b62bf4c35ee368de80b552e4d1",
-          "f3869b68183b2e4341307653e8f659bd7cd20e37ea5c00f5a9e203a8fa92359a",
-          "c7e4153a18b4162f5c1f60e1ba483264aa5bb3f4889dca45b434fcd30b9cf56f",
-          "5ae9408ab3156b8828c3e639730bd5e5db93d7afe2cee3fcda98079316c5bb3a",
-          "0224d85ae8f17bfe127ec24b8960b7639a0dbde9c8c39a0575b939448687bb14",
-      },
-      {
-          "ad66f3b654844e53d6fb3568134fae75672ba63868c113659d3ca58c2c39d24f",
-          "d38f2ef8dfdc7224fef596130c3f4ff68ac83d3f932a56ee908061466ac28572",
-          "d0c79d0340dc66f0a895ce5ad60a933cf6be659569096fb9d4b81e5d32292372",
-          "1ea22db4708ed585ab541a4c70c3069f8e2c0c1faa188ddade3efaa53c8329f6",
-          "886a7187246934aedf2794748deadfe038c9fd7e78d4b7be76c5a651440ac843",
-      },
-      {
-          "eed48604eab279c6ad8128aa83483a3da0928271a4cae1a5745671284e1fb89d",
-          "e2342a8450fc0adfa0ea2fbd0b1d28f100f0a3a905a3da29de34d1353afa7df7",
-          "d2dbe07e0f2dbc3dbb01c70092e3c4247d12827ddcd8d76534fd740a65c30de2",
-          "4c4b30eb6a2bfa17312f5729b4212cb51c2eee8fbfaea82a0e957ca68f4f6a30",
-          "dcae613ac5641ff9d4c3ca58632245f93b0b8657fe4d48bac7b062cc53dd21ad",
-      },
-      {
-          "f35b315287b268c0d0b386fb5b31810f65e1c4497cffae24527f69a3abac3884",
-          "049016230dbef7a14a439e5ab2f6d12e78cb8df127db4e0c312673b3c361e350",
-          "1b3b1925a8a535cd7d78725d25298f45bba8ca3dee2cdaabf14241c9b51b37c4",
-          "04c9685dae1f8eb72a6438f24a87dc83a56d79c9024edf7e01aa1ae34656f29e",
-          "b48469d0428c223b93cd1fe34bb2cafd3fb78a8fa15f98f89f1ac9c0ce7c9001",
-      },
-      {
-          "d6cf082c5d9a96e756a94a2e27703138580a7c7c1af505c96c3abf7ab6802e1d",
-          "67cd02b0b8b0adcf6fdd4d4d64a1f4193ced68bb8605d0ec941a62011326d140",
-          "a842d5127c93a435e4672dcadd9fccbfd0e9208c79c5404848b298597eccdbdb",
-          "d5c6bd6d81b99659d0bafe91025b6ecf73b16c6b07931cf44718b13f00fde3f7",
-          "8aa160795b587f4be53aa35d26e9b618b4cd6ec765b523bc908e53c258ca8fd4",
-      },
-      {
-          "dda32c91c95527a645b00dd05d13f0b98ed612a726ce5f5221431430b7660944",
-          "eba026f92a8ffb5e95060a22e15d597fe838a99a0b2bbcb423c933b6bc718c50",
-          "7dbaf9c313a1ff9128c54d6cd740c7d0cc46bca588e7910d438dd619ca4fd69a",
-          "5bb20a145de83ba27a0c261e1f54bfd7dcea61888fc2eebbe6166876f7b000b8",
-          "3a96f152ad8bf355cccb307e4a40108aa17f8e925522a2b5bb0b3f1e1a262914",
-      },
-      {
-          "63c500acbd4ff747f7dadde7d3286482894ac4d7fe68f396712bca29879aa65c",
-          "9663cd3c2030a5fe4a3ea3cc9a1d182b3a63ade68616aaeb4caf40b495f6f227",
-          "b1e7d9070ac820d986d839b79f7aa594dcf708473529dad87af8682cc6197374",
-          "1f7a97584d8db9f395b9ac4447de4b33c5c1f5020187cd4996286a49b07eb8a7",
-          "4d2a974ec12dcf525b5654d31053460850c3092648b7e15598b7131d2930e9fb",
-      },
-      {
-          "91f340961029398cc8bcd906388044a6801d24328efdf919d8ed0c609862a073",
-          "45a588500d00142e2226231c01fd11ac6f842ab6a85872418f5b6a1999f8bd98",
-          "397233c96069b6f4a57d6e93f759fa327222eaef71fc981afa673b248206df3f",
-          "062123ef9782e3893f7b2e1d557b4ecce92b9f9aa8577e76380f228b75152f84",
-          "235848cb04230a16d8978aa7c19fe7fbff3ebe29389ea6eb24fb8bc3cb50afc6",
-      },
-      {
-          "46120b4da6ba4eb54fb65213cfef99b812c86f7c42a1de1107f8e8c12c0c3b6b",
-          "cc19a97a99ad71ce348bcf831c0218e6a1f0a8d52186cabe6298b56f24e640f9",
-          "c54631bb62f0f9d86b3301fcb2a671621e655e578c95504af5f78da83f7fec4f",
-          "ab73cc20c75260ff3a7cefea8039291d4d15114a07a9250375628cca32225bb6",
-          "70040a360b6a2dfa881272ef4fa6616e2e8fcc45194fa2a21a1eef1160271cd5",
-      },
-      {
-          "f0a69ded09f1d731ab9561d0c3a40b7ef30bcb2bf60f92beccd8734e2441403d",
-          "ea732822a381c46a7ac9999bf5ef85e16b7460b26aaf6c1a1c6ffa8c8c82c923",
-          "110decbff79c382b1e60af4259564a3c473087792350b24fca98ae9a74ba9dd9",
-          "81bdee95aecdcf821a9d682f79056f1abdcf1245d2f3b55244447881a283e0d4",
-          "1bc29d4470ccf97d4e35e8d3cd4b12e3ebf2cb0a82425d35984aeedf7ad0f6f9",
-      },
-      {
-          "e79cf4536fb1547e57626c0f1a87f71a396fdfb985b00731c0c2876a00645eda",
-          "04213fc02b59c372e3e7f53faa71a2f73b31064102cb6fc8b68432ba7cdf7eb4",
-          "ca1c750aaed53bc30dac07d0696ed86bcd7cdbbcbd3d15bb90d90cb5c6117bac",
-          "c68cd0872a42a3a64e8a229ef7fcad3d722047d5af966f7dda4d4e32d0d57203",
-          "bfdd3d07563d966d95afe4b8abea4b567265fceea8c4ecddb0946256c33e07b2",
-      },
-      {
-          "81a40db4cddaf076e0206bd2b0fa7470a72cc456bad34aa3a0469a4859f286be",
-          "52156799fd86cc63345cdbffd65ef4f5f8df0ffd9906a40af5f41d269bbcff5d",
-          "54d61aa0b0b17a87f1376fe89cd8cd6b314827c1f1b9e5e7b20e7a7eee2a8335",
-          "4553fb2cab8555068c32f86ceb692bbf1c2beeaf21627ef1b1be57344b52eea8",
-          "55096b6710ade3bbe38702458ee13faa10c24413261bc076f17675dcbf2c4ee6",
-      },
-      {
-          "d28e4a9e6832a3a4dad014a2bf1f666f01093cbba8b9ad4d1dcad3ea10cb42b9",
-          "8ca134404c8fa199b0c72cb53cfa0adcf196dfa560fb521017cce5cbace3ba59",
-          "3a6c39a1e5f9f550f1debedd9a0bc84210cce5f9834797db8f14122bf5817e45",
-          "eb632ca818b4f659630226a339a3ce536b31c8e1e686fea8da3760e8abc20b8e",
-          "9fbb3fbaf1cd54ee0cd90685f59b082545983f1f662ef701332379306a6ad546",
-      },
-      {
-          "f9c4bfad9e2a3d98c44c12734881a6f217d6c9523cc210772fad1297993454b4",
-          "b85960fcadda8d0a0960559b6b7818a0d8d4574b4e928b17c9b498fa9ffab4ef",
-          "6a1d0ef23ce0b40a7077ecb7b7264945054e3bdb58ee25e1b0ee8b3e19dbfcdc",
-          "bb145dddcb75074a6a03249fca1aa7d6fa9549e3ed965f138ca5e7071b7878f2",
-          "87d3faea4a98e41009eb8625611ea0fc12094c295af540c126c14a0f55afa76e",
-      },
-      {
-          "656df4789a369d220aceb7b318517787d27004ecccedea019d623bcb2d79f5ff",
-          "acf83e30afb2a5066728ec5d93564c08abe5e68e3a2a2ff953bdcf4d44f9da06",
-          "bdda65efe56d7890286aada1452f62f85ba157d0b4621ba641de15d8d1c9e331",
-          "958beef5dc6babc6de383c32ad7dd3a6d6eb8bb3236ed5558eec0f9eb31e5458",
-          "6f6d4ee36d9d76e462c9635adfbb6073134a276cfc7cb86762004ec47197afa0",
-      },
-  };
-
-  HDNode node;
-  ed25519_secret_key private_key;
-  uint8_t chain_code[32];
-  ed25519_public_key public_key, mul;
-  uint8_t shared_key[SHA3_256_DIGEST_LENGTH];
-
-  for (size_t i = 0; i < (sizeof(tests) / sizeof(*tests)); i++) {
-    nem_private_key(tests[i].private_key, private_key);
-
-    ck_assert(hdnode_from_xprv(0, 0, chain_code, private_key,
-                               ED25519_KECCAK_NAME, &node));
-    memcpy(public_key, fromhex(tests[i].public_key), 32);
-
-    ck_assert(hdnode_get_nem_shared_key(
-        &node, public_key, fromhex(tests[i].salt), mul, shared_key));
-    ck_assert_mem_eq(mul, fromhex(tests[i].mul), sizeof(mul));
-    ck_assert_mem_eq(shared_key, fromhex(tests[i].shared_key),
-                     sizeof(shared_key));
-  }
-}
-END_TEST
-
-// test vectors from
-// https://raw.githubusercontent.com/NemProject/nem-test-vectors/master/4.test-cipher.dat
-START_TEST(test_nem_cipher) {
-  static const struct {
-    const char *private_key;
-    const char *public_key;
-    const char *salt;
-    const char *iv;
-    const char *input;
-    const char *output;
-  } tests[] = {
-      {
-          "3140f94c79f249787d1ec75a97a885980eb8f0a7d9b7aa03e7200296e422b2b6",
-          "57a70eb553a7b3fd621f0dba6abf51312ea2e2a2a1e19d0305516730f4bcbd21",
-          "83616c67f076d356fd1288a6e0fd7a60488ba312a3adf0088b1b33c7655c3e6a",
-          "a73ff5c32f8fd055b09775817a6a3f95",
-          "86ddb9e713a8ebf67a51830eff03b837e147c20d75e67b2a54aa29e98c",
-          "70815da779b1b954d7a7f00c16940e9917a0412a06a444b539bf147603eef87f",
-      },
-      {
-          "3140f94c79f249787d1ec75a97a885980eb8f0a7d9b7aa03e7200296e422b2b6",
-          "57a70eb553a7b3fd621f0dba6abf51312ea2e2a2a1e19d0305516730f4bcbd21",
-          "703ce0b1d276b10eef35672df03234385a903460db18ba9d4e05b3ad31abb284",
-          "91246c2d5493867c4fa3e78f85963677",
-          "86ddb9e713a8ebf67a51830eff03b837e147c20d75e67b2a54aa29e98c",
-          "564b2f40d42c0efc1bd6f057115a5abd1564cae36d7ccacf5d825d38401aa894",
-      },
-      {
-          "3140f94c79f249787d1ec75a97a885980eb8f0a7d9b7aa03e7200296e422b2b6",
-          "57a70eb553a7b3fd621f0dba6abf51312ea2e2a2a1e19d0305516730f4bcbd21",
-          "b22e8e8e7373ac31ca7f0f6eb8b93130aba5266772a658593f3a11792e7e8d92",
-          "9f8e33d82374dad6aac0e3dbe7aea704",
-          "86ddb9e713a8ebf67a51830eff03b837e147c20d75e67b2a54aa29e98c",
-          "7cab88d00a3fc656002eccbbd966e1d5d14a3090d92cf502cdbf843515625dcf",
-      },
-      {
-          "3140f94c79f249787d1ec75a97a885980eb8f0a7d9b7aa03e7200296e422b2b6",
-          "57a70eb553a7b3fd621f0dba6abf51312ea2e2a2a1e19d0305516730f4bcbd21",
-          "af646c54cd153dffe453b60efbceeb85c1e95a414ea0036c4da94afb3366f5d9",
-          "6acdf8e01acc8074ddc807281b6af888",
-          "86ddb9e713a8ebf67a51830eff03b837e147c20d75e67b2a54aa29e98c",
-          "aa70543a485b63a4dd141bb7fd78019092ac6fad731e914280a287c7467bae1a",
-      },
-      {
-          "3140f94c79f249787d1ec75a97a885980eb8f0a7d9b7aa03e7200296e422b2b6",
-          "57a70eb553a7b3fd621f0dba6abf51312ea2e2a2a1e19d0305516730f4bcbd21",
-          "d9c0d386636c8a024935c024589f9cd39e820a16485b14951e690a967830e269",
-          "f2e9f18aeb374965f54d2f4e31189a8f",
-          "86ddb9e713a8ebf67a51830eff03b837e147c20d75e67b2a54aa29e98c",
-          "33d97c216ea6498dfddabf94c2e2403d73efc495e9b284d9d90aaff840217d25",
-      },
-      {
-          "d5c0762ecea2cd6b5c56751b58debcb32713aab348f4a59c493e38beb3244f3a",
-          "66a35941d615b5644d19c2a602c363ada8b1a8a0dac3682623852dcab4afac04",
-          "06c227baac1ae3b0b1dc583f4850f13f9ba5d53be4a98fa5c3ea16217847530d",
-          "3735123e78c44895df6ea33fa57e9a72",
-          "86ddb9e713a8ebf67a51830eff03b837e147c20d75e67b2a54aa29e98c",
-          "d5b5d66ba8cee0eb7ecf95b143fa77a46d6de13749e12eff40f5a7e649167ccb",
-      },
-      {
-          "d5c0762ecea2cd6b5c56751b58debcb32713aab348f4a59c493e38beb3244f3a",
-          "66a35941d615b5644d19c2a602c363ada8b1a8a0dac3682623852dcab4afac04",
-          "92f55ba5bc6fc2f23e3eedc299357c71518e36ba2447a4da7a9dfe9dfeb107b5",
-          "1cbc4982e53e370052af97ab088fa942",
-          "86ddb9e713a8ebf67a51830eff03b837e147c20d75e67b2a54aa29e98c",
-          "d48ef1ef526d805656cfc932aff259eadb17aa3391dde1877a722cba31d935b2",
-      },
-      {
-          "d5c0762ecea2cd6b5c56751b58debcb32713aab348f4a59c493e38beb3244f3a",
-          "66a35941d615b5644d19c2a602c363ada8b1a8a0dac3682623852dcab4afac04",
-          "10f15a39ba49866292a43b7781bc71ca8bbd4889f1616461caf056bcb91b0158",
-          "c40d531d92bfee969dce91417346c892",
-          "49de3cd5890e0cd0559f143807ff688ff62789b7236a332b7d7255ec0b4e73e6b3a"
-          "4",
-          "e6d75afdb542785669b42198577c5b358d95397d71ec6f5835dca46d332cc08dbf73"
-          "ea790b7bcb169a65719c0d55054c",
-      },
-      {
-          "d5c0762ecea2cd6b5c56751b58debcb32713aab348f4a59c493e38beb3244f3a",
-          "66a35941d615b5644d19c2a602c363ada8b1a8a0dac3682623852dcab4afac04",
-          "9c01ed42b219b3bbe1a43ae9d7af5c1dd09363baacfdba8f4d03d1046915e26e",
-          "059a35d5f83249e632790015ed6518b9",
-          "49de3cd5890e0cd0559f143807ff688ff62789b7236a332b7d7255ec0b4e73e6b3a"
-          "4",
-          "5ef11aadff2eccee8b712dab968fa842eb770818ec0e6663ed242ea8b6bbc1c66d62"
-          "85ee5b5f03d55dfee382fb4fa25d",
-      },
-      {
-          "d5c0762ecea2cd6b5c56751b58debcb32713aab348f4a59c493e38beb3244f3a",
-          "66a35941d615b5644d19c2a602c363ada8b1a8a0dac3682623852dcab4afac04",
-          "bc1067e2a7415ea45ff1ca9894338c591ff15f2e57ae2789ae31b9d5bea0f11e",
-          "8c73f0d6613898daeefa3cf8b0686d37",
-          "49de3cd5890e0cd0559f143807ff688ff62789b7236a332b7d7255ec0b4e73e6b3a"
-          "4",
-          "6d220213b1878cd40a458f2a1e6e3b48040455fdf504dcd857f4f2ca1ad642e3a44f"
-          "c401d04e339d302f66a9fad3d919",
-      },
-      {
-          "9ef87ba8aa2e664bdfdb978b98bc30fb61773d9298e7b8c72911683eeff41921",
-          "441e76d7e53be0a967181076a842f69c20fd8c0e3f0ce3aa421b490b059fe094",
-          "cf4a21cb790552165827b678ca9695fcaf77566d382325112ff79483455de667",
-          "bfbf5482e06f55b88bdd9e053b7eee6e",
-          "49de3cd5890e0cd0559f143807ff688ff62789b7236a332b7d7255ec0b4e73e6b3a"
-          "4",
-          "1198a78c29c215d5c450f7b8513ead253160bc9fde80d9cc8e6bee2efe9713cf5a09"
-          "d6293c41033271c9e8c22036a28b",
-      },
-      {
-          "9ef87ba8aa2e664bdfdb978b98bc30fb61773d9298e7b8c72911683eeff41921",
-          "441e76d7e53be0a967181076a842f69c20fd8c0e3f0ce3aa421b490b059fe094",
-          "eba5eae8aef79114082c3e70baef95bb02edf13b3897e8be7a70272962ef8838",
-          "af9a56da3da18e2fbd2948a16332532b",
-          "49de3cd5890e0cd0559f143807ff688ff62789b7236a332b7d7255ec0b4e73e6b3a"
-          "4",
-          "1062ab5fbbdee9042ad35bdadfd3047c0a2127fe0f001da1be1b0582185edfc9687b"
-          "e8d68f85795833bb04af9cedd3bb",
-      },
-      {
-          "9ef87ba8aa2e664bdfdb978b98bc30fb61773d9298e7b8c72911683eeff41921",
-          "441e76d7e53be0a967181076a842f69c20fd8c0e3f0ce3aa421b490b059fe094",
-          "518f8dfd0c138f1ffb4ea8029db15441d70abd893c3d767dc668f23ba7770e27",
-          "42d28307974a1b2a2d921d270cfce03b",
-          "49de3cd5890e0cd0559f143807ff688ff62789b7236a332b7d7255ec0b4e73e6b3a"
-          "4",
-          "005e49fb7c5da540a84b034c853fc9f78a6b901ea495aed0c2abd4f08f1a96f9ffef"
-          "c6a57f1ac09e0aea95ca0f03ffd8",
-      },
-      {
-          "9ef87ba8aa2e664bdfdb978b98bc30fb61773d9298e7b8c72911683eeff41921",
-          "441e76d7e53be0a967181076a842f69c20fd8c0e3f0ce3aa421b490b059fe094",
-          "582fdf58b53715c26e10ba809e8f2ab70502e5a3d4e9a81100b7227732ab0bbc",
-          "91f2aad3189bb2edc93bc891e73911ba",
-          "49de3cd5890e0cd0559f143807ff688ff62789b7236a332b7d7255ec0b4e73e6b3a"
-          "4",
-          "821a69cb16c57f0cb866e590b38069e35faec3ae18f158bb067db83a11237d29ab1e"
-          "6b868b3147236a0958f15c2e2167",
-      },
-      {
-          "9ef87ba8aa2e664bdfdb978b98bc30fb61773d9298e7b8c72911683eeff41921",
-          "441e76d7e53be0a967181076a842f69c20fd8c0e3f0ce3aa421b490b059fe094",
-          "a415b4c006118fb72fc37b2746ef288e23ac45c8ff7ade5f368a31557b6ac93a",
-          "2b7c5f75606c0b8106c6489ea5657a9e",
-          "24512b714aefd5cbc4bcc4ef44ce6c67ffc447c65460a6c6e4a92e85",
-          "2781d5ee8ef1cb1596f8902b33dfae5045f84a987ca58173af5830dbce386062",
-      },
-      {
-          "ed93c5a101ab53382ceee4f7e6b5aa112621d3bb9d18891509b1834ede235bcc",
-          "5a5e14c633d7d269302849d739d80344ff14db51d7bcda86045723f05c4e4541",
-          "47e73ec362ea82d3a7c5d55532ad51d2cdf5316b981b2b2bd542b0efa027e8ea",
-          "b2193f59030c8d05a7d3577b7f64dd33",
-          "24512b714aefd5cbc4bcc4ef44ce6c67ffc447c65460a6c6e4a92e85",
-          "3f43912db8dd6672b9996e5272e18c4b88fec9d7e8372db9c5f4709a4af1d86f",
-      },
-      {
-          "ed93c5a101ab53382ceee4f7e6b5aa112621d3bb9d18891509b1834ede235bcc",
-          "5a5e14c633d7d269302849d739d80344ff14db51d7bcda86045723f05c4e4541",
-          "aaa006c57b6d1e402650577fe9787d8d285f4bacd7c01f998be49c766f8860c7",
-          "130304ddb9adc8870cf56bcae9487b7f",
-          "24512b714aefd5cbc4bcc4ef44ce6c67ffc447c65460a6c6e4a92e85",
-          "878cc7d8c0ef8dac0182a78eedc8080a402f59d8062a6b4ca8f4a74f3c3b3de7",
-      },
-      {
-          "ed93c5a101ab53382ceee4f7e6b5aa112621d3bb9d18891509b1834ede235bcc",
-          "5a5e14c633d7d269302849d739d80344ff14db51d7bcda86045723f05c4e4541",
-          "28dc7ccd6c2a939eef64b8be7b9ae248295e7fcd8471c22fa2f98733fea97611",
-          "cb13890d3a11bc0a7433738263006710",
-          "24512b714aefd5cbc4bcc4ef44ce6c67ffc447c65460a6c6e4a92e85",
-          "e74ded846bebfa912fa1720e4c1415e6e5df7e7a1a7fedb5665d68f1763209a4",
-      },
-      {
-          "ed93c5a101ab53382ceee4f7e6b5aa112621d3bb9d18891509b1834ede235bcc",
-          "5a5e14c633d7d269302849d739d80344ff14db51d7bcda86045723f05c4e4541",
-          "79974fa2cad95154d0873902c153ccc3e7d54b17f2eeb3f29b6344cad9365a9a",
-          "22123357979d20f44cc8eb0263d84e0e",
-          "24512b714aefd5cbc4bcc4ef44ce6c67ffc447c65460a6c6e4a92e85",
-          "eb14dec7b8b64d81a2ee4db07b0adf144d4f79a519bbf332b823583fa2d45405",
-      },
-      {
-          "ed93c5a101ab53382ceee4f7e6b5aa112621d3bb9d18891509b1834ede235bcc",
-          "5a5e14c633d7d269302849d739d80344ff14db51d7bcda86045723f05c4e4541",
-          "3409a6f8c4dcd9bd04144eb67e55a98696b674735b01bf1196191f29871ef966",
-          "a823a0965969380ea1f8659ea5fd8fdd",
-          "24512b714aefd5cbc4bcc4ef44ce6c67ffc447c65460a6c6e4a92e85",
-          "00a7eb708eae745847173f8217efb05be13059710aee632e3f471ac3c6202b51",
-      },
-      {
-          "a73a0b2686f7d699c018b6b08a352856e556070caa329c26241aec889eefde10",
-          "9b493403bee45ae6277430ef8d0c4163ffd81ace2db6c7821205da09a664a86c",
-          "c25701b9b7328c4ac3d23223d10623bd527c0a98e38ae9c62fbc403c80ab20ae",
-          "4b4ee0e4443779f3af429a749212f476",
-          "b6926d0ec82cec86c0d27ec9a33a0e0f",
-          "f39f7d66e0fde39ecdf58be2c0ef361a17cfd6843e310adbe0ec3118cd72800d",
-      },
-      {
-          "a73a0b2686f7d699c018b6b08a352856e556070caa329c26241aec889eefde10",
-          "9b493403bee45ae6277430ef8d0c4163ffd81ace2db6c7821205da09a664a86c",
-          "31d18fdffc480310828778496ff817039df5d6f30bf6d9edd0b4396863d05f93",
-          "418bcbdf52860a450bfacc96920d02cf",
-          "b6926d0ec82cec86c0d27ec9a33a0e0f",
-          "0e6ce9889fe7b3cd82794b0ae27c1f5985d2f2a1f398371a138f8db1df1f54de",
-      },
-      {
-          "e2e4dee102fad0f47f60202269605589cd9cf70f816b34016796c74b766f3041",
-          "c5ce283033a3255ae14d42dff1e4c18a224ac79d084b285123421b105ee654c9",
-          "56b4c645f81dbfb6ba0c6d3f1626e1e5cd648eeb36562715f7cd7e9ea86a0d7f",
-          "dc9bdce76d68d2e4d72267cf4e72b022",
-          "b6926d0ec82cec86c0d27ec9a33a0e0f",
-          "dc6f046c3008002041517a7c4f3ababe609cf02616fcccda39c075d1be4175f5",
-      },
-      {
-          "e2e4dee102fad0f47f60202269605589cd9cf70f816b34016796c74b766f3041",
-          "c5ce283033a3255ae14d42dff1e4c18a224ac79d084b285123421b105ee654c9",
-          "df180b91986c8c7000792f96d1faa61e30138330430a402322be1855089b0e7f",
-          "ccf9b77341c866465b474e2f4a3b1cf8",
-          "b6926d0ec82cec86c0d27ec9a33a0e0f",
-          "94e4ae89041437f39826704f02cb5d775226f34344635e592846417497a5020b",
-      },
-      {
-          "e2e4dee102fad0f47f60202269605589cd9cf70f816b34016796c74b766f3041",
-          "c5ce283033a3255ae14d42dff1e4c18a224ac79d084b285123421b105ee654c9",
-          "a0eee7e84c76e63fdae6e938b43330775eaf17d260e40b98c9e6616b668102a7",
-          "662c681cfec6f6d052ff0e2c1255f2c2",
-          "b6926d0ec82cec86c0d27ec9a33a0e0f",
-          "70bba3c48be9c75a144b1888ca3d21a6b21f52eec133981a024390a6a0ba36f9",
-      },
-      {
-          "e2e4dee102fad0f47f60202269605589cd9cf70f816b34016796c74b766f3041",
-          "c5ce283033a3255ae14d42dff1e4c18a224ac79d084b285123421b105ee654c9",
-          "c6acd2d90eb782c3053b366680ffa0e148de81fea198c87bb643869fd97e5cb0",
-          "908dc33ba80520f2f0f04e7890e3a3c0",
-          "b6926d0ec82cec86c0d27ec9a33a0e0f",
-          "f6efe1d76d270aac264aa35d03049d9ce63be1996d543aef00559219c8666f71",
-      },
-  };
-
-  HDNode node;
-  ed25519_secret_key private_key;
-  uint8_t chain_code[32];
-  ed25519_public_key public_key;
-  uint8_t salt[sizeof(public_key)];
-
-  uint8_t iv[AES_BLOCK_SIZE];
-  uint8_t buffer[FROMHEX_MAXLEN];
-
-  uint8_t input[FROMHEX_MAXLEN];
-  uint8_t output[FROMHEX_MAXLEN];
-
-  for (size_t i = 0; i < (sizeof(tests) / sizeof(*tests)); i++) {
-    nem_private_key(tests[i].private_key, private_key);
-
-    ck_assert(hdnode_from_xprv(0, 0, chain_code, private_key,
-                               ED25519_KECCAK_NAME, &node));
-    memcpy(public_key, fromhex(tests[i].public_key), 32);
-    memcpy(salt, fromhex(tests[i].salt), sizeof(salt));
-
-    size_t input_size = strlen(tests[i].input) / 2;
-    size_t output_size = strlen(tests[i].output) / 2;
-
-    memcpy(input, fromhex(tests[i].input), input_size);
-    memcpy(output, fromhex(tests[i].output), output_size);
-
-    memcpy(iv, fromhex(tests[i].iv), sizeof(iv));
-    ck_assert(hdnode_nem_encrypt(&node, public_key, iv, salt, input, input_size,
-                                 buffer));
-    ck_assert_uint_eq(output_size, NEM_ENCRYPTED_SIZE(input_size));
-    ck_assert_mem_eq(buffer, output, output_size);
-
-    memcpy(iv, fromhex(tests[i].iv), sizeof(iv));
-    ck_assert(hdnode_nem_decrypt(&node, public_key, iv, salt, output,
-                                 output_size, buffer));
-    ck_assert_uint_eq(input_size, NEM_DECRYPTED_SIZE(buffer, output_size));
-    ck_assert_mem_eq(buffer, input, input_size);
-  }
-}
-END_TEST
-
-START_TEST(test_nem_transaction_transfer) {
-  nem_transaction_ctx ctx;
-
-  uint8_t buffer[1024], hash[SHA3_256_DIGEST_LENGTH];
-
-  // http://bob.nem.ninja:8765/#/transfer/0acbf8df91e6a65dc56c56c43d65f31ff2a6a48d06fc66e78c7f3436faf3e74f
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "e59ef184a612d4c3c4d89b5950eb57262c69862b2f96e59c5043bf41765c482f"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_transfer(
-      &ctx, NEM_NETWORK_TESTNET, 0, NULL, 0, 0,
-      "TBGIMRE4SBFRUJXMH7DVF2IBY36L2EDWZ37GVSC4", 50000000000000, NULL, 0,
-      false, 0));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "0acbf8df91e6a65dc56c56c43d65f31ff2a6a48d06fc66e78c7f3436faf3e74f"),
-      sizeof(hash));
-
-  // http://bob.nem.ninja:8765/#/transfer/3409d9ece28d6296d6d5e220a7e3cb8641a3fb235ffcbd20c95da64f003ace6c
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "994793ba1c789fa9bdea918afc9b06e2d0309beb1081ac5b6952991e4defd324"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_transfer(
-      &ctx, NEM_NETWORK_TESTNET, 14072100, NULL, 194000000, 14075700,
-      "TBLOODPLWOWMZ2TARX4RFPOSOWLULHXMROBN2WXI", 3000000,
-      (uint8_t *)"sending you 3 pairs of paddles\n", 31, false, 2));
-
-  ck_assert(
-      nem_transaction_write_mosaic(&ctx, "gimre.games.pong", "paddles", 2));
-
-  ck_assert(nem_transaction_write_mosaic(&ctx, "nem", "xem", 44000000));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "3409d9ece28d6296d6d5e220a7e3cb8641a3fb235ffcbd20c95da64f003ace6c"),
-      sizeof(hash));
-
-  // http://chain.nem.ninja/#/transfer/e90e98614c7598fbfa4db5411db1b331d157c2f86b558fb7c943d013ed9f71cb
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "8d07f90fb4bbe7715fa327c926770166a11be2e494a970605f2e12557f66c9b9"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_transfer(
-      &ctx, NEM_NETWORK_MAINNET, 0, NULL, 0, 0,
-      "NBT3WHA2YXG2IR4PWKFFMO772JWOITTD2V4PECSB", 5175000000000,
-      (uint8_t *)"Good luck!", 10, false, 0));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "e90e98614c7598fbfa4db5411db1b331d157c2f86b558fb7c943d013ed9f71cb"),
-      sizeof(hash));
-
-  // http://chain.nem.ninja/#/transfer/40e89160e6f83d37f7c82defc0afe2c1605ae8c919134570a51dd27ea1bb516c
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "f85ab43dad059b9d2331ddacc384ad925d3467f03207182e01296bacfb242d01"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_transfer(
-      &ctx, NEM_NETWORK_MAINNET, 77229, NULL, 30000000, 80829,
-      "NALICEPFLZQRZGPRIJTMJOCPWDNECXTNNG7QLSG3", 30000000,
-      fromhex("4d9dcf9186967d30be93d6d5404ded22812dbbae7c3f0de5"
-              "01bcd7228cba45bded13000eec7b4c6215fc4d3588168c92"
-              "18167cec98e6977359153a4132e050f594548e61e0dc61c1"
-              "53f0f53c5e65c595239c9eb7c4e7d48e0f4bb8b1dd2f5ddc"),
-      96, true, 0));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "40e89160e6f83d37f7c82defc0afe2c1605ae8c919134570a51dd27ea1bb516c"),
-      sizeof(hash));
-
-  // http://chain.nem.ninja/#/transfer/882dca18dcbe075e15e0ec5a1d7e6ccd69cc0f1309ffd3fde227bfbc107b3f6e
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "f85ab43dad059b9d2331ddacc384ad925d3467f03207182e01296bacfb242d01"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_transfer(
-      &ctx, NEM_NETWORK_MAINNET, 26730750, NULL, 179500000, 26734350,
-      "NBE223WPKEBHQPCYUC4U4CDUQCRRFMPZLOQLB5OP", 1000000,
-      (uint8_t *)"enjoy! :)", 9, false, 1));
-
-  ck_assert(nem_transaction_write_mosaic(&ctx, "imre.g", "tokens", 1));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "882dca18dcbe075e15e0ec5a1d7e6ccd69cc0f1309ffd3fde227bfbc107b3f6e"),
-      sizeof(hash));
-}
-END_TEST
-
-START_TEST(test_nem_transaction_multisig) {
-  nem_transaction_ctx ctx, other_trans;
-
-  uint8_t buffer[1024], inner[1024];
-  const uint8_t *signature;
-
-  // http://bob.nem.ninja:8765/#/multisig/7d3a7087023ee29005262016706818579a2b5499eb9ca76bad98c1e6f4c46642
-
-  nem_transaction_start(
-      &other_trans,
-      fromhex(
-          "abac2ee3d4aaa7a3bfb65261a00cc04c761521527dd3f2cf741e2815cbba83ac"),
-      inner, sizeof(inner));
-
-  ck_assert(nem_transaction_create_aggregate_modification(
-      &other_trans, NEM_NETWORK_TESTNET, 3939039, NULL, 16000000, 3960639, 1,
-      false));
-
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &other_trans, 2,
-      fromhex(
-          "e6cff9b3725a91f31089c3acca0fac3e341c00b1c8c6e9578f66c4514509c3b3")));
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "59d89076964742ef2a2089d26a5aa1d2c7a7bb052a46c1de159891e91ad3d76e"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_multisig(&ctx, NEM_NETWORK_TESTNET, 3939039,
-                                            NULL, 6000000, 3960639,
-                                            &other_trans));
-
-  signature = fromhex(
-      "933930a8828b560168bddb3137df9252048678d829aa5135fa27bb306ff6562efb927554"
-      "62988b852b0314bde058487d00e47816b6fb7df6bcfd7e1f150d1d00");
-  ck_assert_int_eq(ed25519_sign_open_keccak(ctx.buffer, ctx.offset,
-                                            ctx.public_key, signature),
-                   0);
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "71cba4f2a28fd19f902ba40e9937994154d9eeaad0631d25d525ec37922567d4"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_multisig_signature(&ctx, NEM_NETWORK_TESTNET,
-                                                      3939891, NULL, 6000000,
-                                                      3961491, &other_trans));
-
-  signature = fromhex(
-      "a849f13bfeeba808a8a4a79d579febe584d831a3a6ad03da3b9d008530b3d7a79fcf7156"
-      "121cd7ee847029d94af7ea7a683ca8e643dc5e5f489557c2054b830b");
-  ck_assert_int_eq(ed25519_sign_open_keccak(ctx.buffer, ctx.offset,
-                                            ctx.public_key, signature),
-                   0);
-
-  // http://chain.nem.ninja/#/multisig/1016cf3bdd61bd57b9b2b07b6ff2dee390279d8d899265bdc23d42360abe2e6c
-
-  nem_transaction_start(
-      &other_trans,
-      fromhex(
-          "a1df5306355766bd2f9a64efdc089eb294be265987b3359093ae474c051d7d5a"),
-      inner, sizeof(inner));
-
-  ck_assert(nem_transaction_create_provision_namespace(
-      &other_trans, NEM_NETWORK_MAINNET, 59414272, NULL, 20000000, 59500672,
-      "dim", NULL, "NAMESPACEWH4MKFMBCVFERDPOOP4FK7MTBXDPZZA", 5000000000));
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "cfe58463f0eaebceb5d00717f8aead49171a5d7c08f6b1299bd534f11715acc9"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_multisig(&ctx, NEM_NETWORK_MAINNET, 59414272,
-                                            NULL, 6000000, 59500672,
-                                            &other_trans));
-
-  signature = fromhex(
-      "52a876a37511068fe214bd710b2284823921ec7318c01e083419a062eae5369c9c11c3ab"
-      "fdb590f65c717fab82873431d52be62e10338cb5656d1833bbdac70c");
-  ck_assert_int_eq(ed25519_sign_open_keccak(ctx.buffer, ctx.offset,
-                                            ctx.public_key, signature),
-                   0);
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "1b49b80203007117d034e45234ffcdf402c044aeef6dbb06351f346ca892bce2"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_multisig_signature(&ctx, NEM_NETWORK_MAINNET,
-                                                      59414342, NULL, 6000000,
-                                                      59500742, &other_trans));
-
-  signature = fromhex(
-      "b9a59239e5d06992c28840034ff7a7f13da9c4e6f4a6f72c1b1806c3b602f83a7d727a34"
-      "5371f5d15abf958208a32359c6dd77bde92273ada8ea6fda3dc76b00");
-  ck_assert_int_eq(ed25519_sign_open_keccak(ctx.buffer, ctx.offset,
-                                            ctx.public_key, signature),
-                   0);
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "7ba4b39209f1b9846b098fe43f74381e43cb2882ccde780f558a63355840aa87"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_multisig_signature(&ctx, NEM_NETWORK_MAINNET,
-                                                      59414381, NULL, 6000000,
-                                                      59500781, &other_trans));
-
-  signature = fromhex(
-      "e874ae9f069f0538008631d2df9f2e8a59944ff182e8672f743d2700fb99224aafb7a0ab"
-      "09c4e9ea39ee7c8ca04a8a3d6103ae1122d87772e871761d4f00ca01");
-  ck_assert_int_eq(ed25519_sign_open_keccak(ctx.buffer, ctx.offset,
-                                            ctx.public_key, signature),
-                   0);
-}
-END_TEST
-
-START_TEST(test_nem_transaction_provision_namespace) {
-  nem_transaction_ctx ctx;
-
-  uint8_t buffer[1024], hash[SHA3_256_DIGEST_LENGTH];
-
-  // http://bob.nem.ninja:8765/#/namespace/f7cab28da57204d01a907c697836577a4ae755e6c9bac60dcc318494a22debb3
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "84afa1bbc993b7f5536344914dde86141e61f8cbecaf8c9cefc07391f3287cf5"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_provision_namespace(
-      &ctx, NEM_NETWORK_TESTNET, 56999445, NULL, 20000000, 57003045, "gimre",
-      NULL, "TAMESPACEWH4MKFMBCVFERDPOOP4FK7MTDJEYP35", 5000000000));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "f7cab28da57204d01a907c697836577a4ae755e6c9bac60dcc318494a22debb3"),
-      sizeof(hash));
-
-  // http://bob.nem.ninja:8765/#/namespace/7ddd5fe607e1bfb5606e0ac576024c318c8300d237273117d4db32a60c49524d
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "244fa194e2509ac0d2fbc18779c2618d8c2ebb61c16a3bcbebcf448c661ba8dc"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_provision_namespace(
-      &ctx, NEM_NETWORK_TESTNET, 21496797, NULL, 108000000, 21500397, "misc",
-      "alice", "TAMESPACEWH4MKFMBCVFERDPOOP4FK7MTDJEYP35", 5000000000));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "7ddd5fe607e1bfb5606e0ac576024c318c8300d237273117d4db32a60c49524d"),
-      sizeof(hash));
-
-  // http://chain.nem.ninja/#/namespace/57071aad93ca125dc231dc02c07ad8610cd243d35068f9b36a7d231383907569
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "9f3c14f304309c8b72b2821339c4428793b1518bea72d58dd01f19d523518614"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_provision_namespace(
-      &ctx, NEM_NETWORK_MAINNET, 26699717, NULL, 108000000, 26703317, "sex",
-      NULL, "NAMESPACEWH4MKFMBCVFERDPOOP4FK7MTBXDPZZA", 50000000000));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "57071aad93ca125dc231dc02c07ad8610cd243d35068f9b36a7d231383907569"),
-      sizeof(hash));
-}
-END_TEST
-
-START_TEST(test_nem_transaction_mosaic_creation) {
-  nem_transaction_ctx ctx;
-
-  uint8_t buffer[1024], hash[SHA3_256_DIGEST_LENGTH];
-
-  // http://bob.nem.ninja:8765/#/mosaic/68364353c29105e6d361ad1a42abbccbf419cfc7adb8b74c8f35d8f8bdaca3fa/0
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "994793ba1c789fa9bdea918afc9b06e2d0309beb1081ac5b6952991e4defd324"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_mosaic_creation(
-      &ctx, NEM_NETWORK_TESTNET, 14070896, NULL, 108000000, 14074496,
-      "gimre.games.pong", "paddles", "Paddles for the bong game.\n", 0, 10000,
-      true, true, 0, 0, NULL, NULL, NULL,
-      "TBMOSAICOD4F54EE5CDMR23CCBGOAM2XSJBR5OLC", 50000000000));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "68364353c29105e6d361ad1a42abbccbf419cfc7adb8b74c8f35d8f8bdaca3fa"),
-      sizeof(hash));
-
-  // http://bob.nem.ninja:8765/#/mosaic/b2f4a98113ff1f3a8f1e9d7197aa982545297fe0aa3fa6094af8031569953a55/0
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "244fa194e2509ac0d2fbc18779c2618d8c2ebb61c16a3bcbebcf448c661ba8dc"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_mosaic_creation(
-      &ctx, NEM_NETWORK_TESTNET, 21497248, NULL, 108000000, 21500848,
-      "alice.misc", "bar", "Special offer: get one bar extra by bying one foo!",
-      0, 1000, false, true, 1, 1, "TALICE2GMA34CXHD7XLJQ536NM5UNKQHTORNNT2J",
-      "nem", "xem", "TBMOSAICOD4F54EE5CDMR23CCBGOAM2XSJBR5OLC", 50000000000));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "b2f4a98113ff1f3a8f1e9d7197aa982545297fe0aa3fa6094af8031569953a55"),
-      sizeof(hash));
-
-  // http://chain.nem.ninja/#/mosaic/269c6fda657aba3053a0e5b138c075808cc20e244e1182d9b730798b60a1f77b/0
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "58956ac77951622dc5f1c938affbf017c458e30e6b21ddb5783d38b302531f23"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_mosaic_creation(
-      &ctx, NEM_NETWORK_MAINNET, 26729938, NULL, 108000000, 26733538, "jabo38",
-      "red_token",
-      "This token is to celebrate the release of Namespaces and Mosaics on the "
-      "NEM system. "
-      "This token was the fist ever mosaic created other than nem.xem. "
-      "There are only 10,000 Red Tokens that will ever be created. "
-      "It has no levy and can be traded freely among third parties.",
-      2, 10000, false, true, 0, 0, NULL, NULL, NULL,
-      "NBMOSAICOD4F54EE5CDMR23CCBGOAM2XSIUX6TRS", 50000000000));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "269c6fda657aba3053a0e5b138c075808cc20e244e1182d9b730798b60a1f77b"),
-      sizeof(hash));
-
-  // http://chain.nem.ninja/#/mosaic/e8dc14821dbea4831d9051f86158ef348001447968fc22c01644fdaf2bda75c6/0
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "a1df5306355766bd2f9a64efdc089eb294be265987b3359093ae474c051d7d5a"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_mosaic_creation(
-      &ctx, NEM_NETWORK_MAINNET, 69251020, NULL, 20000000, 69337420, "dim",
-      "coin", "DIM COIN", 6, 9000000000, false, true, 2, 10,
-      "NCGGLVO2G3CUACVI5GNX2KRBJSQCN4RDL2ZWJ4DP", "dim", "coin",
-      "NBMOSAICOD4F54EE5CDMR23CCBGOAM2XSIUX6TRS", 500000000));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "e8dc14821dbea4831d9051f86158ef348001447968fc22c01644fdaf2bda75c6"),
-      sizeof(hash));
-}
-END_TEST
-
-START_TEST(test_nem_transaction_mosaic_supply_change) {
-  nem_transaction_ctx ctx;
-
-  uint8_t buffer[1024], hash[SHA3_256_DIGEST_LENGTH];
-
-  // http://bigalice2.nem.ninja:7890/transaction/get?hash=33a50fdd4a54913643a580b2af08b9a5b51b7cee922bde380e84c573a7969c50
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "994793ba1c789fa9bdea918afc9b06e2d0309beb1081ac5b6952991e4defd324"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_mosaic_supply_change(
-      &ctx, NEM_NETWORK_TESTNET, 14071648, NULL, 108000000, 14075248,
-      "gimre.games.pong", "paddles", 1, 1234));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "33a50fdd4a54913643a580b2af08b9a5b51b7cee922bde380e84c573a7969c50"),
-      sizeof(hash));
-
-  // http://bigalice2.nem.ninja:7890/transaction/get?hash=1ce8e8894d077a66ff22294b000825d090a60742ec407efd80eb8b19657704f2
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "84afa1bbc993b7f5536344914dde86141e61f8cbecaf8c9cefc07391f3287cf5"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_mosaic_supply_change(
-      &ctx, NEM_NETWORK_TESTNET, 14126909, NULL, 108000000, 14130509,
-      "jabo38_ltd.fuzzy_kittens_cafe", "coupons", 2, 1));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "1ce8e8894d077a66ff22294b000825d090a60742ec407efd80eb8b19657704f2"),
-      sizeof(hash));
-
-  // http://bigalice3.nem.ninja:7890/transaction/get?hash=694e493e9576d2bcf60d85747e302ac2e1cc27783187947180d4275a713ff1ff
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "b7ccc27b21ba6cf5c699a8dc86ba6ba98950442597ff9fa30e0abe0f5f4dd05d"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_mosaic_supply_change(
-      &ctx, NEM_NETWORK_MAINNET, 53377685, NULL, 20000000, 53464085, "abvapp",
-      "abv", 1, 9000000));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "694e493e9576d2bcf60d85747e302ac2e1cc27783187947180d4275a713ff1ff"),
-      sizeof(hash));
-
-  // http://bigalice3.nem.ninja:7890/transaction/get?hash=09836334e123970e068d5b411e4d1df54a3ead10acf1ad5935a2cdd9f9680185
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "75f001a8641e2ce5c4386883dda561399ed346177411b492a677b73899502f13"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_mosaic_supply_change(
-      &ctx, NEM_NETWORK_MAINNET, 55176304, NULL, 20000000, 55262704, "sushi",
-      "wasabi", 2, 20));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "09836334e123970e068d5b411e4d1df54a3ead10acf1ad5935a2cdd9f9680185"),
-      sizeof(hash));
-}
-END_TEST
-
-START_TEST(test_nem_transaction_aggregate_modification) {
-  nem_transaction_ctx ctx;
-
-  uint8_t buffer[1024], hash[SHA3_256_DIGEST_LENGTH];
-
-  // http://bob.nem.ninja:8765/#/aggregate/6a55471b17159e5b6cd579c421e95a4e39d92e3f78b0a55ee337e785a601d3a2
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "462ee976890916e54fa825d26bdd0235f5eb5b6a143c199ab0ae5ee9328e08ce"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_aggregate_modification(
-      &ctx, NEM_NETWORK_TESTNET, 0, NULL, 22000000, 0, 2, false));
-
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &ctx, 1,
-      fromhex(
-          "994793ba1c789fa9bdea918afc9b06e2d0309beb1081ac5b6952991e4defd324")));
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &ctx, 1,
-      fromhex(
-          "c54d6e33ed1446eedd7f7a80a588dd01857f723687a09200c1917d5524752f8b")));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "6a55471b17159e5b6cd579c421e95a4e39d92e3f78b0a55ee337e785a601d3a2"),
-      sizeof(hash));
-
-  // http://bob.nem.ninja:8765/#/aggregate/1fbdae5ba753e68af270930413ae90f671eb8ab58988116684bac0abd5726584
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "6bf7849c1eec6a2002995cc457dc00c4e29bad5c88de63f51e42dfdcd7b2131d"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_aggregate_modification(
-      &ctx, NEM_NETWORK_TESTNET, 6542254, NULL, 40000000, 6545854, 4, true));
-
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &ctx, 1,
-      fromhex(
-          "5f53d076c8c3ec3110b98364bc423092c3ec2be2b1b3c40fd8ab68d54fa39295")));
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &ctx, 1,
-      fromhex(
-          "9eb199c2b4d406f64cb7aa5b2b0815264b56ba8fe44d558a6cb423a31a33c4c2")));
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &ctx, 1,
-      fromhex(
-          "94b2323dab23a3faba24fa6ddda0ece4fbb06acfedd74e76ad9fae38d006882b")));
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &ctx, 1,
-      fromhex(
-          "d88c6ee2a2cd3929d0d76b6b14ecb549d21296ab196a2b3a4cb2536bcce32e87")));
-
-  ck_assert(nem_transaction_write_minimum_cosignatories(&ctx, 2));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "1fbdae5ba753e68af270930413ae90f671eb8ab58988116684bac0abd5726584"),
-      sizeof(hash));
-
-  // http://chain.nem.ninja/#/aggregate/cc64ca69bfa95db2ff7ac1e21fe6d27ece189c603200ebc9778d8bb80ca25c3c
-
-  nem_transaction_start(
-      &ctx,
-      fromhex(
-          "f41b99320549741c5cce42d9e4bb836d98c50ed5415d0c3c2912d1bb50e6a0e5"),
-      buffer, sizeof(buffer));
-
-  ck_assert(nem_transaction_create_aggregate_modification(
-      &ctx, NEM_NETWORK_MAINNET, 0, NULL, 40000000, 0, 5, false));
-
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &ctx, 1,
-      fromhex(
-          "1fbdbdde28daf828245e4533765726f0b7790e0b7146e2ce205df3e86366980b")));
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &ctx, 1,
-      fromhex(
-          "f94e8702eb1943b23570b1b83be1b81536df35538978820e98bfce8f999e2d37")));
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &ctx, 1,
-      fromhex(
-          "826cedee421ff66e708858c17815fcd831a4bb68e3d8956299334e9e24380ba8")));
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &ctx, 1,
-      fromhex(
-          "719862cd7d0f4e875a6a0274c9a1738f38f40ad9944179006a54c34724c1274d")));
-  ck_assert(nem_transaction_write_cosignatory_modification(
-      &ctx, 1,
-      fromhex(
-          "43aa69177018fc3e2bdbeb259c81cddf24be50eef9c5386db51d82386c41475a")));
-
-  keccak_256(ctx.buffer, ctx.offset, hash);
-  ck_assert_mem_eq(
-      hash,
-      fromhex(
-          "cc64ca69bfa95db2ff7ac1e21fe6d27ece189c603200ebc9778d8bb80ca25c3c"),
-      sizeof(hash));
 }
 END_TEST
 
@@ -9093,7 +9461,7 @@ static void test_compress_coord(const char *k_raw) {
 
   bignum256 x = {0}, y = {0};
   bn_read_be(compress + 1, &x);
-  uncompress_coords(curve, compress[0], &x, &y);
+  ck_assert_int_eq(uncompress_coords(curve, compress[0], &x, &y), 1);
 
   ck_assert(bn_is_equal(&expected_coords.x, &x));
   ck_assert(bn_is_equal(&expected_coords.y, &y));
@@ -9115,6 +9483,57 @@ START_TEST(test_compress_coords) {
 
   for (int i = 0; i < (int)(sizeof(k_raw) / sizeof(*k_raw)); i++)
     test_compress_coord(k_raw[i]);
+}
+END_TEST
+
+static void test_uncompress_coord_invalid(const ecdsa_curve *curve,
+                                          const bignum256 *x) {
+  bignum256 y = {0};
+
+  for (uint8_t odd = 0x02; odd <= 0x03; odd++) {
+    bn_one(&y);
+    ck_assert_int_eq(uncompress_coords(curve, odd, x, &y), 0);
+    ck_assert(bn_is_zero(&y));
+  }
+}
+
+static void test_uncompress_coord_non_residue(const ecdsa_curve *curve,
+                                              uint32_t x_raw) {
+  bignum256 x = {0};
+  bn_read_uint32(x_raw, &x);
+  test_uncompress_coord_invalid(curve, &x);
+}
+
+static void test_uncompress_coord_out_of_range(const ecdsa_curve *curve) {
+  bignum256 x = {0};
+
+  // x == prime
+  bn_copy(&curve->prime, &x);
+  test_uncompress_coord_invalid(curve, &x);
+
+  // x == prime + 1
+  bn_addi(&x, 1);
+  test_uncompress_coord_invalid(curve, &x);
+
+  // x == 2^256 - 1
+  bn_read_be(
+      fromhex(
+          "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
+      &x);
+  test_uncompress_coord_invalid(curve, &x);
+}
+
+START_TEST(test_uncompress_coords_invalid) {
+  // x coordinates for which x^3 + a*x + b is not a quadratic residue,
+  // i.e. there is no curve point with the given x coordinate
+  test_uncompress_coord_non_residue(&secp256k1, 5);
+  test_uncompress_coord_non_residue(&secp256k1, 7);
+  test_uncompress_coord_non_residue(&nist256p1, 1);
+  test_uncompress_coord_non_residue(&nist256p1, 2);
+
+  // x coordinates which are not fully reduced modulo prime
+  test_uncompress_coord_out_of_range(&secp256k1);
+  test_uncompress_coord_out_of_range(&nist256p1);
 }
 END_TEST
 
@@ -9463,6 +9882,1540 @@ START_TEST(test_zkp_bip340_verify_publickey) {
 }
 END_TEST
 
+START_TEST(test_expand_message_xmd_sha256) {
+  static struct {
+    const char *msg;
+    const char *dst;
+    const char *expected_output;
+  } tests[] = {
+      // https://www.rfc-editor.org/rfc/rfc9380.html#name-expand_message_xmdsha-256
+      {"", "QUUX-V01-CS02-with-expander-SHA256-128",
+       "68a985b87eb6b46952128911f2a4412bbc302a9d759667f87f7a21d803f07235"},
+      {"abc", "QUUX-V01-CS02-with-expander-SHA256-128",
+       "d8ccab23b5985ccea865c6c97b6e5b8350e794e603b4b97902f53a8a0d605615"},
+      {"abcdef0123456789", "QUUX-V01-CS02-with-expander-SHA256-128",
+       "eff31487c770a893cfb36f912fbfcbff40d5661771ca4b2cb4eafe524333f5c1"},
+      {"q128_"
+       "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+       "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+       "QUUX-V01-CS02-with-expander-SHA256-128",
+       "b23a1d2b4d97b2ef7785562a7e8bac7eed54ed6e97e29aa51bfe3f12ddad1ff9"},
+      {"a512_"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaa",
+       "QUUX-V01-CS02-with-expander-SHA256-128",
+       "4623227bcc01293b8c130bf771da8c298dede7383243dc0993d2d94823958c4c"},
+      {"", "QUUX-V01-CS02-with-expander-SHA256-128",
+       "af84c27ccfd45d41914fdff5df25293e221afc53d8ad2ac06d5e3e29485dadbee0d1215"
+       "87713a3e0dd4d5e69e93eb7cd4f5df4cd103e188cf60cb02edc3edf18eda8576c412b18"
+       "ffb658e3dd6ec849469b979d444cf7b26911a08e63cf31f9dcc541708d3491184472c2c"
+       "29bb749d4286b004ceb5ee6b9a7fa5b646c993f0ced"},
+      {"abc", "QUUX-V01-CS02-with-expander-SHA256-128",
+       "abba86a6129e366fc877aab32fc4ffc70120d8996c88aee2fe4b32d6c7b6437a647e6c3"
+       "163d40b76a73cf6a5674ef1d890f95b664ee0afa5359a5c4e07985635bbecbac65d747d"
+       "3d2da7ec2b8221b17b0ca9dc8a1ac1c07ea6a1e60583e2cb00058e77b7b72a298425cd1"
+       "b941ad4ec65e8afc50303a22c0f99b0509b4c895f40"},
+      {"abcdef0123456789", "QUUX-V01-CS02-with-expander-SHA256-128",
+       "ef904a29bffc4cf9ee82832451c946ac3c8f8058ae97d8d629831a74c6572bd9ebd0df6"
+       "35cd1f208e2038e760c4994984ce73f0d55ea9f22af83ba4734569d4bc95e18350f740c"
+       "07eef653cbb9f87910d833751825f0ebefa1abe5420bb52be14cf489b37fe1a72f7de2d"
+       "10be453b2c9d9eb20c7e3f6edc5a60629178d9478df"},
+      {"q128_"
+       "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+       "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+       "QUUX-V01-CS02-with-expander-SHA256-128",
+       "80be107d0884f0d881bb460322f0443d38bd222db8bd0b0a5312a6fedb49c1bbd88fd75"
+       "d8b9a09486c60123dfa1d73c1cc3169761b17476d3c6b7cbbd727acd0e2c942f4dd96ae"
+       "3da5de368d26b32286e32de7e5a8cb2949f866a0b80c58116b29fa7fabb3ea7d520ee60"
+       "3e0c25bcaf0b9a5e92ec6a1fe4e0391d1cdbce8c68a"},
+      {"a512_"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaa",
+       "QUUX-V01-CS02-with-expander-SHA256-128",
+       "546aff5444b5b79aa6148bd81728704c32decb73a3ba76e9e75885cad9def1d06d6792f"
+       "8a7d12794e90efed817d96920d728896a4510864370c207f99bd4a608ea121700ef01ed"
+       "879745ee3e4ceef777eda6d9e5e38b90c86ea6fb0b36504ba4a45d22e86f6db5dd43d98"
+       "a294bebb9125d5b794e9d2a81181066eb954966a487"},
+  };
+  for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {
+    const size_t output_length = strlen(tests[i].expected_output) / 2;
+    uint8_t output[output_length];
+    uint8_t expected_output[output_length];
+
+    memcpy(expected_output, fromhex(tests[i].expected_output), output_length);
+
+    int res = expand_message_xmd_sha256(
+        (uint8_t *)tests[i].msg, strlen(tests[i].msg), (uint8_t *)tests[i].dst,
+        strlen(tests[i].dst), output, output_length);
+    ck_assert_int_eq(res, true);
+    ck_assert_mem_eq(output, expected_output, output_length);
+  }
+}
+END_TEST
+
+START_TEST(test_hash_to_curve_p256) {
+  static struct {
+    const char *msg;
+    const char *dst;
+    const char *expected_x;
+    const char *expected_y;
+  } tests[] = {
+      // https://www.rfc-editor.org/rfc/rfc9380.html#name-p256_xmdsha-256_sswu_ro_
+      {"", "QUUX-V01-CS02-with-P256_XMD:SHA-256_SSWU_RO_",
+       "2c15230b26dbc6fc9a37051158c95b79656e17a1a920b11394ca91c44247d3e4",
+       "8a7a74985cc5c776cdfe4b1f19884970453912e9d31528c060be9ab5c43e8415"},
+      {"abc", "QUUX-V01-CS02-with-P256_XMD:SHA-256_SSWU_RO_",
+       "0bb8b87485551aa43ed54f009230450b492fead5f1cc91658775dac4a3388a0f",
+       "5c41b3d0731a27a7b14bc0bf0ccded2d8751f83493404c84a88e71ffd424212e"},
+      {"abcdef0123456789", "QUUX-V01-CS02-with-P256_XMD:SHA-256_SSWU_RO_",
+       "65038ac8f2b1def042a5df0b33b1f4eca6bff7cb0f9c6c1526811864e544ed80",
+       "cad44d40a656e7aff4002a8de287abc8ae0482b5ae825822bb870d6df9b56ca3"},
+      {"q128_"
+       "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+       "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+       "QUUX-V01-CS02-with-P256_XMD:SHA-256_SSWU_RO_",
+       "4be61ee205094282ba8a2042bcb48d88dfbb609301c49aa8b078533dc65a0b5d",
+       "98f8df449a072c4721d241a3b1236d3caccba603f916ca680f4539d2bfb3c29e"},
+      {"a512_"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       "aaaaaaaaaaaaaaa",
+       "QUUX-V01-CS02-with-P256_XMD:SHA-256_SSWU_RO_",
+       "457ae2981f70ca85d8e24c308b14db22f3e3862c5ea0f652ca38b5e49cd64bc5",
+       "ecb9f0eadc9aeed232dabc53235368c1394c78de05dd96893eefa62b0f4757dc"},
+  };
+  for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {
+    curve_point point = {0};
+    uint8_t expected_x[32] = {0};
+    uint8_t expected_y[32] = {0};
+    uint8_t x[32] = {0};
+    uint8_t y[32] = {0};
+
+    memcpy(expected_x, fromhex(tests[i].expected_x), 32);
+    memcpy(expected_y, fromhex(tests[i].expected_y), 32);
+
+    int res = hash_to_curve_p256((uint8_t *)tests[i].msg, strlen(tests[i].msg),
+                                 (uint8_t *)tests[i].dst, strlen(tests[i].dst),
+                                 &point);
+    bn_write_be(&point.x, x);
+    bn_write_be(&point.y, y);
+    ck_assert_int_eq(res, true);
+    ck_assert_mem_eq(x, expected_x, 32);
+    ck_assert_mem_eq(y, expected_y, 32);
+  }
+}
+END_TEST
+
+START_TEST(test_hash_to_curve_optiga) {
+  static struct {
+    const char *input;
+    const char *public_key;
+  } tests[] = {
+      {"0000000000000000000000000000000000000000000000000000000000000000",
+       "043d2ce2e6ab3d75430c7ce3627d840fef7856bf6a1b4aa7579d583e5906bb3c897ee7a"
+       "af81ebe6d18a2534e563ba67bb71964d0494737e282f9a99c8370cc7ea6"},
+  };
+  for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {
+    uint8_t input[32] = {0};
+    uint8_t expected_public_key[65] = {0};
+    uint8_t public_key[65] = {0};
+
+    memcpy(input, fromhex(tests[i].input), 32);
+    memcpy(expected_public_key, fromhex(tests[i].public_key), 65);
+
+    int res = hash_to_curve_optiga(input, public_key);
+    ck_assert_int_eq(res, true);
+    ck_assert_mem_eq(public_key, expected_public_key, 65);
+  }
+}
+END_TEST
+
+START_TEST(test_der_length) {
+  static struct {
+    const char *der;
+    const size_t len;
+  } tests[] = {
+      {"00", 0},
+      {"01", 1},
+      {"7f", 127},
+      {"8180", 128},
+      {"81ff", 255},
+      {"820100", 256},
+      {"82ffff", 65535},
+      {"83010000", 65536},
+      {"83ffffff", 16777215},
+      {"8401000000", 16777216},
+      {"8489abcdef", 2309737967},
+  };
+  for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {
+    uint8_t input[5] = {0};
+    uint8_t output[5] = {0};
+    size_t length = 0;
+    size_t input_size = strlen(tests[i].der) / 2;
+    memcpy(input, fromhex(tests[i].der), input_size);
+
+    // Test der_read_length().
+    BUFFER_READER reader = {0};
+    buffer_reader_init(&reader, input, input_size);
+    int res = der_read_length(&reader, &length);
+    ck_assert_int_eq(res, true);
+    ck_assert_uint_eq(length, tests[i].len);
+
+    // Test der_write_length().
+    BUFFER_WRITER writer = {0};
+    buffer_writer_init(&writer, output, sizeof(output));
+    res = der_write_length(&writer, length);
+    ck_assert_int_eq(res, true);
+    ck_assert_uint_eq(buffer_written_size(&writer), input_size);
+    ck_assert_mem_eq(output, input, input_size);
+  }
+}
+END_TEST
+
+START_TEST(test_der_reencode_int) {
+  static struct {
+    const char *input;
+    const char *output;
+  } tests[] = {
+      {"020f000000000000007f01020304050607", "02087f01020304050607"},
+      {"020f000000000000008001020304050607", "0209008001020304050607"},
+      {"02207f0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+       "02207f0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"},
+      {"0220800102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+       "022100800102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1"
+       "f"},
+      {"0220007f0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e",
+       "021f7f0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e"},
+      {"022000800102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e",
+       "022000800102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e"},
+  };
+  for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {
+    uint8_t input[35] = {0};
+    size_t input_size = strlen(tests[i].input) / 2;
+    memcpy(input, fromhex(tests[i].input), input_size);
+    BUFFER_READER reader = {0};
+    buffer_reader_init(&reader, input, input_size);
+
+    uint8_t expected_output[35] = {0};
+    size_t expected_output_size = strlen(tests[i].output) / 2;
+    memcpy(expected_output, fromhex(tests[i].output), expected_output_size);
+
+    uint8_t output[35] = {0};
+    BUFFER_WRITER writer = {0};
+    buffer_writer_init(&writer, output, sizeof(output));
+
+    // Test der_reencode_int().
+    int res = der_reencode_int(&reader, &writer);
+    ck_assert_int_eq(res, true);
+    ck_assert_uint_eq(buffer_written_size(&writer), expected_output_size);
+    ck_assert_mem_eq(output, expected_output, expected_output_size);
+  }
+}
+END_TEST
+
+START_TEST(test_elligator2) {
+  static struct {
+    const char *input;
+    const char *output;
+  } tests[] = {
+      // https://elligator.org/vectors/curve25519_direct.vec
+      {"0000000000000000000000000000000000000000000000000000000000000000",
+       "0000000000000000000000000000000000000000000000000000000000000000"},
+      {"66665895c5bc6e44ba8d65fd9307092e3244bf2c18877832bd568cb3a2d38a12",
+       "04d44290d13100b2c25290c9343d70c12ed4813487a07ac1176daa5925e7975e"},
+      {"673a505e107189ee54ca93310ac42e4545e9e59050aaac6f8b5f64295c8ec02f",
+       "242ae39ef158ed60f20b89396d7d7eef5374aba15dc312a6aea6d1e57cacf85e"},
+      {"990b30e04e1c3620b4162b91a33429bddb9f1b70f1da6e5f76385ed3f98ab131",
+       "998e98021eb4ee653effaa992f3fae4b834de777a953271baaa1fa3fef6b776e"},
+      {"341a60725b482dd0de2e25a585b208433044bc0a1ba762442df3a0e888ca063c",
+       "683a71d7fca4fc6ad3d4690108be808c2e50a5af3174486741d0a83af52aeb01"},
+      {"922688fa428d42bc1fa8806998fbc5959ae801817e85a42a45e8ec25a0d7541a",
+       "696f341266c64bcfa7afa834f8c34b2730be11c932e08474d1a22f26ed82410b"},
+      {"0d3b0eb88b74ed13d5f6a130e03c4ad607817057dc227152827c0506a538bb3a",
+       "0b00df174d9fb0b6ee584d2cf05613130bad18875268c38b377e86dfefef177f"},
+      {"01a3ea5658f4e00622eeacf724e0bd82068992fae66ed2b04a8599be16662e35",
+       "7ae4c58bc647b5646c9f5ae4c2554ccbf7c6e428e7b242a574a5a9c293c21f7e"},
+      {"1d991dff82a84afe97874c0f03a60a56616a15212fbe10d6c099aa3afcfabe35",
+       "f81f235696f81df90ac2fc861ceee517bff611a394b5be5faaee45584642fb0a"},
+      {"185435d2b005a3b63f3187e64a1ef3582533e1958d30e4e4747b4d1d3376c728",
+       "f938b1b320abb0635930bd5d7ced45ae97fa8b5f71cc21d87b4c60905c125d34"},
+      {"b98d026c2a247fd113596f4317d8ff9f89f172c4be46320a5e82f579b953b633",
+       "19f98122afbd38dd5b97afc07fe89c00d9d45834a25ae851e527e34a5e763c07"},
+      {"69599ab5a829c3e9515128d368da7354a8b69fcee4e34d0a668b783b6cae550f",
+       "09024abaaef243e3b69366397e8dfc1fdc14a0ecc7cf497cbe4f328839acce69"},
+      {"409f76202dcc3280d14a9bc87b5f474349bbb6325e92733e0feee571a7f2462a",
+       "16235355f04bef29019ec6903788b9ee56214d1fdb60ddcc9f9bdc2816a3b132"},
+      {"9172922f96d2fa41ea0daf961857056f1656ab8406db80eaeae76af58f8c9f10",
+       "beab745a2a4b4e7f1a7335c3ffcdbd85139f3a72b667a01ee3e3ae0e530b3372"},
+      {"6850a20ac5b6d2fa7af7042ad5be234d3311b9fb303753dd2b610bd566983201",
+       "1287388eb2beeff706edb9cf4fcfdd35757f22541b61528570b86e8915be1530"},
+      {"84417826c0e80af7cb25a73af1ba87594ff7048a26248b5757e52f2824e06831",
+       "51acd2e8910e7d28b4993db7e97e2b995005f26736f60dcdde94bdf8cb542251"},
+      {"b0fbe152849f49034d2fa00ccc7b960fad7b30b6c4f9f2713eb01c147146ad31",
+       "98508bb3590886af3be523b61c3d0ce6490bb8b27029878caec57e4c750f993d"},
+      {"a79d61017ca66f33fe88551437480dd28d4f0f36a9a000fd859b433add37d224",
+       "868916ddbfc34c7318dc28bf60a50d4c6a869654d1500b55da67c30f0dca8f52"},
+      {"10fcdaa10cc6dec8f14f40527d44cb7c3b251e3d050ee5e0f7d8eb84de3f6730",
+       "b89c0c7ea8437775e39ed2562c4abff6d494ac21ff8feeb761a14cf7b0fcf672"},
+      {"dce43ff0b17076fcdda6b75fd2ff198238f09aac92005f3ae933d16309135804",
+       "30e4c1de9adaba8fe4253c0389447e08dc1cbaf8bf7599bd9eb90f008c075a76"},
+      {"f89544949536d01342f1260c8faa3f73814b64ccda14bea2b33a2c3bb5d8272b",
+       "b02e403a6d3ca67afdf316f60a711a625b42e8c1d14bf577409bb19dc9a4646b"},
+      {"c30c2b4d8b3470e15016857187eaafd94f1682eb7bb04e8198b9c5d5ea65c20d",
+       "28558a909e53855f4319ebd7e4c3fb38e7e2de64dde94096060f5b3a72ee2f02"},
+      {"a0ca9ff75afae65598630b3b93560834c7f4dd29a557aa29c7becd49aeef3713",
+       "3c5fad0516bb8ec53da1c16e910c23f792b971c7e2a0ee57d57c32e3655a646b"},
+      {"c1447f768ab7cee8c79efa7a7046e54d7fa525ff6f407cda3b452fff1a00d12b",
+       "6f4aabaa4db9acf69a9aab373c58c1e1eb556be27a83c5b38d794cc69077386d"},
+      {"53c901818418331d4c60add01d312c2a43d37a6488e3f11049ed9733b32a1f13",
+       "9a4603d2b8b08371ba5cf57cacc3e0678a9ef02b169dd048a09cf35a7b972f03"},
+      {"59d974e7773b58bc3a5dad7e5978fe3fe05407989ffd12ef86daa435284bd01f",
+       "d4551dda6f038831d2922caa961e8b9183b66f58045ca1bd3bae51b1abac953c"},
+      {"1d4e6df41544fb75740bae6a1b76932e1ccc463e0a4d3feb7da1e3e05bd59717",
+       "20a48a6e898dd507871fb8affbb4545f3a1d4232911cddb9238f3838a6cfe224"},
+      {"6d7504f9ddbb88a0189766abfd3ef4d23004f09a474578d239a66fd25762d436",
+       "4f3811de70a3f8f1292988b942b4c4389990c84666577001a4ae1050af86b24e"},
+      {"acc9ef51e2a2302dfce6527ba4ba4e1b2d6e45c0ee9f310a843335969e474f3e",
+       "81830f021f9226aeaef39088697b58aba5a786a895b729c1750a706aba52d928"},
+      {"49bce04ead971c953a28cfacbb243ee120d2aaee2fe5335be7781c8ad6ddd220",
+       "a8225e34d582dd2f7b20ca016124baa651940ae1cc4235233dbba3354b5bb130"},
+      {"f74010ce44f7315f6fa9f160db8cc36de4f950cc9abc3740c8f36edda26d093c",
+       "12fb44eb87b638749703d545b2591d69bb127fabb75a838936d76478b8b7a67e"},
+      {"065d251b785d4ac4eb3d72abd076a06ece7b2bb56259e8df47a93476068dad3e",
+       "73cfe8edb2a812f5f2c95f5e03288b4c467a6b2d049e92bd610e05536f3c1828"},
+      {"7b847e4ebaa0863a6f88395414b4c71b46749c33171ad8f0e4d274bd8764841c",
+       "e52f1a315163fb514c397b992f1520c8029fe874091a73c5fcbdeca7276f741b"},
+      {"83be476de634460b5c802c5d2c509acc039a45845bdd30890db2f49244bcc40d",
+       "bc5f960e8eebe12ae7bb32da9ceec44cdc0252e28bce8e94140f2ac8edb5e009"},
+      {"0df7e65e2c7ebd3d24919aeea20505d866e6f7a03ee9a11e378e9b4a02a2be2e",
+       "339d5931d273106cf2df52f4bf882cf2b5bf2ce607d1b02a68b446a87348372d"},
+      {"97350b0977d06146bd7609bfadc8af713d3c97af2929625e44ccdb66791c5427",
+       "95a07c43f29abbe3d5669cfeb47e9deb6ffabd750747fd00d7b6a6a961824a09"},
+      {"4de3fc72e672419c49d5ab43c350d54f1b85babc2efe147ebed9fb7a88567206",
+       "172c80045d66f23c288af430e6c0b4858c0c25d5fb3ffdda51e5d49306e5914b"},
+      {"ae86df433f1a10722ea8830701033a389b9a5658aa7cd5222b22c6eb35af4200",
+       "ffa827a11292ce6227c8b733ed23bb8f7ac0c228882d58d846841613ff0e553c"},
+      {"36d517adeb3e37f8bf7b27a04518f9cd8ed112ef70e2481592bad507e83d370e",
+       "2e42504c343178102d2b64b3c546b85ec087b9a3049d01540efd9dd5533afc30"},
+      {"65953a9ab4c544df848a1d305222eadcc2239e65cd3d937d9ec38c2e4151e522",
+       "cb770813e75783503d18934e5ed5501f9dc6ee95f7fe0a5394ca9400c78e9012"},
+      {"d6916059a6c1633568bcc0e6778ad64ce74eb3b940dab7502492a6d8401ab331",
+       "9d0b3a8f98930853d5ce855a9fadc74b8b46e5ff7efe7e38348919455611ee4f"},
+      {"9de65213b5fee99d5f12044d5ad34f5e5cc0bec810306fdd80035b0a383eaa35",
+       "bd7826a4e359bdc02b44ed6c0c88150e347c21aa3c9efb219990a25946f6ca24"},
+      {"2ba79130ca3e18293e91f414da769124875d4bd16596774ec07b743b92409a2a",
+       "f59213b5ce7f85f96ea55b2e848942dca95bf72cae42ebda4b7fb2908007fe08"},
+      {"ea629e6c5c876e330b138c039cfc5f26b140191d700da3f3524295839f0c0904",
+       "5677b2ccac1ee955bfcadb6eecc9abb31fac150ee09d6a4a9415b9a352c3d019"},
+      {"f85393caffdd45ff11884d57a11d636497d2c051bfddd1dd2daa720a3ad0e41e",
+       "7ca81cbc7bb7754c2c0682dad1c1bc9c3ebb9202fb2e92101cb2bc421e6dd13f"},
+      {"05907fe6f7ccee83a3edfad91b9bee6b32b032cb410ea8bd47631e6eb1b9db3b",
+       "3f5004865de81cc592f0fd886d844b4be67cfe09e8537bf1a151ac2bebaeed06"},
+      {"4c8f1fa41c0474d764adb3058cf43d42c59144b78fc944f681ddca24584a7410",
+       "5ed0e4cffb8c8f529fe95a08addfcb551b91315b1ad1d599d23336373101821b"},
+      {"a17b81e83e8df0e756e5ee78be90ecca82a655730eb7ec7e9772bb573238f304",
+       "4e11595bee0b56d913a3c0ab84744fefc856d19dfe03d3e6a9053abc51d3a827"},
+      {"6b4f01976aa5ef0499d8db79abf11afced47e13828e5e17ac89e30d9c0fbad34",
+       "c891167508580444fceb262b20ceb5bbebc6fc90e711ae34af3e2e1f13591f3e"},
+      {"1036188858ad4a53b9808c969e6234c3d44c1dc88a5e66e609fae829db868e3a",
+       "58b2d775c360a709cb4c782591dda15b7890eac0cc7e187806a4d7a4d976b579"},
+      {"b254226a148d8a70492c4a06db182b5f75459da97b930007882e37de7e34b831",
+       "943e0c1965f0a48005ebc09c3b0467a73a8f0dc15baaea8246e6e23ad78ed373"},
+      {"14c8805aa84895acf1cbf6d0dc01798ab28e74a88ca522986ea35c0457c6dc28",
+       "77f22c29a3684e9ca09fc10e914a5c2f72a5137c55d196eade12f39299d95b6d"},
+      {"c5a5617802640970768db50bffceaa5132522f5023d3b463c9aef6cc74393426",
+       "14b81b87c1794cfcfc95be94ab42ecf4d1f74acda9ab6b349c3c7051d779b476"},
+      {"0d281e20ec2e3561a20ebc908c1c5e9ffb1f850e597ffc91c8861d1c57ef3a3e",
+       "4cb81c5f44401492c7a6623452cfe1f1d7a6e54c283b469e5fcd535a299f7811"},
+      {"100ac1f37bf0621e6527ae18d685629dc3bd922c31bd8308b4c3a8f02f358e06",
+       "ea330c4a059829bde2b8b4cb97a4e7e06fa57be8182ad35f051811ae9519c60f"},
+      {"2eda104fea9cc2d548ec6b3714466b866551b118f8cbdf752387cf7f315f0b3c",
+       "bf90fe4fb92c11a0e80c7033a7cebbcc53560e5e0c4976da05db9d357d98c53d"},
+      {"ae81ecf028f19e93a794aac7e960d318e03e23c7626fa4ab261b3e415813931b",
+       "5b710c56c6bf097180bc83a4e48a2a4c36d2049bd653b9927e48a49e7843796a"},
+      {"13a07ed64c8fe69d6ece6f692bdceb74438420c22c9e30000bf09401f40f3028",
+       "7d936e5d9fa4c3143a533a5c1791d2746788571500f792a2f2a25a4727b13625"},
+      {"78886502d83647870e537e138808d0d1f01f941958caa1ca541c4172eddd7a36",
+       "9523a6af303364520c9b19475c1ba34847cd9d10e35a2c773f916d71fe014707"},
+      {"c68d4ceead9a188d00ddcda391c5c036ecd5cd281f243aacaa327bbbf3384c3a",
+       "7b3dfda94889b562373af0b01f717451eaee15601c104433d3ecc58cf104c552"},
+      {"08299526e422b03dc9e74cfc37c07159fec719cebfef41ed801a3837066dd60c",
+       "bf1456d4c982a296cba8f1246db8e650e51accf26358d819374c590778dc703e"},
+      {"e516613b85ee24ee2ac97d70a2683131254bb0e0253cd1e77f5d18bc13847137",
+       "ffb93511e2294c00f7413699d0b021f210320a712a38842a50356086da0b425d"},
+      {"3829a8c39d2152c9c474f804edabedb82d1e51c621ad9880c5ac3fa1c8080622",
+       "48fef3db414e9ecbbae22b3dd0c38d8417130357374e0e1b539c263e64c08c2e"},
+      {"2d7564b0431d5d724744c5a9facf4e679dd8eb8fdf32c73fb2be92a65d50ad39",
+       "f8cbc4d1b9fa811e46ec6461c7f1e198191772531df34b8de0cbac623b48824e"},
+      {"dbf28e226039b4291d0307169562dd7e80d23ce4ceb45b7b078349f8c50a5a3e",
+       "778f79319847bfe6408023d6de0c2999b51c27e759f1916b715ff145a8056b6b"},
+      {"0510e1e919a24a8a782607e957954eae4fe8335ef42b243d2b8d526690b2213f",
+       "0b1a23f0720626f078d9ddb5001350e822b0483080135bd9b6ff39c5183e0c0c"},
+      {"1d4156af645c1915e905e86b01c82e7739526c1ca9dee753def7cc3f5205dc38",
+       "5ed8d237564cb97cd55f02967348f337524a92caeb4aa8e84dd1bd4736b1e777"},
+      {"2e6b3fb2ab3b4b9333c30d6fbcc619e096832bd4f27c33c8934a784556c20a31",
+       "01281046f80bdf45ac905b5a534fe4d5606dccf776ec353f795f8095a109830e"},
+      {"8be8bb07f75e4f14dad37a9d71f9debce6d9ff6d0e2e831e3af61e5dafcf7f1c",
+       "e87d8cbc7fcd68c3ca4d20ef9a833a3a6282b162e0b2280af2a3287e5f5f4f2f"},
+      {"918348cc15950e2d21940da1f6f26e0111ac3a84af976fbb85d872b8d3375d23",
+       "d8a7d46a47d5ea29ae321ebe7531b12b9bd68efd45e5f8398121c25e701b4621"},
+      {"e330ebf9a0a09331ffb9690f57934b855e35f319966ceeaacbf6614eb912352f",
+       "240fce810c4f4aaee00bf7d29abaa29a70ea9352c1d892aee79a46ed4b6abd1a"},
+      {"ca4e9d3319c955caf99827a0dce25d4d3d21330740c024bab3a1cf65dda8fa2e",
+       "6e18546401c4be1e3382f693c9aeef8e29cba23b97ffda97953d4a521ddce847"},
+      {"f48bddc8ba6756104cbc5270e93c940351ffe3bf637701c5704860e8bd6c3c0a",
+       "399f3ebd61c4adc300ab9a6ecd0f2032fbed95114b9073aca0351b0c9d9c8554"},
+      {"05ae3acb5b333b349f555340317d14eb252c498f4b5b7f0120863c046df25e13",
+       "94c99367e2b56883160d5ad49b1cd027b1344bd16b7d84b58616b44ec3eeb119"},
+      {"f6133f9040410095b7420cca15c7c3edaa48f5c88f712022cc52115480cd491b",
+       "d8c7b1366530810f8e0f7eab483acb1ea23351f8ce48d3dde704ee0e648a0762"},
+      {"ca15df20fb126dd6cba6069c4d057c9f5846774ea2959c8242442b491c1db603",
+       "226e64adfd089c41f0c660e235a11591727db48171b2bb76e0ebafc02bff1b24"},
+      {"caf135ca09763e9259434f9be79c151430fa5a5145a5406b37733499086ac11a",
+       "669ec25bb09147237cff26a238dcdbb869f4cdb40f04326dbc68eb556087dd67"},
+      {"0c6e825aea8f0d5cb84ead458813e956094b8d306bc3518f00a3e06d92fd0038",
+       "7bdabef5754857d5805be8eb423dbd31695e61c8ecc10b693005d20475d12933"},
+      {"7a6685fd00c9ac478ae4878017ef4f4816dc8489f5fbb8122af687a8c7fc173d",
+       "731ab275727d776f593c98995312181b8649bbbc5086832e0247c04812343a0a"},
+      {"f08f58072bf17d2632344d4c2ec877849c624a1514e1df599ae161d77394e20c",
+       "9045a3daa55cde4bde863c9953b2bd105a9dd114ae5eeb77bdf9b1aac416f431"},
+      {"5f11086c6b4e290c6f7a19b428062c19f94293bb6ae863e6661e7cd46112430f",
+       "c149c23a0b660ea5da8bc8f6004ed3533732d524b4023915b1132b107b198b5c"},
+      {"230030447df3d9a9634091503eb94ee39737a8690c3f61bb122c7264bc00083d",
+       "63533931ea7fc2446f686678602dfc5c08596c1ded9b6382a1ba30158d2d036c"},
+      {"e014bb17434c3afba159c76328093ab0779073a40416051fd4ec4dbd12bc2737",
+       "923878089012dc6460b49d59a1c866878a950293943048f082ecd6dc12a7c37f"},
+      {"a6de26c5b78e7d026b461b618fe621fe15a1b73f66eb888a39ad2fd8d765c02f",
+       "a6486fec438a8c02719ee43477fc3baa4d5bc96defdae46b0858fe56bda30a63"},
+      {"14a7aa0360bb1f5b60f2fd28c3c370d7d560cead49aa15452c5acfe961227d12",
+       "b264722169444cad7e94ca1d9d0981f27c0654e322d1a0dce5e83cbce4e3114c"},
+      {"b39f23638ef80f290a18df4f01a78f52f95594a030decf99f9a7f1501e320737",
+       "86be13dc0760d575d6dd82f4a24995737fe57f979fa64014537af371f38d0d16"},
+      {"2ab3090ae695ab5a8be8ca3e7ce9d1b0731cbd999686ecdcea6a32757c2a6c03",
+       "9d555bd024126df6a9e2c016a29f2bd997f24e1b1a0456332a746c2f53ac3620"},
+      {"1ea131a74b812554f32a9b9b51dd8e8008c7e5dc065b9864c86e8b3b1dbf111e",
+       "be94dd73684261991d7fc5c5c0ec1a19b93f668eafe006d85478b032c3970158"},
+      {"d298c05fd81f21dd1c27a2b0d75089d50ed25a91d42a7cd3a4b86de6f5f43a26",
+       "fedc39590410c38a1498450ea92145ee34a2a3c10830f859b90cb5251904255e"},
+      {"fbdbe3cb4a82278caaaedd21ccb1b77f93849073a11722b12880da02f8d0ae3b",
+       "b1fbbc3b0c25f506d291e3ce0a0eaa5729caf55efdb0f0c25333de43ec12753c"},
+      {"5261b23ebb1be5a1f00dedc499fe2d97d74cfe058f5038873b604ac662bb0f31",
+       "14b4854695f07d9220edfc964b0f4a052843ab08ae6eaa2c046bea951d4b5008"},
+      {"f5341a8229f50d5781b8d87d43bda44b3cf9cbd33fc461f8962c5d98f79c421d",
+       "12335ee256477057c10a7a7f4c115962e6dc2e8ed8547f2e8b76e701cec62215"},
+      {"7157701e0b85a69520112caed1e8e215b4460be7c6779dd95c1175d06b6bab3b",
+       "f48e1e7230a18383820d7a3dc912e2b0726f6ee5dc4a5e6744096ef95da5090b"},
+      {"ef42d90bc355b8c2aa1516b55cdb3dfcc897a1af505738f2b67f31c1cca7bc0f",
+       "2777938f38843d91a170d647de2e05c599ed5641b833608fe0dc742483f0e00f"},
+      {"6f8fe7c709a31163e7660a2067abd95ee5436c1055f04d33b76db9a88c7d871b",
+       "89332639ead9698e0a9bf4fe2979a5045a391190fa15c7e8f3884007b7e9da13"},
+      {"55dcb4ffb1aa83e7b55ab6a94ffd39bdaef28e69637241c0ad62fa581d1a1a3b",
+       "ef80876a594c0cfd7dd5a80b526b89fcf5aa5f5dcca4401575aa312c330ab933"},
+      {"0fca979d853fe2468d5c0bf30fe60b9d9ad380f9c788b39297627f4f4c00612c",
+       "9912b2ef49e4807e124fbdfb7fd0e1cf5e3de3d03711e1610ce5ef5cd6d60456"},
+      {"5053a350bd994664950a7c05a35dbd94abdffd1e0189b59679312c709b4c5a38",
+       "0e6f0af1c490fefd6ace0a9a5853a50617463082a0dc430f52521dbbc14a6a45"},
+      {"5c8447a44d4bc650748f553c90264f41aa7c7419a543d42bef7758afd1e51c25",
+       "7d9cf7f3b2159213c7bde6225276af477ee91b72011f24fb0c2ab96a6feb200d"},
+      {"2374e95359456df02ecfe67f794a0fdf62adeadbb585e0787d3c97cd62d63e26",
+       "24b6030ee8e56c4d38d4dc868c938d9933b1180ba2999af6e930cecb457eee17"},
+      {"f935a2442482033693cc50da75685541873218edbb58c35be2d0120caf6e300a",
+       "74b6b4cc560491b5274972afc6f0d474dd226b8adb1e68bbb586e919ba17e477"},
+      {"e87d30104328794c7f265a16adbfd0db25c106352b21454202dc47c48fbae624",
+       "d3baee80f59931863ecdb91de54e55975cbd31f06818066b5a97d35023e33f0d"},
+      {"5aac8cf707f66c0bb79304cf2fb3e2d278c7ad23a00809051b282909990d6d12",
+       "7f6712fbedba9bd3f112efbd1d8e6647af5d43bc7d023d28aeacc0ba7f8b7340"},
+      {"0f66c460a1cca36ca8d45d946b93bc6b1e914f06a18d552c1f0a62f4b7b8c313",
+       "12cd3a4af52df6339a67a8483653cd8c2c5aa8e0e8770d091e828b1179d9f11e"},
+      {"369f3cac832b9182a53c4584a5ffef245f67ef7d58f9e5d1e8d2d01a5bd89f2d",
+       "f5676d37f03a7541e8bcafc3e8aa670f99375d2964729ab38b40cc12f8a1482a"},
+      {"b58e9140a655d5ec93e92a42b54b13d8d52a42fa2db09aedcad4693127e21c13",
+       "a153aca0b07c67c59245c27b46f91439c4b4c585a1c6c3a8597d3a1466cd7c2d"},
+      {"0c3eb55a5031d421679fe1ee54d9605c3ebb91579fb2c2f54f893c366b6bb325",
+       "33a523418318173b1e16c2b6948c3ec1f24e882045756a0ee3a56ac1f7dd1b6d"},
+      {"267221322e2aa08a01f4df542069e0674aa81b122927e154feb299294a5d2a20",
+       "9135dc09480c01d8704ed5e1f71e1631f85fb84aa0df10f2fb7768755967df25"},
+      {"1a19f778f0b64aeed4ae5c8dffb9692b445dba8e2dfc35b7f1faca2195363c31",
+       "374c04320c12e48ed56536ca89dc1e0f3ac7164f3a3875a66c79767e10c2ad2e"},
+      {"5034b3f9e49b3f8e435f70da00bcb41d29ecbb1938316bbe8fb518dd2386651d",
+       "19c53a56b04d81521b3cdf78c162f5050b1bd135315386d4e857cb68e37b2c56"},
+      {"5c83fb50ab4073d8bce3ca71e115ff430ca5616654a944bfc91327105fe67927",
+       "86c7367314c0ccea4b00160700e12491a29b4dc7745c8145040205496f43d34a"},
+      {"abc88cbef6d5ceb5bac1254c22496aff838a827ba822756f9b76a7a10ae8ee24",
+       "35eceba14b707ff18fa02a01f131a7b1d9d2affcb4af0238c3978db5da5d3f7d"},
+      {"0e38ae66df38978de5f4cd330f8c7060514cd019cbeb71e6c5d1ddebfa41f30d",
+       "70e67cf938daa6138327f49e7f4c5f598821e82411382011490b56498c83997e"},
+      {"88ffeba3a3930c8a88497b2b6eb0c376b3d298cd99bd7680952c4a2f90d79909",
+       "a4748fa04932308595835d81673a4c3510242b3d0b592234816a64911ee7de14"},
+      {"5a058aa9a92cf4d566632e9608cfeb1ba789f9cb1697981b3e80896965667713",
+       "02b35f649638443c655ae3304ff1e442de70d43005b117b190ceb4411803c149"},
+      {"128388f449e220c20d1c16b89af8a10b32d7fd720a09eea22150fe1e0af5bb33",
+       "e7524fa2c08570a7c0d1a3b0006594e1356ee152f05f747c3ff450fe5860d473"},
+      {"cf01edbd805ce2b6a06a1edeb8e1db796d18957a988b5bc67c87b3313819380a",
+       "4a4071518b91984a4be3bdecf141f5805823684b222fb6b08e07d7af448b5426"},
+      {"0671ffbdf649232dce5517a31c2e10190623466deee6b425026f4947d6da381f",
+       "31eac58d7221d8bb9b2f16163e512690e4fe43b780be5b154162534d6f556f23"},
+      {"c0f93432244e59e10c752b54abf59baf33f81d5662bc989a38c518715887fb04",
+       "21f9dae8d46ca4c8e08b6d843febd53e91663ee63f0c83f0242dc26901a3847d"},
+      {"fc3e68cafafb72bd9eacc0968eb636c955036a431cbaa7361957a05fbb30fc31",
+       "c718a6710241f91f500cbe5c9f4d91d68ed8932c81abad3582ff7a9bb00d9d5d"},
+      {"f3f7b4b0ea9fa8fe641855b56fb06a071e18011a83639b1be158d749806a3025",
+       "789db5557a8112b522ebff9697beca7fc8988947dc9bd21909db0e452a99e563"},
+      {"e7a2169d465aeb6e9c8d6e73eaa4206bf853427c1ebba9fdb483ea1ae9a3ba3c",
+       "7ca0365b7f80782842e565578b35487656d61fa4c406c71223217c645cd5e977"},
+      {"5f587c79c42a5a388c367b969e13c90b0248ab59d03db52cadffd9818c0f4718",
+       "421c40ebb7bab0da773edbb00bf357963b1da1503ba32f048fc2838cda3ed35d"},
+      {"b07e2e0081bbfcc7f33e46169a70bf3f163048ecc14fc318fb72d10dbf77bd01",
+       "8a32d243dc66f47c3538a9c614fab3495f371a4f72114db73184f9e916c4e456"},
+      {"0b1863cbdba731958be8f2cf19b4c2dccc82facda9c5fd8dd2426a35f01bb616",
+       "f4384cdbd8fd2a2599060452cbc8a596879aaa802682fd382571bd4872418827"},
+      {"b1fbcb21879ee42cb77a55a4df4f310104d8efd36c1c6ae10d571b1a25c48210",
+       "dc9d364609b8238e8674d72f524c079d322ab3336b79c3bceb1861332a57f04e"},
+      {"667fae03900d57e996376df2d859d8c1891cf7e8abc3060f1ab0ed4259b99e0f",
+       "67e125bd0fa9d5311a1c17d7e4a0ae284512326e6d04f3ec7b083dd38e1a196e"},
+      {"53953cd42a687a889102704c13e3f1f4d0db6dd70e6081d056295203cedda23d",
+       "d67bf029ff190feb1049ae919b18d24c98ea84a24fba9682658ebd4889a1cc7f"},
+      {"7978bf9b5fa8ab95719289393817a55688e2c7a23312d817e39c6a06a7a5ab01",
+       "faf932b0a991d92b145f4b3cd9103cd38fa690ebde21ddc381d86c1626aff50f"},
+      {"a197b0a5141275694cca8b19e024234fb2129171fab0bff943b1e9113c406709",
+       "90d378223b599431222ce2386163e8d04d8a661c2bd73732f7638e15f356bf5c"},
+      {"6e7fcc9d44b84c0c2bec10d8b3287f8cb90b0aac6587800615dfca87d8874e21",
+       "86e4dc8bf121a49f6a936baca7572849246956541c5cad638cbc4ceaf404573d"},
+      {"dcb0bba82ce2cb24ac8634a2cd045fd41b9206869c78126047c64dda0d9ecf1f",
+       "6b47ae1e3d866aa1358dc9b9bf6f814d6e7f8450b6207aacd3d38bf773b87609"},
+      {"6795d49660bf03258efe18dbda124391cb64915093cda129764f90a4535bed25",
+       "0540fe708334f9cb47b5a2dec3ed77b914d061224a587146efb7f88ba2ca895d"},
+      {"f6134def7f4ea939c66ce363e46ca9f2bf918b03b409337603e2065852f22a0f",
+       "d065cec3eb5e0fdec914edfc9fb1a2be9d5ff9bf84faa3a112644f0f83f38815"},
+      {"4f78abf5dbf7b5b278555d7acd3ee1e7c05aa6d22dd53ce57c70325e325d550f",
+       "8d8c9fb924185870d0ef93ef0b29b2e6a03f96f7ff41b93f92b34674075ccd29"},
+      {"a8cf3e64519809baaa8e90ec17df56799c5c2acc984b43f977105ee55fb67701",
+       "792d9d713115bb6db393d9188dc3ebf03c64bc526c1238cf4582a24fc52fa40c"},
+      {"5ef50a67c70edda74c7dcc52ba915dfce05bcc8e0d16957e13b315a6958d5417",
+       "c51a289e14be0034b2c9ae8dad94d7eff46dfd6f61cdf687b286ddda3b837f16"},
+      {"c70f6c3d08aeefbf85fda5447c6b756d311a4b068833b525c47a251f3fc4dd15",
+       "892c7a92ce2486f49d74076d6b9c234ddb8af2a56c70f2f64aa80354f8573f71"},
+      {"a77a599e290b37c43ae2cb19237d1be4f356cdcfd181c74542429a9759f6e22b",
+       "d2c348da8c4de56053c64133eab60c586b6d2288795905532fc40d6d003b1b13"},
+      {"55a7b7fcaa96e4cfa4ae4569bc7d9b8d3ceb45941728627f338536ab0a6fde37",
+       "14fccdba1c2eb5fd430366b224e35c89dc148590753759c0dc8fae357dfdc434"},
+      {"cba7339cdd086f94cb6e2eba530a8f1451ec87975f0632f2f6a4b2d0de7e052c",
+       "b66ea0192bced6d473910725aada1d1cc0ed3e225d78185fa820c6056ae34057"},
+      {"270a6ab6737c68b7e0fde1ee12b86af93e5c24e8684bd7189bfdcd5d94b8b538",
+       "faf9ee965df83dc64129a76ed094ab972a969693d51ce35af3bd4800a774fb7a"},
+      {"f1f905fd588d44b17ea6283be0077ff3e71fd88984c88d567bf86a74f9063b17",
+       "c7891c357e81c23869bf2e0b2b3571450fb147c8f18a026959f23b08cc009941"},
+      {"29d21d5858c163e555b23a30120b2b3d0513687bba43928d58afc990e36bce18",
+       "d9fb5f1f8b6eb13c790b44a461461cd6cb488ec93a5e096d85c7958157395517"},
+      {"8018a7212cd0cbe6493eb70aba5ce315864a582ad62ebbcf8d2d9827d90e2a38",
+       "7c8662dc99a6f5c57f7dfc492af5c504a6d34e04cb4118842d89841f78c77a2b"},
+      {"29aa270f196de30c41cae26ec6a3c78f3613faf8cbf5bf04eee588ae39262912",
+       "0a5b6f6e6dc2daca0f5bcf283c9e0db5e0ca9e079bd6261db14b43979d04867f"},
+      {"2cc177693204a553fb15a0d5a825ef571f64cc69166eb98f024cfc8b9cdf883e",
+       "e54a9f1dc759953799b04506c3f35afe6efe49a4b2215afd1c47c7fbf32b4a27"},
+      {"c0c59843232294a23d7db9520b348a6c06506a141728f22d955c6ec8d457d21f",
+       "1841be58157b2cdca6f59a07ac703c948bf7cd56f213e2406dc86c330df8741f"},
+      {"d57a2d7d7b4a607b4d9a3cbbf41535c3c17b7992586426893a60c816144b532b",
+       "d93b6a13fcc812eca45d719109f2be1c39c419d56181032a2e02912be765a749"},
+      {"0f022dbb9466c774578109aeefc5d431713e83377249738412c54ca7ad4fd501",
+       "f215cccf7333ef203ab7425f5c8d5b6db64c30bb566c997157f3263514ea2c5a"},
+      {"ae2134f76a02208d7494f3cbc055524f3663d5b0e1e41cdb127116888ee1312d",
+       "026e90c1e05e7ea585016e6ab102e644c10cc6355447fee697d845bdd1840769"},
+      {"d8b03fb132e3972e248db65634601a137ea42b1a2e1949756bf7b6dbbc0b8237",
+       "81a35058b6359797a4523b05f35a60c7f64bf1a6d229a7abea53709719db3f16"},
+      {"98a6a47518b635cace0050f5838e6e730cf162bb4bf045b6f9650a9381371d1a",
+       "62a466c23c3a0ce0b263d107ec85820cec8d28e8302743695fec1bf3e340ab27"},
+      {"7ae3546deda426399a22a6afddedd6c3b6740c3ef2cc50d131e96a5a3942cb3a",
+       "3ac9495d4083be9aecbbd72a762dbf5e352f57105b289a1971a0da2f6750d33c"},
+      {"6c272cae9b527390aeca722e82c1d79733dbd70c1a968c79d1401fe7de673f1b",
+       "6f9de11c1f6f53fc503e7ed49bf216fe020664e42fd097126709c82932ea495e"},
+      {"1e0abaf9f769fd4988f3b5a543af0d45e4833f5198a181150fb2ef8fc1778b13",
+       "50ec571e11dcdd6cce97095b754532d4f593df6ead6148be63c008057d05ec06"},
+      {"76c592c267c2c1053827d9f72b2f1acdfcac91aa5c5d283ebb6f84aa7960d304",
+       "a9278cae9638ecc712ff1f2fe5b47348f113701e0d15ee35c9be4f16e4d72850"},
+      {"37d059dbfcbb73a04ce93a6a9700d325a469555f7329f3ff629606ce53f93e18",
+       "24a72bc383ffc9754ca67b89b45d8f81a7d1b4d7c483686c70fbb9d22359bd48"},
+      {"cd51a10618a1724a15429fade0127565bfd046fe8e865080f75e8ca596af1117",
+       "5cf8658f130f859d0f46a43dd0d14403a5642b6dd89c29c73b7f5527eccdcf58"},
+      {"10136633655ca3b05d24d3de3011d754a7024e513b1553d5fc566057cd300d36",
+       "9a7885a6c5ae3c528821464f51e5b3801db8e89b827bf6c125d29c92b031b279"},
+      {"5c93c12f612152c1c3a5b43450f280ceea6ba0111c9f7888b1ed811df1d86915",
+       "6170fdcbc9b91ff30ae85ee267dd257fd6898c85a33556ecbc8194cffff96e6f"},
+      {"6d0265ff5ee44ec4072d71c51931271c0cbac96a0fdfa228c33eaac4a8d3751a",
+       "145d32abd93644ccb6449aa47fef948ab09a1ea665a45a364e18a0219395a764"},
+      {"d3971f263b0b7f8e216d7f438c28cfd2245d743e603380f5144a5b0edbe3d507",
+       "23ffd808f0b240d41c4fa3e423ca6516c41df442ad67d2cfb30274c557bd7f46"},
+      {"0e292ab5d08a7ad67ee4a2f6f066aceea0726c7785208123a5aec622ee6baf3b",
+       "cfd79f2baef15120f9aab7be1dab7ab4e89d1dd82120d276821696089f750179"},
+      {"7e04408466dc68aa5ff7dff24ab7445aa0c43d9d6fe02b3a54e17852c0dac903",
+       "16579875020c797dde3c77800f906b259304011713b112e8bf1688003fc40b69"},
+      {"0de03719b00697282cda572237d6eade729a631fe85060c60369efb58089640f",
+       "49b06b5610de567531c9777998da61a27d3b9b464bca01287ff7ee2e5eeb567e"},
+      {"4460ecab3a3993672499bd90bdfddf6b39c14406354e881c297bf9aa2d95a41c",
+       "c0b0ddd09c3d3cf724d09b294efdc300e3694011af6f7491f85855e1fcd27415"},
+      {"5b0c4ca74594198245d05b59cc24f73503edb762ba1402160ba72e6d53984c19",
+       "2524a32b0c9a35d0e6d9abdb5fda4bf481e158b4495251780bc8a9849c0dbb37"},
+      {"9437cf7151d90d35a85bec1d32e4de28346c4ba4960b0b2d415e658ee77e9f2f",
+       "50f4d4f04c0a91d7c66693c3b5656c83614088b08d4b5bb59df8c4332023757c"},
+      {"4ae0941cf4b873cdb72a75f96762d31f186facfc616ae5a4f75d6146c8ab4012",
+       "6ac983fb81164372f3870acf519cb77723dfcc56c4e1922b2c29061876eb3319"},
+      {"85dacba8ffdb0912a6a82738bdf610c74a636a7e2b76da24ca30f66ec95d9c04",
+       "418d1b3fbb8be9e35beae5267b5ce2110b53682287517e16a15895caa922737f"},
+      {"74b3b0c307eb627ad5e56cc0840687079468ef43eab43347df9bb47c8a7b922a",
+       "3f5101cb863e74d89c32e48d6a1d51236d92d263a56afd1e78f3ac6585ad401b"},
+      {"fe348630eb4fe8fff716fe1d96a503ac852b4622600b2040befa473365373d3f",
+       "599816814b7eb47d5624be588cab2555fe882836e82d69f8ab267f2e7c6b625f"},
+      {"fd947e5710145f70b2d650f9db3c3c4006ee5fa27b162c64bbde7a4a502caa1d",
+       "a51cadc9f26a9ecb1c4a080f2ac5c44ad666e0ee205ca875758bb02a4c49e921"},
+      {"7fd4313e895bac05cfc51e1070fcf1b52dd80e987a16102c22d7b1c4e8c7001c",
+       "d02f3c55f49422baf0413de805f7da581ca2c124737d1ade9ccee8d59d05c97a"},
+      {"6e1b03fff8d9a75ca1136cba9a2ed94a67e9dd727ceb7e7621de3308f592b204",
+       "6ea9ae9affb20a8cda3f3cb527c31fdc54483c90e3e7cbb709b1d8d82d980016"},
+      {"9785f1515c5b8b364b388b1b22821f1cd3fa637bea98f6ed127bf56f9562a637",
+       "ed8820ae10d680a6a6ec55289323640de9dc36289e55014a67cea6943bd7c67f"},
+      {"4e6565e8f6355637ed8fe0ad26d701c871586c6899ad0393637b7432b21abb01",
+       "3817ffcfba81e808fc7d892df9a92139a6c1fec012518fc514208dcbc96f1027"},
+      {"74ede9acaf7b907b6421122b7663f2fbd4b96b69a49a5be4cce7ee71c8f94211",
+       "d50c53cb934386b3487e7e6c982176805c9ae06e6451bf7ac8f75f435b874021"},
+      {"d9298fcce9222b61ebd60d4e08efb7b2b8deeedcb21dcbdd538b5d94763e0b35",
+       "32180db80a049b160d635bcca2c637def4989a0f155a05d65514498d18e92d72"},
+      {"3f8c0d1d964cae028e17d021e00d440169bb340e394e2d4b81496dce5011d41f",
+       "9ef21d85e2a7b23d91adcd91b8b20a318c65e29984845cea9e86c83095e9be24"},
+      {"bd4f8ce79617eedb315aff777bf16d54784e192ae169466bb88c79e5c6e7582f",
+       "ef234e4feddeb187b6c52bedc013ae01d4caa9aa00816549ee83dba16d75715c"},
+      {"252843f300f8e0c4917924f98871bf21eefbc35b849147eb2710943996993639",
+       "98143d07e0e46a6006020cc9b52c1c53d73264b0d5f6d97a843cc118454f071c"},
+      {"590a48130c5b7c3edbc28649413dd21c607f12133fd64892f1f94445e26c6c0e",
+       "3d5fe0facc62e91bdae75de485059a884ff57d229e845ce6583c289a1a0bae03"},
+      {"67fb10fcbe5cb27ed87ee2bafc390cbf58e9e3d1b5ae484dba6440ecba0ff51f",
+       "a57a21e89aa79d36d3f130f9e101bdf2835594181690cd22ae439ad56bb82f6e"},
+      {"956c036e2a28891528f47aeb35ce303fd2f4e8694bfd17db62a104f6f02f8417",
+       "a57223e36b52498f6be70fbfcaebaacb93941e0ac8020d0cfb742ea05abf7606"},
+      {"e115347558b9ea6a9658f05ba888e17c5d0980fd881cca6429431ca9682df222",
+       "b141606fb2601df912fea792f7c551389ea7bb6bd3ae810c8fab14414e07b116"},
+      {"bf666546f43c1b7cde451203c1c588ae94232350e76c8f6d439dd741d43be83d",
+       "12139801c6f2574dd4d05bc5d994324db73736245a32831dd4c33f6d5518b12c"},
+      {"eb8f27e47e6bf61836b290bebca9a1a9d8bbbe23dabc503f8c69d3c8eab8213a",
+       "10e178593c8d4ff4e3a7b5a77b669638fbc011d022a128df2d4631ac68167b0a"},
+      {"83192bb379fae0011976edfd2e5ce4cd23145302735363a623c209b66e17e02f",
+       "e891af8305aa1d33d9ecf46105b97292bcd3de87e5bd525c23945cc178aa324e"},
+      {"0d0397ddaec333d789f0afd0a3526b5705d82ab1dce2ef98b0cf0215d817f13e",
+       "c287734b2daa886277197e7c7041d36a3b6271d7bb5b86847f9ccf7034349904"},
+      {"6919ae1f897ba44d5b8882e8efc2048cab88ba35bf6129683b0b59eadf912304",
+       "cd3ec0b8085504094550a85569a841ffe623133ba7df6d892824b5155c24af78"},
+      {"bb6d2ca4877b979e38470d00739ce216f9d0d01ed8145c49d3b2e7e339df9b37",
+       "7f3252d45a17b5b61b5bc88007e6e15ae6f813eb3aed2955941c5469585d9332"},
+      {"5e4cd46e0d230c3f81655594efb9a5ec8f512c53f8653ae462a12e24588ead25",
+       "9876dc1d59cff049acb47a5c76a357dbd28249a46529ca1c9dd1a6acc3825d1e"},
+      {"5cd6c28ede3cf32a7d41a0ee82db2e094e307ae59d377aac837ad92945a92e28",
+       "f505969087228b43e0b1783bc876a999b26b1ca59f512055cf6c2d6fccd31967"},
+      {"c92c6bf1fe8eb00439c250cd3c2958c0f589f97d1e53b12c2c2b164eef643c26",
+       "e91005394f98f6d050a51d01d91bf40b088680544ced0133dc9b76dc89f2f06d"},
+      {"2e60b5da461e329be6f927bbf1881636d9b482a7b8a550a1159fd999cd2e1e0e",
+       "1b69d3245e6bb244bbfbf07d3408918f441f95ce9e164a8838869e93e9bd2423"},
+      {"12958c58e9a3994cc55e9299498ca0d9a6c852568bc066a16dd3ea290beaf026",
+       "35fc37f4b95f4469f6f1bbe3c3568758ff4bd69362dff231e6046449ed0b3723"},
+      {"e10041dbbd970f61d686f6b705bd9b48b21ff5ac9134d3c954c484122fa12c03",
+       "db06a4b799ad123f7facc3c3469537237416c7e814285045ae9b05a29b309870"},
+      {"1e76f55347c64f512de6a274ce4eac1903399b4e9b036f00db13c132c84f6f23",
+       "412ee326c532d7fb22a9c24c13779ba58da6700c5222f0159663c676ffb6de72"},
+      {"b86b15a0b94c2d400a2ca12a5b655ef8cad897bb76824ca3abcf8010ec7dd22f",
+       "54387f7ab7154ef9dab2c05af62d948bff94960a4c091cb72e470486a9d44549"},
+      {"f9b69e01755a8971e75d056cc40a7eefdf2ba7b83f11798342d63cc1e3ccff3d",
+       "25a3a1a5fddd93ed6c694a80f54a130252b148c5c3766b924f519a09e58cab1d"},
+      {"b5f4f1fc2b16f37c014785e2512def0b7167e0ed1d8d61794ced516f89a6a91e",
+       "8e6884b2208f9822731e200fa433153d7825c6d2c5164e563c1fd4aae9866016"},
+      {"bfc3c0e75ee0041c3151879aa400d43eece9bfb7641f6e29d805c4e574c4ec2d",
+       "b64f1177bef8aab66cf7b287276ce3c4325f96dbccfda5018285ebf736878762"},
+      {"f2feeb5f82c281bc72b47d6f7deac81748cb0f9455cf95f283b46358c6bd5335",
+       "fcfbfe831e6ffd643b7e5a119042ac90e404dd6fe138eced2dcfa8682d5b7543"},
+      {"08b05cee3cf8731094e7c8ab7e402e7627884f4e560a2c3f0c8c15ff3b68ae31",
+       "a29f8a8e57fb6a8e434513bd85209e8a6d65daa2d8ca5621e26760a94568c130"},
+      {"e6c39685bb4831568e71ff04f82444f9ef1d3ddd6b39f9d5117058326a716834",
+       "681cfa89812e0933e5c39912afbe1b52b52bc14cd795bc131f7f1b9bf0a42a0a"},
+      {"34df6477bad44f5782129ce8ef8330af1931e473455dc5bb02bc08352c775704",
+       "9c775d36dc04ae52cfc4e384f2acd956a3bc5f3ac08ac813377bd3495b8de13a"},
+      {"231822ea9c0a195534982acab449cbad64d2c8e4309fc14cc5e7fd01074b243e",
+       "13abc54b4d65a1ceb455ac0677de735015b1dc3831bf8b0558cfc17ef680cb76"},
+      {"7ee0b73119314dd1fafd73f314793b9d202823212e672bb6e2e0f00020ef220d",
+       "dff53598d719a4b231697286de7171c54f6dcce568010ba8929f52284628c20c"},
+      {"694748489fd577d19d8fc764dc495d275e924b443f851f40b4d0c9e9a0248b18",
+       "9242c62e3fe6f6b929d962479d18f24d0f29af422c089ef4d3b193ddd06a3f1d"},
+      {"d933f62222bcd802776c9fe9f776a74337e2e1c2a6b4757a1a89dcba64b6ec13",
+       "a1c88002d033161a50eb051d48110a2cd566bf75ffad1d6996b69347a5c2c874"},
+      {"0f84fa4fd3141101e7163d9b5a3436fda71f369dde063f3087e67d7fd124a30f",
+       "227b58b9e5aae4e71fa2a4ea358dcb37d8350a89020a02e08e91627da5b14266"},
+      {"3177d8c0a8b216d911f5fed6df082163f3e458d8cc9f8fe39ba48348af5c7109",
+       "dcd7b75011043718fbedcab5672bd0b7991846f29336eb8db9799cc29590d46b"},
+      {"e83d95f22631ea13c273dae7bed7830a927792e288b1a55cdffa1a41588d8513",
+       "82996c346bd95d64b4d11cb6f2c346ca34bf48b2bdd34f4092923fc1f4630a63"},
+      {"3f766eea298745c46cd4563e624455d96b8d8affc3597c0c62ff2650bb6f7a1f",
+       "5fde8146052b402802fd85ef7c336222502e647d715a0323871f2d7c567cc864"},
+      {"420c503fa383c532482b1ba5ac6f612ff248a2c2d1f1445a510691a7feaddf28",
+       "aa3cc1a45c3d782b674140f8889f91b8517a7ffe28ebf6c31ccf0d7f94fcca59"},
+      {"9264f112b3b3c43c33034f05842a6dc65b48f7618a40795b26ab31e869780b0a",
+       "8a90024fc18bafe5cb30583690fb83c6be57318e362b427bad3748bf7795c376"},
+      {"bb9f1789a219a9cdbaedb9bceb9402742b3e8387164e65591b94f62d29b8961f",
+       "ddc670d74747c08dc109c8f9b0e47d92516368d65daf6b4860bc9441fc4d3f44"},
+      {"7343fcca63ccd993be8e68e019e66ecc706bdf1438a1f92d0c2f6f9344074818",
+       "9ed23885e7b0818d1ae85d246c5791b851175ccd488d0307841845e2cf79e236"},
+      {"5fa29c71c398f59514e2974fb5f6c9769d21953e6da1bf675694a8dc356de22e",
+       "20d4655962adcacccf18b111564175cc63c16127ffcafe56255df5dc5b494031"},
+      {"9a3c70cd8635238499d6094129c128c2472798b9b70e7c998e4846eb2d065432",
+       "e65d924309065e31262e3d933ca0c220ee26b3345a59e5440dcb6b6203633769"},
+      {"4cc2f06a95ec398e87f920fbf42c65a178243f17c385ab02078575d68dc0772a",
+       "ca7de00ec696183e978915b76c24d7f5e4f4fc92e7cccbc8317cda158a4a3d26"},
+      {"4daa3126ea5c8ce2d4716cbf1f7f4c31e88221b95178687c885960ba33e2b92c",
+       "9a97c82c8feedcb0d5818b28e8524a6acd2372a996742957ea99e30af730016f"},
+      {"210cf82275cc5581c185a4cfe75a48a9c4cec8b26ae6ee6d247abbc993d11b3a",
+       "1cf2d1a450d86599620b22dc6a67e82f12ba4d143706330a406827696947e46c"},
+      {"378061a4f8a56ce7fb35eb42d1c544f0291c4f16e4632e6382df2a42a287e020",
+       "1de340df9c353eb7baa9e34f4ecbcdd6c48b19915def5dd438bcad4a1860e57e"},
+      {"79edcec98cac4c68ba2d0705be19a582dc7f8f8801d8ba8731ba4852c0db6431",
+       "0a2c7ce989c412478f22867d696a64f2a2bb0ea49061db9b4b723ce455cafc41"},
+      {"48d5db49efeac028e9b6b255b0b748f6376f75979d95c6f7fb543f2b8189ad1e",
+       "585d8408a4a981c1880cd7d9c4fa8f3608b403e69a246ad66402abbc4c515659"},
+      {"bc51b72885daa8da3a4b7dd990865d5d68cc25c12178071e8807195c62925318",
+       "5717e3bde78dd0b8da30eece11184e058f11bf1feb9f102ef5e050536e1fef47"},
+      {"8b41b03f8a883169e9d2a5958d868124cd37b7ee4c84805a3729c2c95f697207",
+       "a708912d5305487f754c2857337c754155c99fc80a5f366e145198472a267e01"},
+      {"b0ea6e71547375e9c12773a233e2af99ce90f75bdd10a4d9c9f294b5238ca009",
+       "7128133f5199d228fda2f2b621e939328973137e191af36bf9da9a2b23513c12"},
+      {"bbf1697bf69a5c50905a0af9cb8ac1801b737853dd53604d622ee020459f6403",
+       "05082d4ab91e94f4f258571b936990664a8bc3dbff7b1d969ecc1c67f93a586c"},
+      {"346fe98321ca46ea6c5107d757f85426024c56b2c16f9d65b195bfce91001c2b",
+       "a3bab21520dfd7f160398c7d4c1178011e173de520ecf2e28c776ca8612fce76"},
+      {"f803f928ef671a45cb8ebb436520d376a4dee0b30b7c7ac7bc268cb261a6ae18",
+       "6cec3ccfa3fae1218d37668095568641131cbb4c3282c5c8733582c06a532b2e"},
+      {"c34956201d38ea89fa23b5705302f2dfe2aadff9441fe1275cbac4c1a79cc10a",
+       "65fe02b65388a21906d03ed13ba0be3b06d0338a54efa7cd40bb51bce364f224"},
+      {"4cb380ef1683c25b5b150b13bb5670ddd550efec81d670051361b0e956d1ee16",
+       "0cdba037581cfc2885a23a0d1ef3fee298bfb764c482ff93fbf315416d4ac746"},
+      {"92b892cf2e687990deeccc200222fafa8c5f6dde6822560d4cff63faa2d86c0b",
+       "3661e2b936459dc36b50bb913443c1a9c1bee7a20ac434a5393d2ea27240d653"},
+      {"9f007942d0335c424ef5457caceeadd0b08635a8ec6c4540dab41e1f889d6d25",
+       "2b84d9b945bc44bd4bfe0a3528db1fb36b89a3eec37a53ecf0426b8ad1426a47"},
+      {"79fc38995745def485f0b15256c3ddd0c90f0e152e6da9ea7cc973048928190a",
+       "126cc0ca47a723f0cdc7498132d0afd98f2a0b4c8d9056b4d64b3b710054095c"},
+      {"73a8494cf1bb682f50c251b447d41f9e4e6827de6fca2f8fb24767b1f7f6a111",
+       "4ae06615ae3835efe72ceeb2fb86af8c58dfb942817cb1889e24358642baff1a"},
+      {"f2d4b68962a0c392292f26276f7db3be30d29c868421b5d7bb0b09df40149106",
+       "d5568c4635741a949d2ec79ce60eddbe552316a39ce995ea1dfb331139b6c244"},
+      {"f3f116d4b4251c1634ffa9ac9cc0bf666e0bc58b445ba762e5b9fbe5b82cd72b",
+       "82c86a6a830c7cebba9860959017478f3d47996a856a084b1371dddfdc8ccf74"},
+      {"bef8be67bad3f1b644741b638151a5e326cd040e45805100abfa1cb2023e2720",
+       "8bdf71bb91953fbc769ccd38b2f9a56987bd37c012b6284c517390d0e690f65f"},
+      {"c5e8d660c0f432b8e0f4700d30109abfb630fefda684aad07df14d96d8d2cf1c",
+       "65c5a1d68ef39e74851356dd3e79914ed1e7af2d9ff92025a340e3beef488c19"},
+      {"203b0790916cda3385b6ac955e8b55d72a06e9f46dcfa201addd752fd7e56102",
+       "ea6deb3a125a97acb46c66921fcc3de81a8614c9af4b44405fd8ac7967040d74"},
+      {"212f000b8adad8cbf2bfe2a34d1af4f19fec015072bbed897b4bb46cb5c1fd3e",
+       "7d313ad2d459b66c41eba054598626ac11b8c747787e61b657d1cd920c457e0c"},
+      {"70727c29524a46873384bacb8db27cc5a8550e7d3dd032344c07b8bbdde09f02",
+       "b741269f9b23c63f378ea7852e6c87e179d7a2f3aa36ffabfb21b0099a504718"},
+      {"1438d163dc0a3c9df341af7474b7795f3add2855fbd184b7b09a8fe7e73b3611",
+       "1a6e62904310d1893ab79e790c87da05e73675d58e923adaf4ef07ec1eceb636"},
+      {"8ce5f5a12f3e9a68301784a9026c48e12603581195457cf0ae3c1df88665632b",
+       "85fb6bf8b6b251e0a765c6f9347d90737a07f56d9ab0a3fd5ef8d2c96f737b7a"},
+      {"369b3326d376203b9c2ff634f3842c6e3642ac36b0956fe379bff77f14403119",
+       "bc9986ab0e74e0e30beb7abea3522f486a22a989ce21dce9faea5eadc8837715"},
+      {"71c4ab15d9e12e38e63451d881acee03c9aa9b4122d64d9b70bdfa054dd91924",
+       "db6314c169a555b7827fd36497363e4592a1ba4f359027f9aca47ce421fc9c44"},
+      {"aec410101f0dd94186ab16a6976c3221b82124f94f274a58646c4b24e9850706",
+       "ddc588a9344d50f15acea91e4cbcd84f7db75dc3be42b9139b82b4a51d130357"},
+      {"7291238fde758f1d8357dae5a5b4934fb77a85438c788df0641cc335f0cb1336",
+       "6f0f3bb17fbe7675df022d1fe055a4abcec0fa5e6a5e05ab87496fdd75996a73"},
+      {"4e094348d8cf3c5615e4a734bae2f41561e9eb0e7e38a669ac25f258a850810a",
+       "d92962e2827e05ce44d723bd99933934b772642b646b3cb8036b080d0a084362"},
+      {"a20ec90d5e830aed686038d255074fffd95035497e73cb587bae42907e32fe15",
+       "4fbeef3d982e8e0f8084082e99aa051446b3183b6db5b60bbbb254bc62da4c0f"},
+      {"1d038cb81514f236f31f68faf70df24d3346278dbcce3d78fa35102565526e2a",
+       "deca427a897134d73a9d54d98772ab5c265b1269b5700316fc85dcd7d2cb1a4a"},
+      {"24d5fe7ca7d92b3c6d6ef071200cfc4ae2ab763f2b9072a093c616cf78d2fb21",
+       "1f515f845a2f15d6efbe7f0c3af76e97bcc1ac07caa73e4085210abff933382a"},
+  };
+  for (size_t i = 0; i < sizeof(tests) / sizeof(*tests); i++) {
+    uint8_t input[32] = {0};
+    uint8_t output[32] = {0};
+    uint8_t expected_output[32] = {0};
+
+    memcpy(input, fromhex(tests[i].input), 32);
+    memcpy(expected_output, fromhex(tests[i].output), 32);
+
+    int res = map_to_curve_elligator2_curve25519(input, output);
+    ck_assert_int_eq(res, true);
+    ck_assert_mem_eq(output, expected_output, 32);
+  }
+}
+END_TEST
+
+// Runs the KK1 handshake and leaves both contexts in the transport phase. The
+// keys are derived from `seed`, so the exchanged messages are deterministic.
+static void test_noise_kk1_handshake(uint32_t seed,
+                                     noise_kk1_context_t *initiator_context,
+                                     noise_kk1_context_t *responder_context,
+                                     noise_kk1_request_t *request,
+                                     noise_kk1_response_t *response) {
+  random_reseed(seed);
+
+  curve25519_key initiator_private_key = {0};
+  curve25519_key responder_private_key = {0};
+  curve25519_key initiator_public_key = {0};
+  curve25519_key responder_public_key = {0};
+  random_buffer(initiator_private_key, sizeof(initiator_private_key));
+  random_buffer(responder_private_key, sizeof(responder_private_key));
+  curve25519_scalarmult_basepoint(initiator_public_key, initiator_private_key);
+  curve25519_scalarmult_basepoint(responder_public_key, responder_private_key);
+
+  // Initiator sends request
+  ck_assert_int_eq(
+      noise_kk1_create_handshake_request(initiator_context, request), true);
+
+  // Responder receives request and sends response
+  ck_assert_int_eq(noise_kk1_handle_handshake_request(
+                       responder_context, initiator_public_key,
+                       responder_private_key, request, response),
+                   true);
+
+  // Initiator receives response
+  ck_assert_int_eq(noise_kk1_handle_handshake_response(
+                       initiator_context, initiator_private_key,
+                       responder_public_key, response),
+                   true);
+}
+
+START_TEST(test_noise_kk1) {
+  noise_kk1_context_t initiator_context = {0};
+  noise_kk1_context_t responder_context = {0};
+
+  noise_kk1_request_t request = {0};
+  noise_kk1_response_t response = {0};
+
+  uint8_t message1[] = "message1";
+  uint8_t associated_data1[] = "associated_data1";
+  uint8_t message2[] = "message2";
+  uint8_t associated_data2[] = "associated_data2";
+  uint8_t message3[] = "message3";
+  uint8_t associated_data3[] = "associated_data3";
+  uint8_t message4[] = "message4";
+  uint8_t associated_data4[] = "associated_data4";
+
+  // These test vectors were generated using the python package `dissononce`
+  char expected_request_hex[] =
+      "4f1c3515b7d561226b4917ddbc79eae44542dab2ae54e294c83f39328f126562";
+  char expected_response_hex[] =
+      "cdfe8958fc5f10a893c8441e73207909778d8cc66241309ad4ee07fb9d06a40166296e60"
+      "2ece348d673e98aaba33f56a";
+  char expected_message1_hex[] =
+      "98dea02c9e9a6da170054a8b35d5667b22e56698f83bc07611";
+  char expected_message2_hex[] =
+      "8c543e8ddfc6324acccd013c9dcd174f56773c42aa7a29afcb";
+  char expected_message3_hex[] =
+      "ac00ab8c8146d1af08d6e0c3fed583c7979fcb1426f082d11e";
+  char expected_message4_hex[] =
+      "5e21772c915f1bbfeff75c87c7c2a1589dcb5fe791656c9332";
+
+  uint8_t plaintext1[sizeof(message1)] = {0};
+  uint8_t ciphertext1[sizeof(plaintext1) + NOISE_KK1_TAG_SIZE];
+  uint8_t plaintext2[sizeof(message2)] = {0};
+  uint8_t ciphertext2[sizeof(plaintext2) + NOISE_KK1_TAG_SIZE] = {0};
+  uint8_t plaintext3[sizeof(message3)] = {0};
+  uint8_t ciphertext3[sizeof(plaintext3) + NOISE_KK1_TAG_SIZE] = {0};
+  uint8_t plaintext4[sizeof(message4)] = {0};
+  uint8_t ciphertext4[sizeof(plaintext4) + NOISE_KK1_TAG_SIZE] = {0};
+
+  bool ret = false;
+
+  test_noise_kk1_handshake(2748932008, &initiator_context, &responder_context,
+                           &request, &response);
+  ck_assert_mem_eq(&request, fromhex(expected_request_hex), sizeof(request));
+  ck_assert_mem_eq(&response, fromhex(expected_response_hex), sizeof(response));
+
+  // Initiator sends message1
+  ret = noise_kk1_send_message(&initiator_context, associated_data1,
+                               sizeof(associated_data1), message1,
+                               sizeof(message1), ciphertext1);
+  ck_assert_int_eq(ret, true);
+  ck_assert_mem_eq(ciphertext1, fromhex(expected_message1_hex),
+                   sizeof(ciphertext1));
+
+  // Initiator sends message2
+  ret = noise_kk1_send_message(&initiator_context, associated_data2,
+                               sizeof(associated_data2), message2,
+                               sizeof(message2), ciphertext2);
+  ck_assert_int_eq(ret, true);
+  ck_assert_mem_eq(ciphertext2, fromhex(expected_message2_hex),
+                   sizeof(ciphertext2));
+
+  // Responder sends message3
+  ret = noise_kk1_send_message(&responder_context, associated_data3,
+                               sizeof(associated_data3), message3,
+                               sizeof(message3), ciphertext3);
+  ck_assert_int_eq(ret, true);
+  ck_assert_mem_eq(ciphertext3, fromhex(expected_message3_hex),
+                   sizeof(ciphertext3));
+
+  // Responder sends message4
+  ret = noise_kk1_send_message(&responder_context, associated_data4,
+                               sizeof(associated_data4), message4,
+                               sizeof(message4), ciphertext4);
+  ck_assert_int_eq(ret, true);
+  ck_assert_mem_eq(ciphertext4, fromhex(expected_message4_hex),
+                   sizeof(ciphertext4));
+
+  // Responder receives message1
+  ret = noise_kk1_receive_message(&responder_context, associated_data1,
+                                  sizeof(associated_data1), ciphertext1,
+                                  sizeof(ciphertext1), plaintext1);
+  ck_assert_int_eq(ret, true);
+  ck_assert_mem_eq(plaintext1, message1, sizeof(message1));
+
+  // Responder receives message2
+  ret = noise_kk1_receive_message(&responder_context, associated_data2,
+                                  sizeof(associated_data2), ciphertext2,
+                                  sizeof(ciphertext2), plaintext2);
+  ck_assert_int_eq(ret, true);
+  ck_assert_mem_eq(plaintext2, message2, sizeof(message2));
+
+  // Initiator receives message3
+  ret = noise_kk1_receive_message(&initiator_context, associated_data3,
+                                  sizeof(associated_data3), ciphertext3,
+                                  sizeof(ciphertext3), plaintext3);
+  ck_assert_int_eq(ret, true);
+  ck_assert_mem_eq(plaintext3, message3, sizeof(message3));
+
+  // Initiator receives message4
+  ret = noise_kk1_receive_message(&initiator_context, associated_data4,
+                                  sizeof(associated_data4), ciphertext4,
+                                  sizeof(ciphertext4), plaintext4);
+  ck_assert_int_eq(ret, true);
+  ck_assert_mem_eq(plaintext4, message4, sizeof(message4));
+}
+END_TEST
+
+START_TEST(test_noise_kk1_limits) {
+  noise_kk1_context_t initiator_context = {0};
+  noise_kk1_context_t responder_context = {0};
+  noise_kk1_request_t request = {0};
+  noise_kk1_response_t response = {0};
+  bool ret = false;
+
+  test_noise_kk1_handshake(2748932008, &initiator_context, &responder_context,
+                           &request, &response);
+
+  // --- Noise message size limit ---
+  // The buffers are large enough, it is the resulting Noise message that would
+  // exceed the 65535 byte limit
+  static uint8_t big_plaintext[NOISE_KK1_MAX_MESSAGE_SIZE + 1] = {0};
+  static uint8_t big_ciphertext[NOISE_KK1_MAX_MESSAGE_SIZE + 1] = {0};
+
+  ret =
+      noise_kk1_send_message(&initiator_context, NULL, 0, big_plaintext,
+                             NOISE_KK1_MAX_PLAINTEXT_SIZE + 1, big_ciphertext);
+  ck_assert_int_eq(ret, false);
+  // The sentinel shows that the message was rejected for its size before it was
+  // decrypted, a failed tag verification would have wiped the output buffer
+  big_plaintext[0] = 0xA5;
+  ret =
+      noise_kk1_receive_message(&initiator_context, NULL, 0, big_ciphertext,
+                                NOISE_KK1_MAX_MESSAGE_SIZE + 1, big_plaintext);
+  ck_assert_int_eq(ret, false);
+  ck_assert_uint_eq(big_plaintext[0], 0xA5);
+
+  // The largest allowed plaintext passes the size check and is encrypted
+  ret = noise_kk1_send_message(&initiator_context, NULL, 0, big_plaintext,
+                               NOISE_KK1_MAX_PLAINTEXT_SIZE, big_ciphertext);
+  ck_assert_int_eq(ret, true);
+
+  // The associated data counts towards the same limit, so one byte of it makes
+  // the largest plaintext too long
+  ret = noise_kk1_send_message(&initiator_context, big_plaintext, 1,
+                               big_plaintext, NOISE_KK1_MAX_PLAINTEXT_SIZE,
+                               big_ciphertext);
+  ck_assert_int_eq(ret, false);
+  big_plaintext[0] = 0xA5;
+  ret = noise_kk1_receive_message(&initiator_context, big_plaintext, 1,
+                                  big_ciphertext, NOISE_KK1_MAX_MESSAGE_SIZE,
+                                  big_plaintext);
+  ck_assert_int_eq(ret, false);
+  ck_assert_uint_eq(big_plaintext[0], 0xA5);
+
+  // Shortening the plaintext by that one byte is accepted again
+  ret = noise_kk1_send_message(&initiator_context, big_plaintext, 1,
+                               big_plaintext, NOISE_KK1_MAX_PLAINTEXT_SIZE - 1,
+                               big_ciphertext);
+  ck_assert_int_eq(ret, true);
+
+  // An associated data length beyond the limit is rejected on its own
+  ret = noise_kk1_send_message(&initiator_context, big_plaintext,
+                               NOISE_KK1_MAX_MESSAGE_SIZE + 1, big_plaintext, 0,
+                               big_ciphertext);
+  ck_assert_int_eq(ret, false);
+
+  // --- Message limit ---
+  // The counter occupies the low 6 bytes of the nonce, so it is exhausted after
+  // 2^48 messages. The message that exhausts it is not released: both the
+  // ciphertext and the context are wiped rather than reused with a wrapped
+  // counter.
+  uint8_t message5[] = "message5";
+  uint8_t ciphertext5[sizeof(message5) + NOISE_KK1_TAG_SIZE] = {0};
+  uint8_t plaintext5[sizeof(message5)] = {0};
+  const uint8_t zeros5[sizeof(ciphertext5)] = {0};
+
+  memset(responder_context.encryption_nonce, 0, NOISE_KK1_NONCE_SIZE);
+  memset(responder_context.encryption_nonce + 6, 0xFF, 6);
+  ret = noise_kk1_send_message(&responder_context, NULL, 0, message5,
+                               sizeof(message5), ciphertext5);
+  ck_assert_int_eq(ret, false);
+  ck_assert_int_eq(responder_context.initialized, false);
+  ck_assert_mem_eq(ciphertext5, zeros5, sizeof(ciphertext5));
+
+  // Sending again is refused because the context is gone
+  ret = noise_kk1_send_message(&responder_context, NULL, 0, message5,
+                               sizeof(message5), ciphertext5);
+  ck_assert_int_eq(ret, false);
+
+  // The peer rejects the message that exhausts its counter even though it
+  // authenticates. No such message is ever released, so it has to be encrypted
+  // directly with the peer's key.
+  uint8_t exhausted_nonce[NOISE_KK1_NONCE_SIZE] = {0};
+  memset(exhausted_nonce + 6, 0xFF, 6);
+  gcm_ctx gcm_context = {0};
+  ck_assert_int_eq(gcm_init_and_key(initiator_context.decryption_key,
+                                    NOISE_KK1_KEY_SIZE, &gcm_context),
+                   RETURN_GOOD);
+  memcpy(ciphertext5, message5, sizeof(message5));
+  ck_assert_int_eq(gcm_encrypt_message(exhausted_nonce, NOISE_KK1_NONCE_SIZE,
+                                       NULL, 0, ciphertext5, sizeof(message5),
+                                       ciphertext5 + sizeof(message5),
+                                       NOISE_KK1_TAG_SIZE, &gcm_context),
+                   RETURN_GOOD);
+  memzero(&gcm_context, sizeof(gcm_context));
+
+  memset(initiator_context.decryption_nonce, 0, NOISE_KK1_NONCE_SIZE);
+  memset(initiator_context.decryption_nonce + 6, 0xFF, 6);
+  ret = noise_kk1_receive_message(&initiator_context, NULL, 0, ciphertext5,
+                                  sizeof(ciphertext5), plaintext5);
+  ck_assert_int_eq(ret, false);
+  ck_assert_int_eq(initiator_context.initialized, false);
+  ck_assert_mem_eq(plaintext5, zeros5, sizeof(plaintext5));
+}
+END_TEST
+
+// Runs the XXpsk3 handshake with empty payloads and leaves both sides in the
+// transport phase, checking the message sizes and the exchanged static keys.
+// The keys are derived from `seed`.
+static void test_noise_xxpsk3_handshake(uint32_t seed,
+                                        noise_xxpsk3_initiator_t *initiator,
+                                        noise_xxpsk3_responder_t *responder) {
+  random_reseed(seed);
+
+  uint8_t psk[32] = "this_is_a_32byte_preshared_key!!";
+
+  uint8_t initiator_private_key[32] = {0};
+  uint8_t responder_private_key[32] = {0};
+  random_buffer(initiator_private_key, sizeof(initiator_private_key));
+  random_buffer(responder_private_key, sizeof(responder_private_key));
+
+  uint8_t initiator_public_key[32] = {0};
+  uint8_t responder_public_key[32] = {0};
+  curve25519_scalarmult_basepoint(initiator_public_key, initiator_private_key);
+  curve25519_scalarmult_basepoint(responder_public_key, responder_private_key);
+
+  ck_assert_int_eq(noise_xxpsk3_initiator_init(initiator), true);
+  ck_assert_int_eq(noise_xxpsk3_responder_init(responder), true);
+
+  uint8_t request1[256] = {0}, response1[256] = {0}, request2[256] = {0};
+  size_t request1_size = 0, response1_size = 0, request2_size = 0;
+  uint8_t received_responder_public_key[32] = {0};
+  uint8_t received_initiator_public_key[32] = {0};
+
+  // request1 = ephemeral_public_key[32] + encrypted_payload[0 + 16]
+  ck_assert_int_eq(
+      noise_xxpsk3_initiator_create_request1(initiator, NULL, 0, request1,
+                                             sizeof(request1), &request1_size),
+      true);
+  ck_assert_int_eq(request1_size, 32 + 16);
+  ck_assert_int_eq(noise_xxpsk3_responder_handle_request1(
+                       responder, request1, request1_size, NULL, 0, NULL),
+                   true);
+
+  // response1 = ephemeral_public_key[32] + encrypted_static_public_key[48] +
+  //             encrypted_payload[0 + 16]
+  ck_assert_int_eq(noise_xxpsk3_responder_create_response1(
+                       responder, responder_private_key, responder_public_key,
+                       NULL, 0, response1, sizeof(response1), &response1_size),
+                   true);
+  ck_assert_int_eq(response1_size, 32 + 48 + 16);
+  ck_assert_int_eq(noise_xxpsk3_initiator_handle_response1(
+                       initiator, response1, response1_size,
+                       received_responder_public_key, NULL, 0, NULL),
+                   true);
+  ck_assert_mem_eq(received_responder_public_key, responder_public_key,
+                   sizeof(responder_public_key));
+
+  // request2 = encrypted_static_public_key[48] + encrypted_payload[0 + 16]
+  ck_assert_int_eq(
+      noise_xxpsk3_initiator_create_request2(
+          initiator, initiator_private_key, initiator_public_key, psk, NULL, 0,
+          request2, sizeof(request2), &request2_size),
+      true);
+  ck_assert_int_eq(request2_size, 48 + 16);
+  ck_assert_int_eq(noise_xxpsk3_responder_handle_request2(
+                       responder, psk, request2, request2_size,
+                       received_initiator_public_key, NULL, 0, NULL),
+                   true);
+  ck_assert_mem_eq(received_initiator_public_key, initiator_public_key,
+                   sizeof(initiator_public_key));
+}
+
+START_TEST(test_noise_xxpsk3) {
+  noise_xxpsk3_initiator_t initiator = {0};
+  noise_xxpsk3_responder_t responder = {0};
+  bool ret = false;
+
+  test_noise_xxpsk3_handshake(2748932008, &initiator, &responder);
+
+  // --- Transport phase: both directions ---
+
+  // Responder -> Initiator
+  uint8_t msg_r2i[] = "hello from responder";
+  uint8_t ct_r2i[sizeof(msg_r2i) + 16] = {0};
+  size_t ct_r2i_size = 0;
+  ret = noise_xxpsk3_send_message(&responder.transport_state, msg_r2i,
+                                  sizeof(msg_r2i), ct_r2i, sizeof(ct_r2i),
+                                  &ct_r2i_size);
+  ck_assert_int_eq(ret, true);
+  ck_assert_int_eq(ct_r2i_size, sizeof(msg_r2i) + 16);
+  ck_assert_int_eq(memcmp(ct_r2i, msg_r2i, sizeof(msg_r2i)) != 0, true);
+
+  uint8_t pt_r2i[256] = {0};
+  size_t pt_r2i_size = 0;
+  ret = noise_xxpsk3_receive_message(&initiator.transport_state, ct_r2i,
+                                     ct_r2i_size, pt_r2i, sizeof(pt_r2i),
+                                     &pt_r2i_size);
+  ck_assert_int_eq(ret, true);
+  ck_assert_int_eq(pt_r2i_size, sizeof(msg_r2i));
+  ck_assert_mem_eq(pt_r2i, msg_r2i, sizeof(msg_r2i));
+
+  // Initiator -> Responder
+  uint8_t msg_i2r[] = "hello from initiator";
+  uint8_t ct_i2r[sizeof(msg_i2r) + 16] = {0};
+  size_t ct_i2r_size = 0;
+  ret = noise_xxpsk3_send_message(&initiator.transport_state, msg_i2r,
+                                  sizeof(msg_i2r), ct_i2r, sizeof(ct_i2r),
+                                  &ct_i2r_size);
+  ck_assert_int_eq(ret, true);
+  ck_assert_int_eq(ct_i2r_size, sizeof(msg_i2r) + 16);
+
+  uint8_t pt_i2r[256] = {0};
+  size_t pt_i2r_size = 0;
+  ret = noise_xxpsk3_receive_message(&responder.transport_state, ct_i2r,
+                                     ct_i2r_size, pt_i2r, sizeof(pt_i2r),
+                                     &pt_i2r_size);
+  ck_assert_int_eq(ret, true);
+  ck_assert_mem_eq(pt_i2r, msg_i2r, sizeof(msg_i2r));
+
+  // Multiple messages in one direction advance the nonce correctly
+  uint8_t msg_a[] = "first";
+  uint8_t msg_b[] = "second";
+  uint8_t ct_a[sizeof(msg_a) + 16] = {0}, ct_b[sizeof(msg_b) + 16] = {0};
+  size_t ct_a_size = 0, ct_b_size = 0;
+  ret =
+      noise_xxpsk3_send_message(&responder.transport_state, msg_a,
+                                sizeof(msg_a), ct_a, sizeof(ct_a), &ct_a_size);
+  ck_assert_int_eq(ret, true);
+  ret =
+      noise_xxpsk3_send_message(&responder.transport_state, msg_b,
+                                sizeof(msg_b), ct_b, sizeof(ct_b), &ct_b_size);
+  ck_assert_int_eq(ret, true);
+
+  uint8_t pt_a[64] = {0}, pt_b[64] = {0};
+  size_t pt_a_size = 0, pt_b_size = 0;
+  ret = noise_xxpsk3_receive_message(&initiator.transport_state, ct_a,
+                                     ct_a_size, pt_a, sizeof(pt_a), &pt_a_size);
+  ck_assert_int_eq(ret, true);
+  ck_assert_mem_eq(pt_a, msg_a, sizeof(msg_a));
+  ret = noise_xxpsk3_receive_message(&initiator.transport_state, ct_b,
+                                     ct_b_size, pt_b, sizeof(pt_b), &pt_b_size);
+  ck_assert_int_eq(ret, true);
+  ck_assert_mem_eq(pt_b, msg_b, sizeof(msg_b));
+
+  // A tampered ciphertext must fail to decrypt
+  uint8_t tampered[sizeof(msg_r2i) + 16] = {0};
+  size_t tampered_size = 0;
+  ret = noise_xxpsk3_send_message(&responder.transport_state, msg_r2i,
+                                  sizeof(msg_r2i), tampered, sizeof(tampered),
+                                  &tampered_size);
+  ck_assert_int_eq(ret, true);
+  tampered[0] ^= 0xFF;  // flip a bit
+  uint8_t pt_bad[256] = {0};
+  size_t pt_bad_size = 0;
+  ret = noise_xxpsk3_receive_message(&initiator.transport_state, tampered,
+                                     tampered_size, pt_bad, sizeof(pt_bad),
+                                     &pt_bad_size);
+  ck_assert_int_eq(ret, false);
+
+  // Both sides must have the same handshake hash.
+  ck_assert_mem_eq(initiator.transport_state.handshake_hash,
+                   responder.transport_state.handshake_hash,
+                   NOISE_XXPSK3_HASHLEN);
+
+  // --- Double-init should fail ---
+  ret = noise_xxpsk3_initiator_init(&initiator);
+  ck_assert_int_eq(ret, false);
+
+  ret = noise_xxpsk3_responder_init(&responder);
+  ck_assert_int_eq(ret, false);
+
+  // Cleanup
+  noise_xxpsk3_initiator_deinit(&initiator);
+  noise_xxpsk3_responder_deinit(&responder);
+
+  // Verify structures are zeroed after deinit
+  noise_xxpsk3_initiator_t zeroed_intr = {0};
+  noise_xxpsk3_responder_t zeroed_rspn = {0};
+  ck_assert_int_eq(memcmp(&initiator, &zeroed_intr, sizeof(initiator)), 0);
+  ck_assert_int_eq(memcmp(&responder, &zeroed_rspn, sizeof(responder)), 0);
+}
+END_TEST
+
+START_TEST(test_noise_xxpsk3_limits) {
+  // The buffers are large enough to hold an oversized Noise message, so only
+  // the message size limit itself can reject the calls below
+  static uint8_t payload_buf[NOISE_XXPSK3_MAX_MESSAGE_SIZE + 1] = {0};
+  static uint8_t message_buf[NOISE_XXPSK3_MAX_MESSAGE_SIZE + 1] = {0};
+  size_t message_size = 0;
+
+  noise_xxpsk3_initiator_t initiator = {0};
+  noise_xxpsk3_responder_t responder = {0};
+  bool ret = false;
+
+  // --- Handshake message size limit ---
+  random_reseed(2748932008);
+
+  // request1 = ephemeral_public_key[32] + encrypted_payload[payload + 16]
+  ret = noise_xxpsk3_initiator_init(&initiator);
+  ck_assert_int_eq(ret, true);
+  ret = noise_xxpsk3_initiator_create_request1(
+      &initiator, payload_buf, NOISE_XXPSK3_MAX_MESSAGE_SIZE - (32 + 16) + 1,
+      message_buf, sizeof(message_buf), &message_size);
+  ck_assert_int_eq(ret, false);
+  // A rejected call deinitializes the initiator
+  ck_assert_int_eq(initiator.initialized, false);
+
+  ret = noise_xxpsk3_responder_init(&responder);
+  ck_assert_int_eq(ret, true);
+  // The sentinel shows that the message was rejected for its size before it was
+  // decrypted, a failed tag verification would have wiped the output buffer
+  payload_buf[0] = 0xA5;
+  ret = noise_xxpsk3_responder_handle_request1(
+      &responder, message_buf, NOISE_XXPSK3_MAX_MESSAGE_SIZE + 1, payload_buf,
+      sizeof(payload_buf), &message_size);
+  ck_assert_int_eq(ret, false);
+  ck_assert_int_eq(responder.initialized, false);
+  ck_assert_uint_eq(payload_buf[0], 0xA5);
+
+  // --- Transport message size limit ---
+  // The failed calls above wiped both structures, so a fresh handshake can run
+  test_noise_xxpsk3_handshake(2748932008, &initiator, &responder);
+
+  ret = noise_xxpsk3_send_message(&initiator.transport_state, payload_buf,
+                                  NOISE_XXPSK3_MAX_PLAINTEXT_SIZE + 1,
+                                  message_buf, sizeof(message_buf),
+                                  &message_size);
+  ck_assert_int_eq(ret, false);
+
+  payload_buf[0] = 0xA5;
+  ret = noise_xxpsk3_receive_message(&responder.transport_state, message_buf,
+                                     NOISE_XXPSK3_MAX_MESSAGE_SIZE + 1,
+                                     payload_buf, sizeof(payload_buf),
+                                     &message_size);
+  ck_assert_int_eq(ret, false);
+  ck_assert_uint_eq(payload_buf[0], 0xA5);
+
+  // The largest allowed plaintext passes the size check and is encrypted into a
+  // message of exactly the maximum size
+  ret = noise_xxpsk3_send_message(&initiator.transport_state, payload_buf,
+                                  NOISE_XXPSK3_MAX_PLAINTEXT_SIZE, message_buf,
+                                  sizeof(message_buf), &message_size);
+  ck_assert_int_eq(ret, true);
+  ck_assert_int_eq(message_size, NOISE_XXPSK3_MAX_MESSAGE_SIZE);
+
+  // --- Message limit ---
+  uint8_t msg[] = "hello";
+  uint8_t ciphertext[sizeof(msg) + 16] = {0};
+  size_t ciphertext_size = 0;
+
+  // The last message below the limit, with the nonce at 2^48 - 1, is still
+  // encrypted, which advances the nonce to the limit
+  responder.transport_state.send_cipher_state.nonce = (1ULL << 48) - 1;
+  ret = noise_xxpsk3_send_message(&responder.transport_state, msg, sizeof(msg),
+                                  ciphertext, sizeof(ciphertext),
+                                  &ciphertext_size);
+  ck_assert_int_eq(ret, true);
+
+  // With the nonce at 2^48 no further message is encrypted
+  ret = noise_xxpsk3_send_message(&responder.transport_state, msg, sizeof(msg),
+                                  ciphertext, sizeof(ciphertext),
+                                  &ciphertext_size);
+  ck_assert_int_eq(ret, false);
+
+  noise_xxpsk3_initiator_deinit(&initiator);
+  noise_xxpsk3_responder_deinit(&responder);
+}
+END_TEST
+
+START_TEST(test_noise_xxpsk3_vectors) {
+  static const struct {
+    uint32_t seed;
+    const char *psk;
+    const char *req1_payload;
+    const char *rsp1_payload;
+    const char *req2_payload;
+    const char *transport_msg;
+    const char *expected_request1;
+    const char *expected_response1;
+    const char *expected_request2;
+    const char *expected_response2;
+    const char *expected_handshake_hash;
+  } vectors[] = {
+      {
+          2748932008,
+          "746869735f69735f615f3332627974655f7072657368617265645f6b65792121",
+          "",
+          "",
+          "",
+          "68656c6c6f2066726f6d20726573706f6e646572",
+          "4f1c3515b7d561226b4917ddbc79eae44542dab2ae54e294c83f39328f126562bd5a"
+          "c13828cd032dcfed74f61910e06c",
+          "cdfe8958fc5f10a893c8441e73207909778d8cc66241309ad4ee07fb9d06a4015b7c"
+          "6f0daa18510d44c057f0ba47ac8ec27ad6d856fc6785b0edc0c76e365c66f82fe2fd"
+          "ed7e433549f61ff8e52b7892734fda1ef38e0a7a5edb94873ff42d61",
+          "3c0f1764415f85a2c1d32fa662c2fc5eff8881c213305872e2dedbad029beaf26f33"
+          "eb6bcf7f7cb49f2b4008f5e22e828113fcebfcc397c2d15ad2143acda60c",
+          "84e5c9691e9f0395a74341ad18c672962ea4bcd575af5fb5b72b843f3c55fe28d528"
+          "48f0",
+          "59849c6fa61ecef55d169cc05d632b3ac1f5387b16a7481ebdce34d409404609",
+      },
+      {
+          1234567890,
+          "616e6f746865725f3332627974655f7072657368617265645f6b65795f787821",
+          "6869",
+          "",
+          "",
+          "7365636f6e64206d657373616765",
+          "7f3d27a6667277f437cfab7b6608bbdf8ef0a1ba9c5e60b3e67e4deb4dd6d62626e6"
+          "873d44a9ec37ae6d6be010c11d85cd34",
+          "dbb97a078d097ee78d8df6c68c4a60b48384b9ec786e2c7c39c0a407fe312b278482"
+          "9e807fb5be4d2b86947832657dc1e2a054afb900a0a8a9d27500b88049bdb2524036"
+          "ea2283b7a168a84982c111583a62aed1e05c4a4f772b90493e0b3ab9",
+          "d5cc0a789761819b15731432b19b2a33e40c335e41f0261a82a2a7ec24e32e65d57d"
+          "063903224ff97426ff08083e4701be63f27a04b43bb187ce0c052dc0d23c",
+          "112c0758fc19bee17e15f64699fb32b678460086f4272f2d6ecbff145868",
+          "3c41fb49fcb607180753894e365237aab98b5958b681820728b68d7ab2e09f62",
+      },
+      {
+          42,
+          "7965745f616e6f746865725f3332627974655f7072657368617265645f6b6579",
+          "",
+          "7265737031",
+          "",
+          "7468697264",
+          "a37f3ceff71f0612f4d35d853f80698f629ae9bb637de1913e6ee16f51caeb76094c"
+          "2e9e08155b296a18f971e829bd62",
+          "1a8c742a7d394df33a81fc6a826dc0cb69a2655d7765441b480ae3ffc534f51ff2ac"
+          "6bb5804ead648b82e7a3f0cc4a429a30bf3117e18873e76372f213f45f5aa53322d8"
+          "1f4d233247601527d404d5b08447b88eb2efec64b80ea8cbc58f05ff576d58d662",
+          "9778efde6ba8636f48975d6cf93387fe2897e977e547d0c84682da33744914662f2e"
+          "64bb96cc91ec2d06ba44a63f07c65857e2b89423f17b749b88b93f239008",
+          "9ab227703e18c353b931eafa629159138d926ff1bc",
+          "1dcd038e6706a62b35d3facaa1baddba5ed70a7f08c7e3a59c74eeb38200d207",
+      },
+      {
+          2748932008,
+          "746869735f69735f615f3332627974655f7072657368617265645f6b65792121",
+          "",
+          "",
+          "72657132",
+          "6d61792074686520666f75727468206265207769746820796f75",
+          "4f1c3515b7d561226b4917ddbc79eae44542dab2ae54e294c83f39328f126562bd5a"
+          "c13828cd032dcfed74f61910e06c",
+          "cdfe8958fc5f10a893c8441e73207909778d8cc66241309ad4ee07fb9d06a4015b7c"
+          "6f0daa18510d44c057f0ba47ac8ec27ad6d856fc6785b0edc0c76e365c66f82fe2fd"
+          "ed7e433549f61ff8e52b7892734fda1ef38e0a7a5edb94873ff42d61",
+          "3c0f1764415f85a2c1d32fa662c2fc5eff8881c213305872e2dedbad029beaf26f33"
+          "eb6bcf7f7cb49f2b4008f5e22e82ab45e15af4182a406a517429271780b64ce5a1a"
+          "2",
+          "81e1dc2505d700c7ae4114ad09dd229b25e0aece4e1faff58b1f17b78e4bfdf652ea"
+          "7c71c7101edd7108",
+          "e4f7077c6783be54aa0b9e23646e34a8916232a14b53b64ad293e0d66864026a",
+      },
+      {
+          2748932008,
+          "746869735f69735f615f3332627974655f7072657368617265645f6b65792121",
+          "746869732069732073616e6470697420747572746c65",
+          "706172616c797a65642065656c",
+          "7269646963756c6f757320636f76656e616e74",
+          "726576656e6765206f6620746865206669667468",
+          "4f1c3515b7d561226b4917ddbc79eae44542dab2ae54e294c83f39328f126562bb57"
+          "4efd1466ac1a3e28e4d294a1ef8e9d81d6782aef5f202d0b12e566654c9897b65fa6"
+          "8884",
+          "cdfe8958fc5f10a893c8441e73207909778d8cc66241309ad4ee07fb9d06a4015b7c"
+          "6f0daa18510d44c057f0ba47ac8ec27ad6d856fc6785b0edc0c76e365c66f091c160"
+          "57d5e0beea4d99b21a456d98279d9c64af940a56cc89a4348f182152222008d64d6e"
+          "997c7a34ab4139",
+          "3c0f1764415f85a2c1d32fa662c2fc5eff8881c213305872e2dedbad029beaf248ff"
+          "a2f2aa8c75f6ac5330c4ec82abf8ab49f401e333ae64fe3577fa8b47531cf6542fec"
+          "2bfa115d4ed379dfad10f47bdcbe93",
+          "9ee5d3601fd800c7a74841ab15d0229f29a6adcfd1e4ce6c6ffe9d39c152d16f49f5"
+          "4d5f",
+          "73b0823f46b0e23560501cf82732c9e486673eadac549d38a4d71252face472a",
+      },
+  };
+
+  for (size_t v = 0; v < sizeof(vectors) / sizeof(*vectors); v++) {
+    random_reseed(vectors[v].seed);
+
+    uint8_t psk[32];
+    memcpy(psk, fromhex(vectors[v].psk), 32);
+
+    uint8_t initiator_private_key[32] = {0};
+    uint8_t responder_private_key[32] = {0};
+    random_buffer(initiator_private_key, sizeof(initiator_private_key));
+    random_buffer(responder_private_key, sizeof(responder_private_key));
+
+    uint8_t initiator_public_key[32] = {0};
+    uint8_t responder_public_key[32] = {0};
+    curve25519_scalarmult_basepoint(initiator_public_key,
+                                    initiator_private_key);
+    curve25519_scalarmult_basepoint(responder_public_key,
+                                    responder_private_key);
+
+    size_t req1_plen = strlen(vectors[v].req1_payload) / 2;
+    size_t rsp1_plen = strlen(vectors[v].rsp1_payload) / 2;
+    size_t req2_plen = strlen(vectors[v].req2_payload) / 2;
+    size_t tmsg_len = strlen(vectors[v].transport_msg) / 2;
+
+    uint8_t req1_payload[256] = {0}, rsp1_payload[256] = {0},
+            req2_payload[256] = {0}, tmsg[256] = {0};
+    if (req1_plen)
+      memcpy(req1_payload, fromhex(vectors[v].req1_payload), req1_plen);
+    if (rsp1_plen)
+      memcpy(rsp1_payload, fromhex(vectors[v].rsp1_payload), rsp1_plen);
+    if (req2_plen)
+      memcpy(req2_payload, fromhex(vectors[v].req2_payload), req2_plen);
+    if (tmsg_len) memcpy(tmsg, fromhex(vectors[v].transport_msg), tmsg_len);
+
+    noise_xxpsk3_initiator_t initiator = {0};
+    noise_xxpsk3_responder_t responder = {0};
+    bool ret;
+
+    ret = noise_xxpsk3_initiator_init(&initiator);
+    ck_assert_int_eq(ret, true);
+    ret = noise_xxpsk3_responder_init(&responder);
+    ck_assert_int_eq(ret, true);
+
+    uint8_t req1[512] = {0};
+    size_t req1_size = 0;
+    ret = noise_xxpsk3_initiator_create_request1(
+        &initiator, req1_payload, req1_plen, req1, sizeof(req1), &req1_size);
+    ck_assert_int_eq(ret, true);
+    ck_assert_mem_eq(req1, fromhex(vectors[v].expected_request1), req1_size);
+
+    uint8_t req1_dec[512] = {0};
+    size_t req1_dec_size = 0;
+    ret = noise_xxpsk3_responder_handle_request1(&responder, req1, req1_size,
+                                                 req1_dec, sizeof(req1_dec),
+                                                 &req1_dec_size);
+    ck_assert_int_eq(ret, true);
+    ck_assert_int_eq(req1_dec_size, req1_plen);
+    if (req1_plen) ck_assert_mem_eq(req1_dec, req1_payload, req1_plen);
+
+    uint8_t rsp1[512] = {0};
+    size_t rsp1_size = 0;
+    ret = noise_xxpsk3_responder_create_response1(
+        &responder, responder_private_key, responder_public_key, rsp1_payload,
+        rsp1_plen, rsp1, sizeof(rsp1), &rsp1_size);
+    ck_assert_int_eq(ret, true);
+    ck_assert_mem_eq(rsp1, fromhex(vectors[v].expected_response1), rsp1_size);
+
+    uint8_t rsp1_dec[512] = {0};
+    size_t rsp1_dec_size = 0;
+    uint8_t received_responder_public_key[32] = {0};
+    ret = noise_xxpsk3_initiator_handle_response1(
+        &initiator, rsp1, rsp1_size, received_responder_public_key, rsp1_dec,
+        sizeof(rsp1_dec), &rsp1_dec_size);
+    ck_assert_int_eq(ret, true);
+    ck_assert_mem_eq(received_responder_public_key, responder_public_key,
+                     sizeof(responder_public_key));
+    ck_assert_int_eq(rsp1_dec_size, rsp1_plen);
+    if (rsp1_plen) ck_assert_mem_eq(rsp1_dec, rsp1_payload, rsp1_plen);
+
+    uint8_t req2[512] = {0};
+    size_t req2_size = 0;
+    ret = noise_xxpsk3_initiator_create_request2(
+        &initiator, initiator_private_key, initiator_public_key, psk,
+        req2_payload, req2_plen, req2, sizeof(req2), &req2_size);
+    ck_assert_int_eq(ret, true);
+    ck_assert_mem_eq(req2, fromhex(vectors[v].expected_request2), req2_size);
+
+    uint8_t req2_dec[512] = {0};
+    size_t req2_dec_size = 0;
+    uint8_t received_initiator_public_key[32] = {0};
+    ret = noise_xxpsk3_responder_handle_request2(
+        &responder, psk, req2, req2_size, received_initiator_public_key,
+        req2_dec, sizeof(req2_dec), &req2_dec_size);
+    ck_assert_int_eq(ret, true);
+    ck_assert_mem_eq(received_initiator_public_key, initiator_public_key,
+                     sizeof(initiator_public_key));
+    ck_assert_int_eq(req2_dec_size, req2_plen);
+    if (req2_plen) ck_assert_mem_eq(req2_dec, req2_payload, req2_plen);
+
+    uint8_t rsp2[512] = {0};
+    size_t rsp2_size = 0;
+    ret = noise_xxpsk3_send_message(&responder.transport_state, tmsg, tmsg_len,
+                                    rsp2, sizeof(rsp2), &rsp2_size);
+    ck_assert_int_eq(ret, true);
+    ck_assert_mem_eq(rsp2, fromhex(vectors[v].expected_response2), rsp2_size);
+
+    uint8_t rsp2_dec[512] = {0};
+    size_t rsp2_dec_size = 0;
+    ret = noise_xxpsk3_receive_message(&initiator.transport_state, rsp2,
+                                       rsp2_size, rsp2_dec, sizeof(rsp2_dec),
+                                       &rsp2_dec_size);
+    ck_assert_int_eq(ret, true);
+    ck_assert_int_eq(rsp2_dec_size, tmsg_len);
+    if (tmsg_len) ck_assert_mem_eq(rsp2_dec, tmsg, tmsg_len);
+
+    // Check handshake hash
+    ck_assert_mem_eq(initiator.transport_state.handshake_hash,
+                     responder.transport_state.handshake_hash,
+                     NOISE_XXPSK3_HASHLEN);
+    ck_assert_mem_eq(initiator.transport_state.handshake_hash,
+                     fromhex(vectors[v].expected_handshake_hash),
+                     NOISE_XXPSK3_HASHLEN);
+  }
+}
+END_TEST
+
 static int my_strncasecmp(const char *s1, const char *s2, size_t n) {
   size_t i = 0;
   while (i < n) {
@@ -9526,12 +11479,6 @@ Suite *test_suite(void) {
   tcase_add_test(tc, test_base58);
   suite_add_tcase(s, tc);
 
-#if USE_GRAPHENE
-  tc = tcase_create("base58gph");
-  tcase_add_test(tc, test_base58gph);
-  suite_add_tcase(s, tc);
-#endif
-
   tc = tcase_create("bignum_divmod");
   tcase_add_test(tc, test_bignum_divmod);
   suite_add_tcase(s, tc);
@@ -9541,10 +11488,11 @@ Suite *test_suite(void) {
   tcase_add_test(tc, test_bip32_vector_2);
   tcase_add_test(tc, test_bip32_vector_3);
   tcase_add_test(tc, test_bip32_vector_4);
+  tcase_add_test(tc, test_bip32_deserialize_invalid);
   tcase_add_test(tc, test_bip32_compare);
-  tcase_add_test(tc, test_bip32_optimized);
   tcase_add_test(tc, test_bip32_cache_1);
   tcase_add_test(tc, test_bip32_cache_2);
+  tcase_add_test(tc, test_bip32_cache_3);
   suite_add_tcase(s, tc);
 
   tc = tcase_create("bip32-nist");
@@ -9560,6 +11508,11 @@ Suite *test_suite(void) {
   tcase_add_test(tc, test_bip32_ed25519_vector_2);
   suite_add_tcase(s, tc);
 
+  tc = tcase_create("bip32-curve25519");
+  tcase_add_test(tc, test_bip32_curve25519_vector_1);
+  tcase_add_test(tc, test_bip32_curve25519_vector_2);
+  suite_add_tcase(s, tc);
+
   tc = tcase_create("bip32-ecdh");
   tcase_add_test(tc, test_bip32_ecdh_nist256p1);
   tcase_add_test(tc, test_bip32_ecdh_curve25519);
@@ -9572,18 +11525,23 @@ Suite *test_suite(void) {
   suite_add_tcase(s, tc);
 
   tc = tcase_create("ecdsa");
-  tcase_add_test(tc, test_ecdsa_get_public_key33);
-  tcase_add_test(tc, test_ecdsa_get_public_key65);
-  tcase_add_test(tc, test_ecdsa_recover_pub_from_sig);
-  tcase_add_test(tc, test_ecdsa_verify_digest);
+  tcase_add_test(tc, test_tc_ecdsa_get_public_key33);
+  tcase_add_test(tc, test_tc_ecdsa_get_public_key65);
+  tcase_add_test(tc, test_tc_ecdsa_recover_pub_from_sig);
+  tcase_add_test(tc, test_tc_ecdsa_verify_digest);
+  tcase_add_test(tc, test_tc_ecdh_multiply);
+  tcase_add_test(tc, test_tc_ecdsa_tweak_pubkey);
   tcase_add_test(tc, test_zkp_ecdsa_get_public_key33);
   tcase_add_test(tc, test_zkp_ecdsa_get_public_key65);
   tcase_add_test(tc, test_zkp_ecdsa_recover_pub_from_sig);
   tcase_add_test(tc, test_zkp_ecdsa_verify_digest);
+  tcase_add_test(tc, test_zkp_ecdh_multiply);
+  tcase_add_test(tc, test_zkp_ecdsa_tweak_pubkey);
 #if USE_RFC6979
-  tcase_add_test(tc, test_ecdsa_sign_digest_deterministic);
+  tcase_add_test(tc, test_tc_ecdsa_sign_digest_deterministic);
   tcase_add_test(tc, test_zkp_ecdsa_sign_digest_deterministic);
 #endif
+  tcase_add_test(tc, test_ecdsa_masking);
   suite_add_tcase(s, tc);
 
   tc = tcase_create("rfc6979");
@@ -9616,11 +11574,21 @@ Suite *test_suite(void) {
 
   tc = tcase_create("aes");
   tcase_add_test(tc, test_aes);
+  tcase_add_test(tc, test_aes_negative_length);
+  suite_add_tcase(s, tc);
+
+  tc = tcase_create("aes_ccm");
+  tcase_add_test(tc, test_aesccm);
+  suite_add_tcase(s, tc);
+
+  tc = tcase_create("aes_gcm");
+  tcase_add_test(tc, test_aesgcm);
   suite_add_tcase(s, tc);
 
   tc = tcase_create("sha2");
   tcase_add_test(tc, test_sha1);
   tcase_add_test(tc, test_sha256);
+  tcase_add_test(tc, test_sha384);
   tcase_add_test(tc, test_sha512);
   suite_add_tcase(s, tc);
 
@@ -9647,6 +11615,10 @@ Suite *test_suite(void) {
   tc = tcase_create("pbkdf2");
   tcase_add_test(tc, test_pbkdf2_hmac_sha256);
   tcase_add_test(tc, test_pbkdf2_hmac_sha512);
+  suite_add_tcase(s, tc);
+
+  tc = tcase_create("tls_prf");
+  tcase_add_test(tc, test_tls_prf_sha256);
   suite_add_tcase(s, tc);
 
   tc = tcase_create("hmac_drbg");
@@ -9680,10 +11652,12 @@ Suite *test_suite(void) {
   tcase_add_test(tc, test_pubkey_uncompress);
   suite_add_tcase(s, tc);
 
+#if USE_PRECOMPUTED_CP
   tc = tcase_create("codepoints");
   tcase_add_test(tc, test_codepoints_secp256k1);
   tcase_add_test(tc, test_codepoints_nist256p1);
   suite_add_tcase(s, tc);
+#endif
 
   tc = tcase_create("mult_border_cases");
   tcase_add_test(tc, test_mult_border_cases_secp256k1);
@@ -9703,6 +11677,10 @@ Suite *test_suite(void) {
   tc = tcase_create("scalar_point_mult");
   tcase_add_test(tc, test_scalar_point_mult_secp256k1);
   tcase_add_test(tc, test_scalar_point_mult_nist256p1);
+  suite_add_tcase(s, tc);
+
+  tc = tcase_create("curve25519");
+  tcase_add_test(tc, test_curve25519_scalarmult_low_order_points);
   suite_add_tcase(s, tc);
 
   tc = tcase_create("ed25519");
@@ -9737,24 +11715,6 @@ Suite *test_suite(void) {
   tcase_add_test(tc, test_ethereum_pubkeyhash);
   suite_add_tcase(s, tc);
 
-  tc = tcase_create("nem_address");
-  tcase_add_test(tc, test_nem_address);
-  suite_add_tcase(s, tc);
-
-  tc = tcase_create("nem_encryption");
-  tcase_add_test(tc, test_nem_derive);
-  tcase_add_test(tc, test_nem_cipher);
-  suite_add_tcase(s, tc);
-
-  tc = tcase_create("nem_transaction");
-  tcase_add_test(tc, test_nem_transaction_transfer);
-  tcase_add_test(tc, test_nem_transaction_multisig);
-  tcase_add_test(tc, test_nem_transaction_provision_namespace);
-  tcase_add_test(tc, test_nem_transaction_mosaic_creation);
-  tcase_add_test(tc, test_nem_transaction_mosaic_supply_change);
-  tcase_add_test(tc, test_nem_transaction_aggregate_modification);
-  suite_add_tcase(s, tc);
-
   tc = tcase_create("multibyte_address");
   tcase_add_test(tc, test_multibyte_address);
   suite_add_tcase(s, tc);
@@ -9773,6 +11733,7 @@ Suite *test_suite(void) {
 
   tc = tcase_create("compress_coords");
   tcase_add_test(tc, test_compress_coords);
+  tcase_add_test(tc, test_uncompress_coords_invalid);
   suite_add_tcase(s, tc);
 
   tc = tcase_create("zkp_bip340");
@@ -9780,6 +11741,29 @@ Suite *test_suite(void) {
   tcase_add_test(tc, test_zkp_bip340_verify);
   tcase_add_test(tc, test_zkp_bip340_tweak);
   tcase_add_test(tc, test_zkp_bip340_verify_publickey);
+  suite_add_tcase(s, tc);
+
+  tc = tcase_create("hash_to_curve");
+  tcase_add_test(tc, test_expand_message_xmd_sha256);
+  tcase_add_test(tc, test_hash_to_curve_p256);
+  tcase_add_test(tc, test_hash_to_curve_optiga);
+  suite_add_tcase(s, tc);
+
+  tc = tcase_create("der");
+  tcase_add_test(tc, test_der_length);
+  tcase_add_test(tc, test_der_reencode_int);
+  suite_add_tcase(s, tc);
+
+  tc = tcase_create("elligator2");
+  tcase_add_test(tc, test_elligator2);
+  suite_add_tcase(s, tc);
+
+  tc = tcase_create("noise");
+  tcase_add_test(tc, test_noise_kk1);
+  tcase_add_test(tc, test_noise_kk1_limits);
+  tcase_add_test(tc, test_noise_xxpsk3);
+  tcase_add_test(tc, test_noise_xxpsk3_limits);
+  tcase_add_test(tc, test_noise_xxpsk3_vectors);
   suite_add_tcase(s, tc);
 
 #if USE_CARDANO
@@ -9829,7 +11813,6 @@ Suite *test_suite(void) {
   tcase_add_test(tc, test_xmr_check_point);
   tcase_add_test(tc, test_xmr_h);
   tcase_add_test(tc, test_xmr_fast_hash);
-  tcase_add_test(tc, test_xmr_hasher);
   tcase_add_test(tc, test_xmr_hash_to_scalar);
   tcase_add_test(tc, test_xmr_hash_to_ec);
   tcase_add_test(tc, test_xmr_derivation_to_scalar);

@@ -1,26 +1,44 @@
-import storage.recovery
-from trezor.enums import BackupType
+from typing import TYPE_CHECKING
 
-from . import recover
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from trezor.enums import BackupType
 
 
 class WordValidityResult(Exception):
-    pass
+    def __init__(self, show_error: Callable[[], Awaitable[None]]) -> None:
+        self.show_error = show_error
 
 
 class IdentifierMismatch(WordValidityResult):
-    pass
+    def __init__(self) -> None:
+        from .layout import show_identifier_mismatch
+
+        super().__init__(show_identifier_mismatch)
 
 
 class AlreadyAdded(WordValidityResult):
-    pass
+    def __init__(self) -> None:
+        from .layout import show_already_added
+
+        super().__init__(show_already_added)
 
 
 class ThresholdReached(WordValidityResult):
-    pass
+    def __init__(self) -> None:
+        from .layout import show_group_threshold
+
+        super().__init__(show_group_threshold)
 
 
 def check(backup_type: BackupType | None, partial_mnemonic: list[str]) -> None:
+    from trezor.enums import BackupType
+
+    from apps.common import backup_types
+
+    from . import recover
+
     # we can't perform any checks if the backup type was not yet decided
     if backup_type is None:
         return
@@ -33,16 +51,17 @@ def check(backup_type: BackupType | None, partial_mnemonic: list[str]) -> None:
         # this should not happen if backup_type is set
         raise RuntimeError
 
-    if backup_type == BackupType.Slip39_Basic:
-        check_slip39_basic(partial_mnemonic, previous_mnemonics)
-    elif backup_type == BackupType.Slip39_Advanced:
-        check_slip39_advanced(partial_mnemonic, previous_mnemonics)
+    if backup_types.is_slip39_backup_type(backup_type):
+        if backup_types.is_slip39_advanced_backup_type(backup_type):
+            _check_slip39_advanced(partial_mnemonic, previous_mnemonics)
+        else:
+            _check_slip39_basic(partial_mnemonic, previous_mnemonics)
     else:
         # there are no other backup types
         raise RuntimeError
 
 
-def check_slip39_basic(
+def _check_slip39_basic(
     partial_mnemonic: list[str], previous_mnemonics: list[list[str]]
 ) -> None:
     # check if first 3 words of mnemonic match
@@ -61,9 +80,11 @@ def check_slip39_basic(
                 raise AlreadyAdded
 
 
-def check_slip39_advanced(
+def _check_slip39_advanced(
     partial_mnemonic: list[str], previous_mnemonics: list[list[str]]
 ) -> None:
+    import storage.recovery
+
     current_index = len(partial_mnemonic) - 1
     current_word = partial_mnemonic[-1]
 

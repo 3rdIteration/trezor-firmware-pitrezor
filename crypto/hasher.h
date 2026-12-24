@@ -28,7 +28,6 @@
 
 #include "blake256.h"
 #include "blake2b.h"
-#include "groestl.h"
 #include "sha2.h"
 #include "sha3.h"
 
@@ -49,8 +48,6 @@ typedef enum {
   HASHER_BLAKED,
   HASHER_BLAKE_RIPEMD,
 
-  HASHER_GROESTLD_TRUNC, /* Double Groestl512 hasher truncated to 256 bits */
-
   HASHER_BLAKE2B,
   HASHER_BLAKE2B_PERSONAL,
 } HasherType;
@@ -59,11 +56,10 @@ typedef struct {
   HasherType type;
 
   union {
-    SHA256_CTX sha2;         // for HASHER_SHA2{,D}
-    SHA3_CTX sha3;           // for HASHER_SHA3{,K}
-    BLAKE256_CTX blake;      // for HASHER_BLAKE{,D}
-    GROESTL512_CTX groestl;  // for HASHER_GROESTLD_TRUNC
-    BLAKE2B_CTX blake2b;     // for HASHER_BLAKE2B{,_PERSONAL}
+    SHA256_CTX sha2;      // for HASHER_SHA2{,D}
+    SHA3_CTX sha3;        // for HASHER_SHA3{,K}
+    BLAKE256_CTX blake;   // for HASHER_BLAKE{,D}
+    BLAKE2B_CTX blake2b;  // for HASHER_BLAKE2B{,_PERSONAL}
   } ctx;
 
   const void *param;
@@ -79,5 +75,21 @@ void hasher_Final(Hasher *hasher, uint8_t hash[HASHER_DIGEST_LENGTH]);
 
 void hasher_Raw(HasherType type, const uint8_t *data, size_t length,
                 uint8_t hash[HASHER_DIGEST_LENGTH]);
+
+// Update the hash with an integer and also (statically) check that it has the
+// expected size.
+#define HASHER_UPDATE_INT(ctx, val, expected_type)                            \
+  do {                                                                        \
+    hasher_Update((ctx), (const uint8_t *)&(val), sizeof(val));               \
+    _Static_assert(sizeof(val) == sizeof(expected_type), "invalid int size"); \
+  } while (0)
+
+// Byte array version of the macro above.
+#define HASHER_UPDATE_BYTES(ctx, val, expected_size)                    \
+  do {                                                                  \
+    hasher_Update((ctx), (val), sizeof(val));                           \
+    _Static_assert(sizeof(val) == expected_size, "invalid value size"); \
+    _Static_assert(sizeof((val)[0]) == 1, "not a byte array");          \
+  } while (0)
 
 #endif

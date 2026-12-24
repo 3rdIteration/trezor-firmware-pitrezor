@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2019 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,17 +14,18 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
-import base64
-
 import pytest
 
 from trezorlib import btc
-from trezorlib.debuglink import TrezorClientDebugLink as Client
+from trezorlib.debuglink import DebugSession as Session
+
+from ...input_flows import InputFlowSignVerifyMessageLong
 
 
-def test_message_long(client: Client):
+@pytest.mark.models("legacy")
+def test_message_long_legacy(session: Session):
     ret = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "14LmW5k4ssUrtbAB4255zdqv3b4w1TuX9e",
         bytes.fromhex(
@@ -35,9 +36,26 @@ def test_message_long(client: Client):
     assert ret is True
 
 
-def test_message_testnet(client: Client):
+@pytest.mark.models("core")
+def test_message_long_core(session: Session):
+    with session.test_ctx as client:
+        IF = InputFlowSignVerifyMessageLong(session, verify=True)
+        client.set_input_flow(IF.get())
+        ret = btc.verify_message(
+            session,
+            "Bitcoin",
+            "14LmW5k4ssUrtbAB4255zdqv3b4w1TuX9e",
+            bytes.fromhex(
+                "205ff795c29aef7538f8b3bdb2e8add0d0722ad630a140b6aefd504a5a895cbd867cbb00981afc50edd0398211e8d7c304bb8efa461181bc0afa67ea4a720a89ed"
+            ),
+            "VeryLongMessage!" * 64,
+        )
+        assert ret is True
+
+
+def test_message_testnet(session: Session):
     ret = btc.verify_message(
-        client,
+        session,
         "Testnet",
         "mirio8q3gtv7fhdnmb3TpZ4EuafdzSs7zL",
         bytes.fromhex(
@@ -48,23 +66,9 @@ def test_message_testnet(client: Client):
     assert ret is True
 
 
-@pytest.mark.altcoin
-def test_message_grs(client: Client):
-    ret = btc.verify_message(
-        client,
-        "Groestlcoin",
-        "Fj62rBJi8LvbmWu2jzkaUX1NFXLEqDLoZM",
-        base64.b64decode(
-            "INOYaa/jj8Yxz3mD5k+bZfUmjkjB9VzoV4dNG7+RsBUyK30xL7I9yMgWWVvsL46C5yQtxtZY0cRRk7q9N6b+YTM="
-        ),
-        "test",
-    )
-    assert ret is True
-
-
-def test_message_verify(client: Client):
+def test_message_verify(session: Session):
     res = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "1JwSSubhmg6iPtRjtyqhUYYH7bZg3Lfy1T",
         bytes.fromhex(
@@ -76,7 +80,7 @@ def test_message_verify(client: Client):
 
     # uncompressed pubkey - FAIL - wrong sig
     res = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "1JwSSubhmg6iPtRjtyqhUYYH7bZg3Lfy1T",
         bytes.fromhex(
@@ -88,7 +92,7 @@ def test_message_verify(client: Client):
 
     # uncompressed pubkey - FAIL - wrong msg
     res = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "1JwSSubhmg6iPtRjtyqhUYYH7bZg3Lfy1T",
         bytes.fromhex(
@@ -100,7 +104,7 @@ def test_message_verify(client: Client):
 
     # compressed pubkey - OK
     res = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "1C7zdTfnkzmr13HfA2vNm5SJYRK6nEKyq8",
         bytes.fromhex(
@@ -112,7 +116,7 @@ def test_message_verify(client: Client):
 
     # compressed pubkey - FAIL - wrong sig
     res = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "1C7zdTfnkzmr13HfA2vNm5SJYRK6nEKyq8",
         bytes.fromhex(
@@ -124,7 +128,7 @@ def test_message_verify(client: Client):
 
     # compressed pubkey - FAIL - wrong msg
     res = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "1C7zdTfnkzmr13HfA2vNm5SJYRK6nEKyq8",
         bytes.fromhex(
@@ -136,7 +140,7 @@ def test_message_verify(client: Client):
 
     # trezor pubkey - OK
     res = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "14LmW5k4ssUrtbAB4255zdqv3b4w1TuX9e",
         bytes.fromhex(
@@ -148,7 +152,7 @@ def test_message_verify(client: Client):
 
     # trezor pubkey - FAIL - wrong sig
     res = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "14LmW5k4ssUrtbAB4255zdqv3b4w1TuX9e",
         bytes.fromhex(
@@ -160,7 +164,7 @@ def test_message_verify(client: Client):
 
     # trezor pubkey - FAIL - wrong msg
     res = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "14LmW5k4ssUrtbAB4255zdqv3b4w1TuX9e",
         bytes.fromhex(
@@ -172,9 +176,9 @@ def test_message_verify(client: Client):
 
 
 @pytest.mark.altcoin
-def test_message_verify_bcash(client: Client):
+def test_message_verify_bcash(session: Session):
     res = btc.verify_message(
-        client,
+        session,
         "Bcash",
         "bitcoincash:qqj22md58nm09vpwsw82fyletkxkq36zxyxh322pru",
         bytes.fromhex(
@@ -185,9 +189,9 @@ def test_message_verify_bcash(client: Client):
     assert res is True
 
 
-def test_verify_bitcoind(client: Client):
+def test_verify_bitcoind(session: Session):
     res = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "1KzXE97kV7DrpxCViCN3HbGbiKhzzPM7TQ",
         bytes.fromhex(
@@ -199,12 +203,12 @@ def test_verify_bitcoind(client: Client):
     assert res is True
 
 
-def test_verify_utf(client: Client):
+def test_verify_utf(session: Session):
     words_nfkd = "Pr\u030ci\u0301s\u030cerne\u030c z\u030clut\u030couc\u030cky\u0301 ku\u030an\u030c u\u0301pe\u030cl d\u030ca\u0301belske\u0301 o\u0301dy za\u0301ker\u030cny\u0301 uc\u030cen\u030c be\u030cz\u030ci\u0301 pode\u0301l zo\u0301ny u\u0301lu\u030a"
     words_nfc = "P\u0159\xed\u0161ern\u011b \u017elu\u0165ou\u010dk\xfd k\u016f\u0148 \xfap\u011bl \u010f\xe1belsk\xe9 \xf3dy z\xe1ke\u0159n\xfd u\u010de\u0148 b\u011b\u017e\xed pod\xe9l z\xf3ny \xfal\u016f"
 
     res_nfkd = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "14LmW5k4ssUrtbAB4255zdqv3b4w1TuX9e",
         bytes.fromhex(
@@ -214,7 +218,7 @@ def test_verify_utf(client: Client):
     )
 
     res_nfc = btc.verify_message(
-        client,
+        session,
         "Bitcoin",
         "14LmW5k4ssUrtbAB4255zdqv3b4w1TuX9e",
         bytes.fromhex(

@@ -1,9 +1,11 @@
 # Base32 implementation taken from the micropython-lib's base64 module
 # https://github.com/micropython/micropython-lib/blob/master/base64/base64.py
 #
+from typing import TYPE_CHECKING
 
-from ubinascii import unhexlify
-from ustruct import unpack
+if TYPE_CHECKING:
+    from buffer_types import AnyBytes
+
 
 _b32alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
@@ -11,7 +13,10 @@ _b32tab = [ord(c) for c in _b32alphabet]
 _b32rev = {ord(v): k for k, v in enumerate(_b32alphabet)}
 
 
-def encode(s: bytes) -> str:
+def encode(s: AnyBytes) -> str:
+    from struct import unpack
+
+    s = bytes(s)
     quanta, leftover = divmod(len(s), 5)
     # Pad the last quantum with zero bits if necessary
     if leftover:
@@ -78,11 +83,11 @@ def decode(s: str) -> bytes:
         acc += _b32rev[c] << shift
         shift -= 5
         if shift < 0:
-            parts.append(unhexlify((f"{acc:010x}").encode()))
+            parts.append(bytes.fromhex(f"{acc:010x}"))
             acc = 0
             shift = 35
     # Process the last, partial quanta
-    last = unhexlify(bytes(f"{acc:010x}", "ascii"))
+    last = bytes.fromhex(f"{acc:010x}")
     if padchars == 0:
         last = b""  # No characters
     elif padchars == 1:

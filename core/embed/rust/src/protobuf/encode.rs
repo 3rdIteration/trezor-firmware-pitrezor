@@ -1,26 +1,13 @@
 use core::convert::{TryFrom, TryInto};
 
-use crate::{
-    error::Error,
-    micropython::{
-        buffer::{Buffer, BufferMut},
-        gc::Gc,
-        iter::{Iter, IterBuf},
-        list::List,
-        obj::Obj,
-        qstr::Qstr,
-        util,
-    },
-};
+use super::defs::{FieldDef, FieldType, MsgDef};
+use super::obj::MsgObj;
+use super::zigzag;
+use crate::micropython::gc::Gc;
+use crate::micropython::iter::IterBuf;
+use crate::micropython::list::List;
+use crate::micropython::{buffer, util, Error, Obj};
 
-use super::{
-    defs::{FieldDef, FieldType, MsgDef},
-    error,
-    obj::MsgObj,
-    zigzag,
-};
-
-#[no_mangle]
 pub extern "C" fn protobuf_len(obj: Obj) -> Obj {
     let block = || {
         let obj = Gc::<MsgObj>::try_from(obj)?;
@@ -31,15 +18,17 @@ pub extern "C" fn protobuf_len(obj: Obj) -> Obj {
     unsafe { util::try_or_raise(block) }
 }
 
-#[no_mangle]
 pub extern "C" fn protobuf_encode(buf: Obj, obj: Obj) -> Obj {
     let block = || {
         let obj = Gc::<MsgObj>::try_from(obj)?;
 
-        // We assume there are no other refs into `buf` at this point. This specifically
-        // means that no fields of `obj` should reference `buf` memory.
-        let buf = &mut BufferMut::try_from(buf)?;
-        let stream = &mut BufferStream::new(buf.as_mut());
+        // SAFETY:
+        // We assume that:
+        //  - there are no other refs into `buf` at this point. This specifically means
+        //    that no fields of `obj` should reference `buf` memory.
+        //  - for the lifetime of `buf`, no Python code will mutate the contents.
+        let buf = unsafe { buffer::get_buffer_mut(buf)? };
+        let stream = &mut BufferStream::new(buf);
 
         Encoder.encode_message(stream, &obj.def(), &obj)?;
 
@@ -58,10 +47,8 @@ impl Encoder {
         obj: &MsgObj,
     ) -> Result<(), Error> {
         for field in msg.fields {
-            let field_name = Qstr::from(field.name);
-
             // Lookup the field by name. If not set or None, skip.
-            let field_value = match obj.map().get(field_name) {
+            let field_value = match obj.map().get(field.name()) {
                 Ok(value) => value,
                 Err(_) => continue,
             };
@@ -71,15 +58,13 @@ impl Encoder {
 
             let field_key = {
                 let prim_type = field.get_type().primitive_type();
-                let prim_type = prim_type as u64;
-                let field_tag = field.tag as u64;
+                let prim_type = u64::from(prim_type);
+                let field_tag = u64::from(field.tag);
                 field_tag << 3 | prim_type
             };
 
             if field.is_repeated() {
-                let mut iter_buf = IterBuf::new();
-                let iter = Iter::try_from_obj_with_buf(field_value, &mut iter_buf)?;
-                for iter_value in iter {
+                for iter_value in IterBuf::new().try_iterate(field_value)? {
                     stream.write_uvarint(field_key)?;
                     self.encode_field(stream, field, iter_value)?;
                 }
@@ -99,11 +84,20 @@ impl Encoder {
         value: Obj,
     ) -> Result<(), Error> {
         match field.get_type() {
-            FieldType::UVarInt | FieldType::Enum(_) => {
+            FieldType::UVarInt32 | FieldType::Enum(_) => {
+                let uint = u32::try_from(value)?;
+                stream.write_uvarint(uint.into())?;
+            }
+            FieldType::SVarInt32 => {
+                let sint = i32::try_from(value)?;
+                let uint = zigzag::to_unsigned(i64::from(sint));
+                stream.write_uvarint(uint)?;
+            }
+            FieldType::UVarInt64 => {
                 let uint = u64::try_from(value)?;
                 stream.write_uvarint(uint)?;
             }
-            FieldType::SVarInt => {
+            FieldType::SVarInt64 => {
                 let sint = i64::try_from(value)?;
                 let uint = zigzag::to_unsigned(sint);
                 stream.write_uvarint(uint)?;
@@ -123,24 +117,25 @@ impl Encoder {
 
                     // Serialize the total length of the buffer.
                     let mut len = 0;
-                    let iter = Iter::try_from_obj_with_buf(value, &mut iter_buf)?;
-                    for value in iter {
-                        let buffer = Buffer::try_from(value)?;
+                    for value in iter_buf.try_iterate(value)? {
+                        // SAFETY: buffer is dropped immediately.
+                        let buffer = unsafe { buffer::get_buffer(value) }?;
                         len += buffer.len();
                     }
                     stream.write_uvarint(len as u64)?;
 
                     // Serialize the buffers one-by-one.
-                    let iter = Iter::try_from_obj_with_buf(value, &mut iter_buf)?;
-                    for value in iter {
-                        let buffer = Buffer::try_from(value)?;
-                        stream.write(&buffer)?;
+                    for value in iter_buf.try_iterate(value)? {
+                        // SAFETY: buffer is dropped immediately.
+                        let buffer = unsafe { buffer::get_buffer(value) }?;
+                        stream.write(buffer)?;
                     }
                 } else {
                     // Single length-delimited field.
-                    let buffer = Buffer::try_from(value)?;
+                    // SAFETY: buffer is dropped immediately.
+                    let buffer = unsafe { buffer::get_buffer(value) }?;
                     stream.write_uvarint(buffer.len() as u64)?;
-                    stream.write(&buffer)?;
+                    stream.write(buffer)?;
                 }
             }
             FieldType::Msg(msg_type) => {
@@ -218,7 +213,7 @@ impl<'a> OutputStream for BufferStream<'a> {
                 *pos += len;
                 buf.copy_from_slice(val);
             })
-            .ok_or_else(error::end_of_buffer)
+            .ok_or(Error::EOFError)
     }
 
     fn write_byte(&mut self, val: u8) -> Result<(), Error> {
@@ -229,6 +224,6 @@ impl<'a> OutputStream for BufferStream<'a> {
                 *pos += 1;
                 *buf = val;
             })
-            .ok_or_else(error::end_of_buffer)
+            .ok_or(Error::EOFError)
     }
 }

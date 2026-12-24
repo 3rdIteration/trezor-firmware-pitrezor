@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,15 +14,23 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
-import struct
+from __future__ import annotations
+
+import typing as t
+from copy import copy
+from dataclasses import asdict
 from enum import Enum
-from hashlib import blake2s
-from typing import Any, List, Optional
 
 import click
 import construct as c
+from construct_classes import Struct
+from slhdsa import PublicKey, SecretKey, sha2_128s  # noqa: I900
+from typing_extensions import Protocol, Self, runtime_checkable
 
-from .. import cosi, firmware
+from .. import _ed25519, cosi, firmware
+from ..firmware import models as fw_models
+from ..firmware import nrf
+from ..firmware.sanity_struct import STRICT_SANITY_CHECK_DEFAULT
 
 SYM_OK = click.style("\u2714", fg="green")
 SYM_FAIL = click.style("\u274c", fg="red")
@@ -43,49 +51,28 @@ VHASH_DEVEL = bytes.fromhex(
 )
 
 
-AnyFirmware = c.Struct(
-    "vendor_header" / c.Optional(firmware.VendorHeader),
-    "image" / c.Optional(firmware.FirmwareImage),
-)
-
-
-class ImageType(Enum):
-    VENDOR_HEADER = 0
-    BOOTLOADER = 1
-    FIRMWARE = 2
-
-
-def _make_dev_keys(*key_bytes: bytes) -> List[bytes]:
+def _make_dev_keys(*key_bytes: bytes) -> t.Sequence[bytes]:
     return [k * 32 for k in key_bytes]
-
-
-def compute_vhash(vendor_header: c.Container) -> bytes:
-    m = vendor_header.sig_m
-    n = vendor_header.sig_n
-    pubkeys = vendor_header.pubkeys
-    h = blake2s()
-    h.update(struct.pack("<BB", m, n))
-    for i in range(8):
-        if i < n:
-            h.update(pubkeys[i])
-        else:
-            h.update(b"\x00" * 32)
-    return h.digest()
 
 
 def all_zero(data: bytes) -> bool:
     return all(b == 0 for b in data)
 
 
-def _check_signature_any(
-    header: c.Container, m: int, pubkeys: List[bytes], is_devel: bool
+def check_signature_any(
+    fw: SignableImageProto | BootloaderV2Image, is_devel: bool = False
 ) -> Status:
-    if all_zero(header.signature) and header.sigmask == 0:
+    if not fw.signature_present():
         return Status.MISSING
     try:
-        digest = firmware.header_digest(header)
-        cosi.verify(header.signature, digest, m, pubkeys, header.sigmask)
+        fw.verify()
         return Status.VALID if not is_devel else Status.DEVEL
+    except Exception:
+        pass
+
+    try:
+        fw.verify(dev_keys=True)
+        return Status.DEVEL
     except Exception:
         return Status.INVALID
 
@@ -97,20 +84,26 @@ class LiteralStr(str):
     pass
 
 
-def _format_container(
-    pb: c.Container,
+def chunkify(data: bytes) -> str:
+    s = data.hex()
+    return " ".join(s[i : i + 4] for i in range(0, len(s), 4))
+
+
+def format_container(
+    pb: c.Container | Struct | dict,
     indent: int = 0,
     sep: str = " " * 4,
-    truncate_after: Optional[int] = 64,
-    truncate_to: Optional[int] = 32,
+    truncate_after: int | None = 64,
+    truncate_to: int | None = 32,
 ) -> str:
-    def mostly_printable(bytes: bytes) -> bool:
+
+    def mostly_printable(bytes: bytes | bytearray) -> bool:
         if not bytes:
             return True
         printable = sum(1 for byte in bytes if 0x20 <= byte <= 0x7E)
         return printable / len(bytes) > 0.8
 
-    def pformat(value: Any, indent: int) -> str:
+    def pformat(value: t.Any, indent: int) -> str:
         level = sep * indent
         leadin = sep * (indent + 1)
 
@@ -126,6 +119,9 @@ def _format_container(
             lines = ["[", level + "]"]
             lines[1:1] = [leadin + pformat(x, indent + 1) for x in value]
             return "\n".join(lines)
+
+        if isinstance(value, Struct):
+            value = asdict(value)
 
         if isinstance(value, dict):
             lines = ["{"]
@@ -158,88 +154,213 @@ def _format_container(
     return pformat(pb, indent)
 
 
-def _format_version(version: c.Container) -> str:
-    version_str = ".".join(
-        str(version[k]) for k in ("major", "minor", "patch") if k in version
+def _format_version(version: tuple[int, ...]) -> str:
+    return ".".join(str(i) for i in version)
+
+
+def format_header(
+    header: firmware.core.FirmwareHeader,
+    code_hashes: t.Sequence[bytes],
+    digest: bytes,
+    sig_status: Status,
+    verbose: bool,
+) -> str:
+    header_dict = asdict(header)
+    header_out = header_dict.copy()
+
+    for key, val in header_out.items():
+        if "version" in key:
+            header_out[key] = LiteralStr(_format_version(val))
+
+    hashes_out = []
+    for expected, actual in zip(header.hashes, code_hashes):
+        status = SYM_OK if expected == actual else SYM_FAIL
+        hashes_out.append(LiteralStr(f"{status} {expected.hex()}"))
+
+    if all(all_zero(h) for h in header.hashes):
+        hash_status = Status.MISSING
+    elif header.hashes != code_hashes:
+        hash_status = Status.INVALID
+    else:
+        hash_status = Status.VALID
+
+    header_out["hashes"] = hashes_out
+
+    all_ok = SYM_OK if hash_status.is_ok() and sig_status.is_ok() else SYM_FAIL
+
+    if verbose:
+        output = ["Firmware Header " + format_container(header_out)]
+    else:
+        model = str(header_out["hw_model"])
+        version = header_out["version"]
+        output = [
+            f"Firmware Header for {click.style(model, bold=True)} "
+            f"version {click.style(version, bold=True)}"
+        ]
+
+    output.append(f"Fingerprint: {click.style(chunkify(digest), bold=True)}")
+    output.append(
+        f"{all_ok} Signature is {sig_status.value}, hashes are {hash_status.value}"
     )
-    if "build" in version:
-        version_str += f" build {version.build}"
-    return version_str
+
+    return "\n".join(output)
+
+
+def format_secmon_header(
+    header: firmware.secmon.SecmonHeader,
+    code_hash: bytes,
+    digest: bytes,
+    sig_status: Status,
+    verbose: bool,
+) -> str:
+    header_dict = asdict(header)
+    header_out = header_dict.copy()
+
+    for key, val in header_out.items():
+        if "version" in key:
+            header_out[key] = LiteralStr(_format_version(val))
+
+    # status = SYM_OK if header.hash == code_hash else SYM_FAIL
+
+    if all_zero(header.hash):
+        hash_status = Status.MISSING
+    elif header.hash != code_hash:
+        hash_status = Status.INVALID
+    else:
+        hash_status = Status.VALID
+    #
+    # header_out["hashes"] = hashes_out
+
+    all_ok = SYM_OK if hash_status.is_ok() and sig_status.is_ok() else SYM_FAIL
+
+    if verbose:
+        output = ["Secmon Header " + format_container(header_out)]
+    else:
+        model = str(header_out["hw_model"])
+        version = header_out["version"]
+        output = [
+            f"Secmon Header for {click.style(model, bold=True)} "
+            f"version {click.style(version, bold=True)}"
+        ]
+
+    output.append(f"Code hash:   {click.style(chunkify(code_hash), bold=True)}")
+    output.append(f"Fingerprint: {click.style(chunkify(digest), bold=True)}")
+    output.append(
+        f"{all_ok} Signature is {sig_status.value}, hash is {hash_status.value}"
+    )
+
+    return "\n".join(output)
 
 
 # =========================== functionality implementations ===============
 
 
-class SignableImage:
-    NAME = "Unrecognized image"
-    BIP32_INDEX: Optional[int] = None
-    DEV_KEYS: List[bytes] = []
-    DEV_KEY_SIGMASK = 0b11
+class SignableImageProto(Protocol):
+    NAME: t.ClassVar[str]
 
-    def __init__(self, fw: c.Container) -> None:
-        self.fw = fw
-        self.header: Any
-        self.public_keys: List[bytes]
-        self.sigs_required = firmware.V2_SIGS_REQUIRED
+    @classmethod
+    def parse(cls, data: bytes) -> Self:
+        """Parse binary data into an image of this type."""
+        ...
 
     def digest(self) -> bytes:
-        return firmware.header_digest(self.header)
+        """Calculate digest that will be signed / verified."""
+        ...
 
-    def check_signature(self) -> Status:
-        raise NotImplementedError
+    def verify(self, dev_keys: bool = False) -> None:
+        """Verify signature of the image.
 
-    def rehash(self) -> None:
-        pass
+        If dev_keys is True, verify using development keys. If selected, a production
+        image will fail verification.
+        """
+        ...
+
+    def build(self) -> bytes:
+        """Reconstruct binary representation of the image."""
+        ...
+
+    def format(self, verbose: bool = False) -> str:
+        """Generate printable information about the image."""
+        ...
+
+    def signature_present(self) -> bool:
+        """Check if the image has a signature."""
+        ...
+
+
+@runtime_checkable
+class CosiSignedImage(SignableImageProto, Protocol):
+    DEV_KEYS: t.ClassVar[t.Sequence[bytes]] = []
+
+    def insert_signature(self, signature: bytes, sigmask: int) -> None: ...
+
+    def public_keys(self, dev_keys: bool = False) -> t.Sequence[bytes]: ...
+
+
+@runtime_checkable
+class LegacySignedImage(SignableImageProto, Protocol):
+    def slots(self) -> t.Iterable[int]: ...
+
+    def insert_signature(self, slot: int, key_index: int, signature: bytes) -> None: ...
+
+
+class CosiSignatureHeaderProto(Protocol):
+    hw_model: fw_models.Model | bytes
+    signature: bytes
+    sigmask: int
+
+
+class CosiSignedMixin:
+    def signature_present(self) -> bool:
+        header = self.get_header()
+        return not all_zero(header.signature) or header.sigmask != 0
 
     def insert_signature(self, signature: bytes, sigmask: int) -> None:
-        self.header.signature = signature
-        self.header.sigmask = sigmask
+        self.get_header().signature = signature
+        self.get_header().sigmask = sigmask
 
-    def dump(self) -> bytes:
-        return AnyFirmware.build(self.fw)
+    def get_header(self) -> CosiSignatureHeaderProto:
+        raise NotImplementedError
 
-    def format(self, verbose: bool) -> str:
-        return _format_container(self.fw)
+    def get_model_keys(self, dev_keys: bool) -> fw_models.ModelKeys:
+        hw_model = self.get_header().hw_model
+        model = fw_models.Model.from_hw_model(hw_model)
+        return model.model_keys(dev_keys)
 
 
-class VendorHeader(SignableImage):
-    NAME = "vendorheader"
-    BIP32_INDEX = 1
-    DEV_KEYS = _make_dev_keys(b"\x44", b"\x45")
+class VendorHeader(firmware.VendorHeader, CosiSignedMixin):
+    NAME: t.ClassVar[str] = "vendorheader"
+    DEV_KEYS: t.ClassVar[t.Sequence[bytes]] = _make_dev_keys(b"\x44", b"\x45")
 
-    def __init__(self, fw: c.Container) -> None:
-        super().__init__(fw)
-        self.header = fw.vendor_header
-        self.public_keys = firmware.V2_BOOTLOADER_KEYS
+    SUBCON = c.Struct(
+        *firmware.VendorHeader.SUBCON.subcons,  # type: ignore [Cannot access attribute]
+        c.Terminated,
+    )
 
-    def check_signature(self) -> Status:
-        return _check_signature_any(
-            self.header, self.sigs_required, self.public_keys, False
-        )
+    def get_header(self) -> CosiSignatureHeaderProto:
+        return self
 
     def _format(self, terse: bool) -> str:
-        vh = self.fw.vendor_header
         if not terse:
-            vhash = compute_vhash(vh)
             output = [
-                "Vendor Header " + _format_container(vh),
-                f"Pubkey bundle hash: {vhash.hex()}",
+                "Vendor Header " + format_container(self),
+                f"Pubkey bundle hash: {self.vhash().hex()}",
             ]
         else:
             output = [
                 "Vendor Header for {vendor} version {version} ({size} bytes)".format(
-                    vendor=click.style(vh.text, bold=True),
-                    version=_format_version(vh.version),
-                    size=vh.header_len,
+                    vendor=click.style(self.text, bold=True),
+                    version=_format_version(self.version),
+                    size=self.header_len,
                 ),
             ]
 
-        fingerprint = firmware.header_digest(vh)
-
         if not terse:
-            output.append(f"Fingerprint: {click.style(fingerprint.hex(), bold=True)}")
+            output.append(
+                f"Fingerprint: {click.style(chunkify(self.digest()), bold=True)}"
+            )
 
-        sig_status = self.check_signature()
+        sig_status = check_signature_any(self)
         sym = SYM_OK if sig_status.is_ok() else SYM_FAIL
         output.append(f"{sym} Signature is {sig_status.value}")
 
@@ -248,138 +369,401 @@ class VendorHeader(SignableImage):
     def format(self, verbose: bool = False) -> str:
         return self._format(terse=False)
 
+    def public_keys(self, dev_keys: bool = False) -> t.Sequence[bytes]:
+        return self.get_model_keys(dev_keys).bootloader_keys
 
-class BinImage(SignableImage):
-    def __init__(self, fw: c.Container) -> None:
-        super().__init__(fw)
-        self.header = self.fw.image.header
-        self.code_hashes = firmware.calculate_code_hashes(
-            self.fw.image.code, self.fw.image._code_offset
-        )
-        self.digest_header = self.header.copy()
-        self.digest_header.hashes = self.code_hashes
 
-    def insert_signature(self, signature: bytes, sigmask: int) -> None:
-        super().insert_signature(signature, sigmask)
-        self.digest_header.signature = signature
-        self.digest_header.sigmask = sigmask
+class VendorFirmware(firmware.VendorFirmware, CosiSignedMixin):
+    NAME: t.ClassVar[str] = "firmware"
+    DEV_KEYS: t.ClassVar[t.Sequence[bytes]] = _make_dev_keys(b"\x47", b"\x48")
 
-    def digest(self) -> bytes:
-        return firmware.header_digest(self.digest_header)
-
-    def rehash(self) -> None:
-        self.header.hashes = self.code_hashes
+    def get_header(self) -> CosiSignatureHeaderProto:
+        return self.firmware.header
 
     def format(self, verbose: bool = False) -> str:
-        header_out = self.header.copy()
+        vh = copy(self.vendor_header)
+        vh.__class__ = VendorHeader
+        assert isinstance(vh, VendorHeader)
 
-        if not verbose:
-            for key in self.header:
-                if key.startswith("v1"):
-                    del header_out[key]
-                if "version" in key:
-                    header_out[key] = LiteralStr(_format_version(self.header[key]))
+        is_devel = self.vendor_header.vhash() == VHASH_DEVEL
+        return (
+            vh._format(terse=not verbose)
+            + "\n"
+            + format_header(
+                self.firmware.header,
+                self.firmware.code_hashes(),
+                self.digest(),
+                check_signature_any(self, is_devel),
+                verbose,
+            )
+        )
 
-        all_ok = SYM_OK
-        hash_status = Status.VALID
-        sig_status = Status.VALID
+    def public_keys(self, dev_keys: bool = False) -> t.Sequence[bytes]:
+        """Return public keys that should be used to sign the image.
 
-        hashes_out = []
-        for expected, actual in zip(self.header.hashes, self.code_hashes):
-            status = SYM_OK if expected == actual else SYM_FAIL
-            hashes_out.append(LiteralStr(f"{status} {expected.hex()}"))
+        In vendor firmware, the public keys are stored in the vendor header.
+        There is no choice of development keys. If that is required, you need to create
+        an image with a development vendor header.
+        """
+        return self.vendor_header.pubkeys
 
-        if all(all_zero(h) for h in self.header.hashes):
-            hash_status = Status.MISSING
-        elif self.header.hashes != self.code_hashes:
-            hash_status = Status.INVALID
-        else:
-            hash_status = Status.VALID
 
-        header_out["hashes"] = hashes_out
+class BootloaderImage(firmware.FirmwareImage, CosiSignedMixin):
+    NAME: t.ClassVar[str] = "bootloader"
+    DEV_KEYS: t.ClassVar[t.Sequence[bytes]] = _make_dev_keys(b"\x41", b"\x42")
 
-        sig_status = self.check_signature()
-        all_ok = SYM_OK if hash_status.is_ok() and sig_status.is_ok() else SYM_FAIL
+    def get_header(self) -> CosiSignatureHeaderProto:
+        return self.header
+
+    def format(self, verbose: bool = False) -> str:
+        return format_header(
+            self.header,
+            self.code_hashes(),
+            self.digest(),
+            check_signature_any(self),
+            verbose,
+        )
+
+    def verify(self, dev_keys: bool = False) -> None:
+        self.validate_code_hashes()
+        public_keys = self.public_keys(dev_keys)
+        try:
+            cosi.verify(
+                self.header.signature,
+                self.digest(),
+                self.get_model_keys(dev_keys).boardloader_sigs_needed,
+                public_keys,
+                self.header.sigmask,
+            )
+        except Exception:
+            raise firmware.InvalidSignatureError("Invalid bootloader signature")
+
+    def public_keys(self, dev_keys: bool = False) -> t.Sequence[bytes]:
+        return self.get_model_keys(dev_keys).boardloader_keys
+
+
+class SecmonImage(firmware.SecmonImage, CosiSignedMixin):
+    NAME: t.ClassVar[str] = "secmon"
+    DEV_KEYS: t.ClassVar[t.Sequence[bytes]] = _make_dev_keys(b"\x41", b"\x42")
+
+    def get_header(self) -> CosiSignatureHeaderProto:
+        return self.header
+
+    def format(self, verbose: bool = False) -> str:
+        return format_secmon_header(
+            self.header,
+            self.code_hash(),
+            self.digest(),
+            check_signature_any(self),
+            verbose,
+        )
+
+    def verify(self, dev_keys: bool = False) -> None:
+        self.validate_code_hash()
+        public_keys = self.public_keys(dev_keys)
+        try:
+            cosi.verify(
+                self.header.signature,
+                self.digest(),
+                self.get_model_keys(dev_keys).boardloader_sigs_needed,
+                public_keys,
+                self.header.sigmask,
+            )
+        except Exception:
+            raise firmware.InvalidSignatureError("Invalid bootloader signature")
+
+    def public_keys(self, dev_keys: bool = False) -> t.Sequence[bytes]:
+        return self.get_model_keys(dev_keys).secmon_keys
+
+
+class BootloaderV2Image(firmware.BootableImage):
+    NAME: t.ClassVar[str] = "bootloader"
+    DEV_ED25519_KEYS_PRIVATE = _make_dev_keys(b"\x41", b"\x42")
+
+    def signature_present(self) -> bool:
+        return any(not all_zero(sig) for sig in self.unauth.slh_signatures) or any(
+            not all_zero(sig) for sig in self.unauth.ec_signatures
+        )
+
+    def sign_with_devkeys(self) -> None:
+        # sigmask is a part of the signed part of the header the
+        # digest is calculated from
+        self.header.sigmask = (1 << 0) | (1 << 1)
+
+        digest = self.merkle_root()
+
+        # SLH signature signs the image digest
+        for idx, key in enumerate(fw_models.ROOT_SLH_DSA_KEYS_DEV_PRIVATE):
+            key = SecretKey.from_digest(key, sha2_128s)
+            self.unauth.slh_signatures[idx] = key.sign(digest)
+
+        hash_params = self.get_hash_params()
+        hash_fn = hash_params.hash_function
+
+        for idx, key in enumerate(self.DEV_ED25519_KEYS_PRIVATE):
+            # The EC signature signs both the image digest and the SLH signature
+            ext_digest = hash_fn(digest + self.unauth.slh_signatures[idx]).digest()
+            self.unauth.ec_signatures[idx] = _ed25519.signature_unsafe(
+                ext_digest, key, fw_models.ROOT_ED25519_KEYS_DEV[idx]
+            )
+
+    def format(self, verbose: bool = False) -> str:
+        header_dict = asdict(self)
+        header_out = header_dict.copy()
+
+        for key, val in header_out.items():
+            if "version" in key:
+                header_out[key] = LiteralStr(_format_version(val))
+
+        sig_status = check_signature_any(self)
+        all_ok = SYM_OK if sig_status.is_ok() else SYM_FAIL
 
         output = [
-            "Firmware Header " + _format_container(header_out),
-            f"Fingerprint: {click.style(self.digest().hex(), bold=True)}",
-            f"{all_ok} Signature is {sig_status.value}, hashes are {hash_status.value}",
+            "Firmware Header " + format_container(header_out),
+            f"Leaf hash:   {click.style(chunkify(self.leaf_hash()), bold=True)}",
+            f"Merkle root: {click.style(chunkify(self.merkle_root()), bold=True)}",
+            f"{all_ok} Signature is {sig_status.value}",
         ]
 
         return "\n".join(output)
 
+    def verify(self, dev_keys: bool = False) -> None:
+        digest = self.merkle_root()
 
-class FirmwareImage(BinImage):
-    NAME = "firmware"
-    BIP32_INDEX = 2
-    DEV_KEYS = _make_dev_keys(b"\x47", b"\x48")
+        hash_fn = self.get_hash_params().hash_function
+        mask = self.header.sigmask
 
-    def __init__(self, fw: c.Container) -> None:
-        super().__init__(fw)
-        self.public_keys = fw.vendor_header.pubkeys
-        self.sigs_required = fw.vendor_header.sig_m
+        if (mask.bit_length() > len(self.public_ec_keys(dev_keys))) or (
+            mask.bit_length() > len(self.public_pq_keys(dev_keys))
+        ):
+            raise ValueError("Sigmask specifies more public keys than provided.")
 
-    def check_signature(self) -> Status:
-        vhash = compute_vhash(self.fw.vendor_header)
-        return _check_signature_any(
-            self.digest_header,
-            self.sigs_required,
-            self.public_keys,
-            vhash == VHASH_DEVEL,
+        # Verify ed25519 signatures
+        if mask.bit_count() != len(self.unauth.ec_signatures):
+            raise ValueError("Sigmask does not specify valid number of ed25519 keys.")
+
+        sig_idx = 0
+        for pubkey_idx, key in enumerate(self.public_ec_keys(dev_keys)):
+            if not (mask & (1 << pubkey_idx)):
+                continue
+            ext_digest = hash_fn(digest + self.unauth.slh_signatures[sig_idx]).digest()
+            try:
+                _ed25519.checkvalid(self.unauth.ec_signatures[sig_idx], ext_digest, key)
+            except _ed25519.SignatureMismatch:
+                raise firmware.InvalidSignatureError("Invalid bootloader signature")
+            sig_idx += 1
+
+        # Verify slh-dsa signatures
+        if mask.bit_count() != len(self.unauth.slh_signatures):
+            raise ValueError("Sigmask does not specify valid number of slh-dsa keys.")
+
+        sig_idx = 0
+        for pubkey_idx, key in enumerate(self.public_pq_keys(dev_keys)):
+            if not (mask & (1 << pubkey_idx)):
+                continue
+            pq_key = PublicKey.from_digest(key, sha2_128s)
+            if not pq_key.verify(digest, self.unauth.slh_signatures[sig_idx]):
+                raise firmware.InvalidSignatureError("Invalid bootloader signature")
+            sig_idx += 1
+
+
+class LegacyFirmware(firmware.LegacyFirmware):
+    NAME: t.ClassVar[str] = "legacy_firmware_v1"
+
+    def signature_present(self) -> bool:
+        return any(i != 0 for i in self.key_indexes) or any(
+            not all_zero(sig) for sig in self.signatures
+        )
+
+    def insert_signature(self, slot: int, key_index: int, signature: bytes) -> None:
+        if not 0 <= slot < firmware.V1_SIGNATURE_SLOTS:
+            raise ValueError("Invalid slot number")
+        if not 0 < key_index <= len(fw_models.LEGACY_V1V2.firmware_keys):
+            raise ValueError("Invalid key index")
+        self.key_indexes[slot] = key_index
+        self.signatures[slot] = signature
+
+    def format(self, verbose: bool = False) -> str:
+        contents = asdict(self).copy()
+        del contents["embedded_v2"]
+        if self.embedded_v2:
+            em = copy(self.embedded_v2)
+            em.__class__ = LegacyV2Firmware
+            assert isinstance(em, LegacyV2Firmware)
+            embedded_content = "\nEmbedded V2 header: " + em.format(verbose=verbose)
+        else:
+            embedded_content = ""
+
+        return format_container(contents) + embedded_content
+
+    def public_keys(
+        self, dev_keys: bool = False, signature_version: int = 2
+    ) -> t.Sequence[bytes]:
+        if dev_keys:
+            return fw_models.LEGACY_V1V2_DEV.firmware_keys
+        else:
+            return fw_models.LEGACY_V1V2.firmware_keys
+
+    def slots(self) -> t.Iterable[int]:
+        return self.key_indexes
+
+
+class LegacyV2Firmware(firmware.LegacyV2Firmware):
+    NAME: t.ClassVar[str] = "legacy_firmware_v2"
+
+    def signature_present(self) -> bool:
+        return any(i != 0 for i in self.header.v1_key_indexes) or any(
+            not all_zero(sig) for sig in self.header.v1_signatures
+        )
+
+    def insert_signature(self, slot: int, key_index: int, signature: bytes) -> None:
+        if not 0 <= slot < firmware.V1_SIGNATURE_SLOTS:
+            raise ValueError("Invalid slot number")
+        if not 0 < key_index <= len(firmware.V1_BOOTLOADER_KEYS):
+            raise ValueError("Invalid key index")
+        if not isinstance(self.header.v1_key_indexes, list):
+            self.header.v1_key_indexes = list(self.header.v1_key_indexes)
+        if not isinstance(self.header.v1_signatures, list):
+            self.header.v1_signatures = list(self.header.v1_signatures)
+        self.header.v1_key_indexes[slot] = key_index
+        self.header.v1_signatures[slot] = signature
+
+    def format(self, verbose: bool = False) -> str:
+        return format_header(
+            self.header,
+            self.code_hashes(),
+            self.digest(),
+            check_signature_any(self),
+            verbose,
+        )
+
+    def public_keys(
+        self, dev_keys: bool = False, signature_version: int = 3
+    ) -> t.Sequence[bytes]:
+        keymap: dict[tuple[int, bool], fw_models.ModelKeys] = {
+            (3, False): fw_models.LEGACY_V3,
+            (3, True): fw_models.LEGACY_V3_DEV,
+            (2, False): fw_models.LEGACY_V1V2,
+            (2, True): fw_models.LEGACY_V1V2_DEV,
+        }
+        if (signature_version, dev_keys) not in keymap:
+            raise ValueError("Unsupported signature version")
+        return keymap[signature_version, dev_keys].firmware_keys
+
+    def slots(self) -> t.Iterable[int]:
+        return self.header.v1_key_indexes
+
+
+class NrfImage(nrf.NrfImage):
+    NAME: t.ClassVar[str] = "nrf"
+
+    def signature_present(self) -> bool:
+        return (
+            nrf.TlvType.SIGNATURE1 in self.unprotected_tlv
+            and nrf.TlvType.SIGNATURE2 in self.unprotected_tlv
         )
 
     def format(self, verbose: bool = False) -> str:
-        return (
-            VendorHeader(self.fw)._format(terse=not verbose)
-            + "\n"
-            + super().format(verbose)
+        header_str = _format_header(self.header)
+        image_str = f"Image data: {len(self.img_data)} bytes"
+        tlvs_str = _format_tlvs(self.protected_tlv, self.unprotected_tlv)
+        fingerprint_str = (
+            f"Calculated fingerprint: {click.style(chunkify(self.digest()), bold=True)}"
+        )
+        sig_result = check_signature_any(self)
+        sig_ok = SYM_OK if sig_result.is_ok() else SYM_FAIL
+        sig_str = f"{sig_ok} Signature is {sig_result.value}"
+
+        return "\n".join(
+            [
+                header_str,
+                image_str,
+                tlvs_str,
+                fingerprint_str,
+                sig_str,
+            ]
         )
 
 
-class BootloaderImage(BinImage):
-    NAME = "bootloader"
-    BIP32_INDEX = 0
-    DEV_KEYS = _make_dev_keys(b"\x41", b"\x42")
+def _format_header(header: nrf.NrfHeader) -> str:
+    header_dict = asdict(header)
+    header_out = header_dict.copy()
 
-    def __init__(self, fw: c.Container) -> None:
-        super().__init__(fw)
-        self._identify_dev_keys()
+    for key, val in header_out.items():
+        if "version" in key:
+            header_out[key] = LiteralStr(_format_version_nRF(val))
 
-    def insert_signature(self, signature: bytes, sigmask: int) -> None:
-        super().insert_signature(signature, sigmask)
-        self._identify_dev_keys()
-
-    def _identify_dev_keys(self) -> None:
-        # try checking signature with dev keys first
-        self.public_keys = firmware.V2_BOARDLOADER_DEV_KEYS
-        if not self.check_signature().is_ok():
-            # validation with dev keys failed, use production keys
-            self.public_keys = firmware.V2_BOARDLOADER_KEYS
-
-    def check_signature(self) -> Status:
-        return _check_signature_any(
-            self.header,
-            self.sigs_required,
-            self.public_keys,
-            self.public_keys == firmware.V2_BOARDLOADER_DEV_KEYS,
-        )
+    return "NrfHeader " + format_container(header_out)
 
 
-def parse_image(image: bytes) -> SignableImage:
-    fw = AnyFirmware.parse(image)
-    if fw.vendor_header and not fw.image:
-        return VendorHeader(fw)
-    if (
-        not fw.vendor_header
-        and fw.image
-        and fw.image.header.magic == firmware.HeaderType.BOOTLOADER
-    ):
-        return BootloaderImage(fw)
-    if (
-        fw.vendor_header
-        and fw.image
-        and fw.image.header.magic == firmware.HeaderType.FIRMWARE
-    ):
-        return FirmwareImage(fw)
-    raise ValueError("Unrecognized image type")
+def _format_version_nRF(version: tuple[int, int, int, int]) -> str:
+    return "{}.{}.{}+{}".format(*version)
+
+
+def _format_tlvs(
+    *tlv_tables: nrf.TlvTable,
+    padding: str = " " * 4,
+) -> str:
+    total_size = 0
+    for table in tlv_tables:
+        total_size += table.length
+
+    output = [f"TLVs (count: {len(tlv_tables)}, total_size: {total_size} bytes) {{"]
+
+    def _add(s: str, depth: int = 1) -> None:
+        output.append(padding * depth + s)
+
+    for tlv in tlv_tables:
+        type_name = tlv.magic.name
+        _add(f"{type_name} ({tlv.length} bytes) {{")
+
+        for entry in tlv.entries:
+            if isinstance(entry.id, nrf.TlvType):
+                name = entry.id.name
+            else:
+                name = f"unrecognized {entry.id}"
+            if len(entry.data) > 64:
+                data = entry.data[:64].hex() + "..."
+            elif isinstance(entry.id, nrf.TlvType) and entry.id.name == "MODEL":
+                data = f"{entry.data.decode()} ({entry.data.hex()})"
+            else:
+                data = entry.data.hex()
+            _add(f"{name}: ({len(entry.data)} bytes) {data}", depth=2)
+        _add("}")
+    return "\n".join(output) + "\n}"
+
+
+def parse_image(
+    image: bytes, strict: bool = STRICT_SANITY_CHECK_DEFAULT
+) -> SignableImageProto:
+    try:
+        return VendorFirmware.parse(image, strict=strict)
+    except c.ConstructError:
+        pass
+
+    try:
+        return VendorHeader.parse(image, strict=strict)
+    except c.ConstructError:
+        pass
+
+    try:
+        return SecmonImage.parse(image, strict=strict)
+    except c.ConstructError:
+        pass
+
+    try:
+        firmware_img = firmware.core.FirmwareImage.parse(image, strict=strict)
+        if firmware_img.header.magic == firmware.core.HeaderType.BOOTLOADER:
+            return BootloaderImage.parse(image, strict=strict)
+        if firmware_img.header.magic == firmware.core.HeaderType.FIRMWARE:
+            return LegacyV2Firmware.parse(image, strict=strict)
+        raise ValueError("Unrecognized firmware header magic")
+    except c.ConstructError:
+        pass
+
+    try:
+        return LegacyFirmware.parse(image, strict=strict)
+    except c.ConstructError:
+        pass
+
+    raise ValueError("Unrecognized firmware type")

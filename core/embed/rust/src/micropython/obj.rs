@@ -1,10 +1,9 @@
 use core::convert::{TryFrom, TryInto};
+use core::ffi::CStr;
 
-use cstr_core::CStr;
-
-use crate::error::Error;
-
-use super::{ffi, runtime::catch_exception};
+use super::error::Error;
+use super::ffi;
+use super::runtime::catch_exception;
 
 pub type Obj = ffi::mp_obj_t;
 pub type ObjBase = ffi::mp_obj_base_t;
@@ -75,6 +74,12 @@ impl Obj {
         unsafe { Self::from_bits(0) }
     }
 
+    pub const fn const_sentinel() -> Self {
+        // micropython/py/obj.h
+        // #define MP_OBJ_SENTINEL (MP_OBJ_FROM_PTR((void *)4))
+        unsafe { Self::from_bits(4) }
+    }
+
     pub const fn const_none() -> Self {
         // micropython/py/obj.h
         // #define mp_const_none MP_OBJ_NEW_IMMEDIATE_OBJ(0)
@@ -97,10 +102,24 @@ impl Obj {
         // SAFETY:
         //  - `val` is in `0..=3` range.
         //  - MicroPython compiled with `MICROPY_OBJ_REPR == MICROPY_OBJ_REPR_A`.
-        //  - MicroPython compiled with `MICROPY_OBJ_IMMEDIATE_OBJS`.
-        //    micropython/py/obj.h #define MP_OBJ_NEW_IMMEDIATE_OBJ(val)
-        //    ((mp_obj_t)(((val) << 3) | 6))
+        //  - MicroPython compiled with `MICROPY_OBJ_IMMEDIATE_OBJS.
+
+        // micropython/py/obj.h
+        // #define MP_OBJ_NEW_IMMEDIATE_OBJ(val) ((mp_obj_t)(((val) << 3) | 6))
         unsafe { Self::from_bits((val << 3) | 6) }
+    }
+
+    pub const fn small_int(val: u16) -> Self {
+        // SAFETY:
+        //  - MicroPython compiled with `MICROPY_OBJ_REPR == MICROPY_OBJ_REPR_A`.
+        //  - val fits in 31 bits
+        // (TODO if we ever add static asserts, we can extend this function to u32)
+
+        // micropython/py/obj.h
+        // #define MP_OBJ_NEW_SMALL_INT(small_int) \
+        //     ((mp_obj_t)((((mp_uint_t)(small_int)) << 1) | 1))
+        let val = val as usize;
+        unsafe { Self::from_bits((val << 1) | 1) }
     }
 }
 
@@ -109,9 +128,7 @@ impl Obj {
         // SAFETY:
         //  - Each of `args` has no lifetime bounds.
         // EXCEPTION: Calls Python code so can raise arbitrarily.
-        catch_exception(|| unsafe {
-            ffi::mp_call_function_n_kw(self, args.len(), 0, args.as_ptr())
-        })
+        catch_exception!(unsafe { ffi::mp_call_function_n_kw } => { self, args.len(), 0, args.as_ptr() })
     }
 }
 
@@ -127,8 +144,7 @@ impl TryFrom<Obj> for bool {
         // SAFETY:
         //  - `obj` can be anything uPy understands.
         // EXCEPTION: Can call Python code (on custom instances) and therefore raise.
-        let is_true = catch_exception(|| unsafe { ffi::mp_obj_is_true(obj) })?;
-        Ok(is_true)
+        catch_exception!(unsafe { ffi::mp_obj_is_true } => { obj })
     }
 }
 
@@ -144,7 +160,7 @@ impl TryFrom<Obj> for i32 {
         //  - `obj` can be anything uPy understands.
         // EXCEPTION: Can raise if `obj` is int but cannot fit into `cty::mp_int_t`.
         let result =
-            catch_exception(|| unsafe { ffi::mp_obj_get_int_maybe(obj.as_ptr(), &mut int) })?;
+            catch_exception!(unsafe { ffi::mp_obj_get_int_maybe } => { obj.as_ptr(), &mut int })?;
         if result {
             Ok(int.try_into()?)
         } else {
@@ -194,7 +210,7 @@ impl TryFrom<i32> for Obj {
         // conversion type as `i32`, but convert through `into()` if the types differ.
 
         // EXCEPTION: Can raise if `val` is larger than smallint and allocation fails.
-        catch_exception(|| unsafe { ffi::mp_obj_new_int(val.into()) })
+        catch_exception!(unsafe { ffi::mp_obj_new_int } => { val.into() })
     }
 }
 
@@ -207,7 +223,7 @@ impl TryFrom<i64> for Obj {
         match i32::try_from(val) {
             Ok(smaller_val) => smaller_val.try_into(),
             // EXCEPTION: Will raise if allocation fails.
-            Err(_) => catch_exception(|| unsafe { ffi::mp_obj_new_int_from_ll(val) }),
+            Err(_) => catch_exception!(unsafe { ffi::mp_obj_new_int_from_ll } => { val }),
         }
     }
 }
@@ -222,7 +238,7 @@ impl TryFrom<u32> for Obj {
         // if the types differ.
 
         // EXCEPTION: Can raise if `val` is larger than smallint and allocation fails.
-        catch_exception(|| unsafe { ffi::mp_obj_new_int_from_uint(val.into()) })
+        catch_exception!(unsafe { ffi::mp_obj_new_int_from_uint } => { val.into() })
     }
 }
 
@@ -235,7 +251,7 @@ impl TryFrom<u64> for Obj {
         match u32::try_from(val) {
             Ok(smaller_val) => smaller_val.try_into(),
             // EXCEPTION: Will raise if allocation fails.
-            Err(_) => catch_exception(|| unsafe { ffi::mp_obj_new_int_from_ull(val) }),
+            Err(_) => catch_exception!(unsafe { ffi::mp_obj_new_int_from_ull } => { val }),
         }
     }
 }
@@ -249,7 +265,7 @@ impl TryFrom<&[u8]> for Obj {
         // SAFETY:
         //  - Should work with any data
         // EXCEPTION: Will raise if allocation fails.
-        catch_exception(|| unsafe { ffi::mp_obj_new_bytes(val.as_ptr(), val.len()) })
+        catch_exception!(unsafe { ffi::mp_obj_new_bytes } => { val.as_ptr(), val.len() })
     }
 }
 
@@ -263,7 +279,7 @@ impl TryFrom<&str> for Obj {
         // SAFETY:
         //  - `str` is guaranteed to be UTF-8.
         // EXCEPTION: Will raise if allocation fails.
-        catch_exception(|| unsafe { ffi::mp_obj_new_str(val.as_ptr().cast(), val.len()) })
+        catch_exception!(unsafe { ffi::mp_obj_new_str } => { val.as_ptr().cast(), val.len() })
     }
 }
 
@@ -277,24 +293,7 @@ impl TryFrom<&'static CStr> for Obj {
         // SAFETY:
         //  - `CStr` is guaranteed to be null-terminated UTF-8.
         //  - the argument is static so it will remain valid for the lifetime of result.
-        let obj = unsafe { ffi::trezor_obj_str_from_rom_text(val.as_ptr()) };
-        if obj.is_null() {
-            Err(Error::AllocationFailed)
-        } else {
-            Ok(obj)
-        }
-    }
-}
-
-impl TryFrom<(Obj, Obj)> for Obj {
-    type Error = Error;
-
-    fn try_from(val: (Obj, Obj)) -> Result<Self, Self::Error> {
-        // SAFETY:
-        //  - Should work with any micropython objects.
-        // EXCEPTION: Will raise if allocation fails.
-        let values = [val.0, val.1];
-        let obj = catch_exception(|| unsafe { ffi::mp_obj_new_tuple(2, values.as_ptr()) })?;
+        let obj = unsafe { ffi::trezor_obj_str_from_rom_text(val.as_ptr() as _) };
         if obj.is_null() {
             Err(Error::AllocationFailed)
         } else {
@@ -310,14 +309,14 @@ impl TryFrom<(Obj, Obj)> for Obj {
 impl From<u8> for Obj {
     fn from(val: u8) -> Self {
         // `u8` will fit into smallint so no error should happen here.
-        u32::from(val).try_into().unwrap()
+        Obj::small_int(u16::from(val))
     }
 }
 
 impl From<u16> for Obj {
     fn from(val: u16) -> Self {
         // `u16` will fit into smallint so no error should happen here.
-        u32::from(val).try_into().unwrap()
+        Obj::small_int(val)
     }
 }
 
@@ -341,6 +340,16 @@ impl TryFrom<Obj> for u8 {
 }
 
 impl TryFrom<Obj> for u16 {
+    type Error = Error;
+
+    fn try_from(obj: Obj) -> Result<Self, Self::Error> {
+        let val = i32::try_from(obj)?;
+        let this = Self::try_from(val)?;
+        Ok(this)
+    }
+}
+
+impl TryFrom<Obj> for i16 {
     type Error = Error;
 
     fn try_from(obj: Obj) -> Result<Self, Self::Error> {
@@ -382,14 +391,17 @@ impl TryFrom<Obj> for usize {
     }
 }
 
-impl<T> From<Option<T>> for Obj
+impl<T, E> TryFrom<Option<T>> for Obj
 where
-    T: Into<Obj>,
+    T: TryInto<Obj, Error = E>,
+    E: Into<Error>,
 {
-    fn from(val: Option<T>) -> Self {
+    type Error = Error;
+
+    fn try_from(val: Option<T>) -> Result<Self, Error> {
         match val {
-            Some(v) => v.into(),
-            None => Self::const_none(),
+            Some(v) => v.try_into().map_err(|e| e.into()),
+            None => Ok(Self::const_none()),
         }
     }
 }
@@ -408,5 +420,58 @@ impl Obj {
             Ok(x) => Ok(Some(x)),
             Err(e) => Err(e.into()),
         }
+    }
+}
+
+impl Obj {
+    pub fn is_bytes(self) -> bool {
+        unsafe {
+            ffi::mp_type_bytes.is_type_of(self)
+                || ffi::mp_type_bytearray.is_type_of(self)
+                || ffi::mp_type_memoryview.is_type_of(self)
+        }
+    }
+
+    pub fn is_str(self) -> bool {
+        let is_type_str = unsafe { ffi::mp_type_str.is_type_of(self) };
+        is_type_str || self.is_qstr()
+    }
+
+    pub fn type_<'a>(self) -> Option<&'a super::typ::Type> {
+        if self.is_ptr() {
+            // SAFETY:
+            // Safe for pointers, for as long as MicroPython behaves sanely.
+            // We assume that:
+            // * The pointer is a valid MicroPython object, which has `ObjBase` as its first
+            //   element.
+            // * The type pointer points to a valid type object.
+            // * The pointee has a 'static lifetime, i.e., either is ROM-based, or GC
+            //   allocated.
+            let base = self.as_ptr() as *const ObjBase;
+            unsafe { (*base).type_.as_ref() }
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_small_int() {
+        assert_eq!(
+            Obj::small_int(0x0000).as_bits(),
+            0b00000000000000000000000000000001
+        );
+        assert_eq!(
+            Obj::small_int(0x00f0).as_bits(),
+            0b00000000000000000000000111100001
+        );
+        assert_eq!(
+            Obj::small_int(0xffff).as_bits(),
+            0b00000000000000011111111111111111
+        );
     }
 }

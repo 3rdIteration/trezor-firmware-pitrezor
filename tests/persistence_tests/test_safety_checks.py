@@ -1,17 +1,27 @@
+# This file is part of the Trezor project.
+#
+# Copyright (C) SatoshiLabs and contributors
+#
+# This library is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License version 3
+# as published by the Free Software Foundation.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the License along with this library.
+# If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
+
 import pytest
 
 from trezorlib import debuglink, device
 from trezorlib.messages import SafetyCheckLevel
 
 from ..common import MNEMONIC12
-from ..emulators import Emulator, EmulatorWrapper
+from ..emulators import Emulator
 from ..upgrade_tests import core_only
-
-
-@pytest.fixture
-def emulator() -> Emulator:
-    with EmulatorWrapper("core") as emu:
-        yield emu
 
 
 @core_only
@@ -24,21 +34,21 @@ def emulator() -> Emulator:
     ],
 )
 def test_safety_checks_level_after_reboot(
-    emulator: Emulator, set_level: SafetyCheckLevel, after_level: SafetyCheckLevel
+    core_emulator: Emulator, set_level: SafetyCheckLevel, after_level: SafetyCheckLevel
 ):
-    assert emulator.client is not None
-    device.wipe(emulator.client)
+    device.wipe(core_emulator.client.get_seedless_session())
     debuglink.load_device(
-        emulator.client,
+        core_emulator.client.get_seedless_session(),
         mnemonic=MNEMONIC12,
         pin="",
         passphrase_protection=False,
         label="SAFETYLEVEL",
     )
 
-    device.apply_settings(emulator.client, safety_checks=set_level)
-    assert emulator.client.features.safety_checks == set_level
+    device.apply_settings(core_emulator.client.get_session(), safety_checks=set_level)
+    core_emulator.client.refresh_features()
+    assert core_emulator.client.features.safety_checks == set_level
 
-    emulator.restart()
+    core_emulator.restart()
 
-    assert emulator.client.features.safety_checks == after_level
+    assert core_emulator.client.features.safety_checks == after_level

@@ -2,8 +2,10 @@
 # fmt: off
 # isort:skip_file
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from enum import IntEnum
-from typing import Sequence, Optional
 
 from . import protobuf
 % for enum in enums:
@@ -27,7 +29,11 @@ class ${message.name}(protobuf.MessageType):
 % if message.fields:
     FIELDS = {
 % for field in message.fields:
+% if not field.required:
+        ${field.number}: protobuf.Field("${field.name}", "${field.type_name}", repeated=${field.repeated}, required=${field.required}, default=${field.default_value_repr}),
+% else:
         ${field.number}: protobuf.Field("${field.name}", "${field.type_name}", repeated=${field.repeated}, required=${field.required}),
+% endif
 % endfor
     }
 
@@ -35,17 +41,17 @@ class ${message.name}(protobuf.MessageType):
         self,
         *,
 % for field in required_fields:
-        ${field.name}: "${field.python_type}",
+        ${field.name}: ${field.python_type},
 % endfor
 % for field in repeated_fields:
-        ${field.name}: Optional[Sequence["${field.python_type}"]] = None,
+        ${field.name}: Sequence[${field.python_type}] | None = None,
 % endfor
 % for field in optional_fields:
-        ${field.name}: Optional["${field.python_type}"] = ${field.default_value_repr},
+        ${field.name}: ${field.python_type} | None = ${field.default_value_repr},
 % endfor
     ) -> None:
 % for field in repeated_fields:
-        self.${field.name}: Sequence["${field.python_type}"] = ${field.name} if ${field.name} is not None else []
+        self.${field.name}: Sequence[${field.python_type}] = ${field.name} if ${field.name} is not None else []
 % endfor
 % for field in required_fields + optional_fields:
         self.${field.name} = ${field.name}

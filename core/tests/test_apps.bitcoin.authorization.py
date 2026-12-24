@@ -1,20 +1,20 @@
-from common import unittest, H_
+# flake8: noqa: F403,F405
+from common import *  # isort:skip
 
-import storage.cache
-from trezor.messages import AuthorizeCoinJoin
-from trezor.messages import GetOwnershipProof
-from trezor.messages import SignTx
 from trezor.enums import InputScriptType
+from trezor.messages import AuthorizeCoinJoin, GetOwnershipProof, SignTx
 
-from apps.common import coins
 from apps.bitcoin.authorization import CoinJoinAuthorization
+from apps.common import coins
 
 _ROUND_ID_LEN = 32
 
+if not utils.USE_THP:
+    import storage.cache_codec
 
-class TestAuthorization(unittest.TestCase):
 
-    coin = coins.by_name('Bitcoin')
+class TestAuthorization(TestCaseWithContext):
+    coin = coins.by_name("Bitcoin")
 
     def setUp(self):
         self.msg_auth = AuthorizeCoinJoin(
@@ -28,7 +28,8 @@ class TestAuthorization(unittest.TestCase):
         )
 
         self.authorization = CoinJoinAuthorization(self.msg_auth)
-        storage.cache.start_session()
+        if not utils.USE_THP:
+            storage.cache_codec.start_session()
 
     def test_ownership_proof_account_depth_mismatch(self):
         # Account depth mismatch.
@@ -37,7 +38,8 @@ class TestAuthorization(unittest.TestCase):
             coin_name=self.coin.coin_name,
             script_type=InputScriptType.SPENDWITNESS,
             user_confirmation=True,
-            commitment_data=b"\x0fwww.example.com" + int.to_bytes(1, _ROUND_ID_LEN, "big"),
+            commitment_data=b"\x0fwww.example.com"
+            + int.to_bytes(1, _ROUND_ID_LEN, "big"),
         )
 
         self.assertFalse(self.authorization.check_get_ownership_proof(msg))
@@ -49,7 +51,8 @@ class TestAuthorization(unittest.TestCase):
             coin_name=self.coin.coin_name,
             script_type=InputScriptType.SPENDWITNESS,
             user_confirmation=True,
-            commitment_data=b"\x0fwww.example.com" + int.to_bytes(1, _ROUND_ID_LEN, "big"),
+            commitment_data=b"\x0fwww.example.com"
+            + int.to_bytes(1, _ROUND_ID_LEN, "big"),
         )
 
         self.assertFalse(self.authorization.check_get_ownership_proof(msg))
@@ -61,7 +64,8 @@ class TestAuthorization(unittest.TestCase):
             coin_name=self.coin.coin_name,
             script_type=InputScriptType.SPENDWITNESS,
             user_confirmation=True,
-            commitment_data=b"\x0fwww.example.org" + int.to_bytes(1, _ROUND_ID_LEN, "big"),
+            commitment_data=b"\x0fwww.example.org"
+            + int.to_bytes(1, _ROUND_ID_LEN, "big"),
         )
 
         self.assertFalse(self.authorization.check_get_ownership_proof(msg))
@@ -72,7 +76,8 @@ class TestAuthorization(unittest.TestCase):
             coin_name=self.coin.coin_name,
             script_type=InputScriptType.SPENDWITNESS,
             user_confirmation=True,
-            commitment_data=b"\x0ewww.example.com" + int.to_bytes(1, _ROUND_ID_LEN - 1, "big"),
+            commitment_data=b"\x0ewww.example.com"
+            + int.to_bytes(1, _ROUND_ID_LEN - 1, "big"),
         )
 
         self.assertFalse(self.authorization.check_get_ownership_proof(msg))
@@ -82,7 +87,8 @@ class TestAuthorization(unittest.TestCase):
             coin_name=self.coin.coin_name,
             script_type=InputScriptType.SPENDWITNESS,
             user_confirmation=True,
-            commitment_data=b"\x10www.example.com" + int.to_bytes(1, _ROUND_ID_LEN + 1, "big"),
+            commitment_data=b"\x10www.example.com"
+            + int.to_bytes(1, _ROUND_ID_LEN + 1, "big"),
         )
 
         self.assertFalse(self.authorization.check_get_ownership_proof(msg))
@@ -94,14 +100,20 @@ class TestAuthorization(unittest.TestCase):
             coin_name=self.coin.coin_name,
             script_type=InputScriptType.SPENDWITNESS,
             user_confirmation=True,
-            commitment_data=b"\x0fwww.example.com" + int.to_bytes(1, _ROUND_ID_LEN, "big"),
+            commitment_data=b"\x0fwww.example.com"
+            + int.to_bytes(1, _ROUND_ID_LEN, "big"),
         )
 
         self.assertTrue(self.authorization.check_get_ownership_proof(msg))
 
     def test_approve_sign_tx(self):
 
-        msg = SignTx(outputs_count=10, inputs_count=21, coin_name=self.coin.coin_name, lock_time=0)
+        msg = SignTx(
+            outputs_count=10,
+            inputs_count=21,
+            coin_name=self.coin.coin_name,
+            lock_time=0,
+        )
 
         self.assertTrue(self.authorization.approve_sign_tx(msg))
         self.assertTrue(self.authorization.approve_sign_tx(msg))
@@ -109,5 +121,5 @@ class TestAuthorization(unittest.TestCase):
         self.assertFalse(self.authorization.approve_sign_tx(msg))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

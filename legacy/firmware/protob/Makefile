@@ -1,21 +1,41 @@
+.PHONY: all clean
+
 ifneq ($(V),1)
 Q := @
 endif
 
-SKIPPED_MESSAGES := Binance Cardano DebugMonero Eos Monero Ontology Ripple SdProtect Tezos WebAuthn \
-	DebugLinkRecordScreen DebugLinkEraseSdCard DebugLinkWatchLayout \
-	GetOwnershipProof OwnershipProof GetOwnershipId OwnershipId AuthorizeCoinJoin DoPreauthorized \
-	CancelAuthorization DebugLinkLayout GetNonce \
-	TxAckInput TxAckOutput TxAckPrev TxAckPaymentRequest \
+SKIPPED_MESSAGES := Cardano DebugMonero Monero Ontology Ripple SdProtect Tron WebAuthn \
+	DebugLinkGetPairingInfo DebugLinkPairingInfo DebugLinkGetGcInfo DebugLinkGcInfoItem \
+	DebugLinkGcInfo DebugLinkRecordScreen DebugLinkEraseSdCard DebugLinkWatchLayout \
+	DebugLinkLayout DebugLinkResetDebugEvents  DebugLinkSetBatteryState \
+	DebugLinkK1N1Connected DebugLinkK1N1Read DebugLinkK1N1Write DebugLinkK1N1Response \
+	DebugLinkOptigaSetSecMax DebugLinkSetLogFilter \
+	GetNonce TxAckInput TxAckOutput TxAckPrev PaymentRequest \
+	EthereumABITupleInfo EthereumABIValueInfo EthereumERC7730FieldInfo EthereumDisplayFormatInfo EthereumERC7730Path \
+	EthereumDefinitionRequest EthereumDefinitionAck \
+	EthereumSignAuth7702 EthereumAuth7702Signature \
 	EthereumSignTypedData EthereumTypedDataStructRequest EthereumTypedDataStructAck \
-	EthereumTypedDataValueRequest EthereumTypedDataValueAck
+	EthereumTypedDataValueRequest EthereumTypedDataValueAck ShowDeviceTutorial \
+	UnlockBootloader AuthenticateDevice AuthenticityProof GetAuthenticityProofChunk \
+	Solana StellarClaimClaimableBalanceOp StellarInvokeHostFunctionOp StellarTxExt \
+	StellarSignSorobanAuthorization StellarSorobanAuthorizationSignature SetBrightness \
+	ChangeLanguage DataChunkRequest DataChunkAck Thp \
+	BenchmarkListNames BenchmarkRun BenchmarkNames BenchmarkResult \
+	NostrGetPubkey NostrPubkey NostrSignEvent NostrEventSignature \
+	BleUnpair PaymentNotification Evolu \
+	GetSerialNumber SerialNumber \
+	TelemetryGet Telemetry \
+	ExtAppLoad ExtAppLoaded ExtAppHeaderRequest ExtAppHeaderAck \
+	ExtAppRootPacketRequest ExtAppRootPacketAck ExtAppDataChunkRequest ExtAppDataChunkAck \
+	ExtAppMessage ExtAppResponse
 
 ifeq ($(BITCOIN_ONLY), 1)
-SKIPPED_MESSAGES += Ethereum NEM Stellar
+SKIPPED_MESSAGES += Ethereum Stellar
 endif
 
 PROTO_NAMES = messages messages-bitcoin messages-common messages-crypto messages-debug \
-	messages-ethereum messages-management messages-nem messages-stellar
+	messages-ethereum messages-definitions messages-management \
+	messages-stellar options
 
 PROTO_OPTIONS = $(PROTO_NAMES:=.options)
 PROTO_COMPILED = $(PROTO_NAMES:=.pb)
@@ -28,7 +48,7 @@ PYTHON ?= python
 # produces also all of $(PROTO_HEADERS)
 messages.pb.h: $(PROTO_COMPILED) $(PROTO_OPTIONS)
 	@printf "  NANOPB  $@\n"
-	$(Q)$(PYTHON) ../../vendor/nanopb/generator/nanopb_generator.py $(PROTO_COMPILED) \
+	$(Q)nanopb_generator $(PROTO_COMPILED) \
 		-L '#include "%s"' \
 		-T -D . \
 		-s "mangle_names:M_FLATTEN"
@@ -42,7 +62,7 @@ messages.pb.h: $(PROTO_COMPILED) $(PROTO_OPTIONS)
 	@printf "  PROTOC  $@\n"
 	$(Q)protoc -I/usr/include -I. $< --python_out=.
 
-messages_map.h messages_map_limits.h: messages_map.py messages_pb2.py
+messages_map.h messages_map_limits.h: messages_map.py messages_pb2.py options_pb2.py
 	$(Q)$(PYTHON) $< ${SKIPPED_MESSAGES}
 
 clean:

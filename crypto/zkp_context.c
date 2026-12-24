@@ -23,6 +23,7 @@
 #include <assert.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "memzero.h"
 #include "rand.h"
@@ -30,7 +31,12 @@
 
 #include "vendor/secp256k1-zkp/include/secp256k1.h"
 
-static uint8_t context_buffer[SECP256K1_CONTEXT_SIZE];
+// Make sure `context_buffer` is properly aligned for `secp256k1_context`,
+// since it should be "aligned to hold an object of any type".
+// See `secp256k1_context_preallocated_create()` comment and
+// https://github.com/rust-bitcoin/rust-secp256k1/pull/233.
+static uint8_t context_buffer[SECP256K1_CONTEXT_SIZE]
+    __attribute__((aligned(_Alignof(max_align_t))));
 static secp256k1_context *context;
 static volatile atomic_flag locked;
 
@@ -51,7 +57,7 @@ int secp256k1_context_writable_randomize(secp256k1_context *context_writable) {
 bool zkp_context_is_initialized(void) { return context != NULL; }
 
 // returns 0 on success
-int zkp_context_init() {
+int zkp_context_init(void) {
   assert(context == NULL);
 
   const unsigned int context_flags =
@@ -71,14 +77,17 @@ int zkp_context_init() {
     return 1;
   }
 
-  secp256k1_context_writable_randomize(context);
+  if (secp256k1_context_writable_randomize(context) != 0) {
+    zkp_context_destroy();
+    return 1;
+  }
 
   atomic_flag_clear(&locked);
 
   return 0;
 }
 
-void zkp_context_destroy() {
+void zkp_context_destroy(void) {
   assert(context != NULL);
 
   secp256k1_context_preallocated_destroy(context);
@@ -87,14 +96,14 @@ void zkp_context_destroy() {
   context = NULL;
 }
 
-const secp256k1_context *zkp_context_get_read_only() {
+const secp256k1_context *zkp_context_get_read_only(void) {
   assert(context != NULL);
 
   return context;
 }
 
 // returns NULL if context cannot be acquired
-secp256k1_context *zkp_context_acquire_writable() {
+secp256k1_context *zkp_context_acquire_writable(void) {
   assert(context != NULL);
 
   // We don't expect the context to be used by multiple threads
@@ -105,7 +114,7 @@ secp256k1_context *zkp_context_acquire_writable() {
   return context;
 }
 
-void zkp_context_release_writable() {
+void zkp_context_release_writable(void) {
   assert(context != NULL);
 
   atomic_flag_clear(&locked);

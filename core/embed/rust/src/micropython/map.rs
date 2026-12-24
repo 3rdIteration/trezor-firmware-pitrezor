@@ -1,11 +1,13 @@
-use core::{marker::PhantomData, mem::MaybeUninit, ops::Deref, ptr, slice};
+use core::marker::PhantomData;
+use core::mem::MaybeUninit;
+use core::ops::Deref;
+use core::{ptr, slice};
 
-use crate::{
-    error::Error,
-    micropython::{obj::Obj, qstr::Qstr},
-};
-
-use super::{ffi, runtime::catch_exception};
+use super::error::Error;
+use super::ffi;
+use super::obj::Obj;
+use super::qstr::Attribute;
+use super::runtime::catch_exception;
 
 pub type Map = ffi::mp_map_t;
 pub type MapElem = ffi::mp_map_elem_t;
@@ -31,7 +33,7 @@ impl Map {
         }
     }
 
-    pub const fn at(key: Qstr, value: Obj) -> MapElem {
+    pub const fn at(key: Attribute, value: Obj) -> MapElem {
         MapElem {
             key: key.to_obj(),
             value,
@@ -42,7 +44,7 @@ impl Map {
 }
 
 impl Map {
-    pub fn from_fixed(table: &[MapElem]) -> MapRef {
+    pub fn from_fixed(table: &[MapElem]) -> MapRef<'_> {
         let mut map = MaybeUninit::uninit();
         // SAFETY: `mp_map_init_fixed_table` completely initializes all fields of `map`.
         unsafe {
@@ -58,15 +60,17 @@ impl Map {
         // the backing storage for `capacity` items on the heap.
         unsafe {
             // EXCEPTION: Will raise if allocation fails.
-            catch_exception(|| {
-                ffi::mp_map_init(map.as_mut_ptr(), capacity);
-            })?;
+            catch_exception!(ffi::mp_map_init => { map.as_mut_ptr(), capacity })?;
             Ok(map.assume_init())
         }
     }
 
     pub fn len(&self) -> usize {
         self.used()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     pub fn elems(&self) -> &[MapElem] {
@@ -117,27 +121,18 @@ impl Map {
     }
 
     pub fn set_obj(&mut self, index: Obj, value: Obj) -> Result<(), Error> {
+        let map = self as *mut Self;
         // SAFETY:
-        //  - `mp_map_lookup` with `_mp_map_lookup_kind_t_MP_MAP_LOOKUP_ADD_IF_NOT_FOUND
-        //    returns a pointer to a `mp_map_elem_t` value with a lifetime valid for the
-        //    whole lifetime of `&mut self`.
+        //  - `mp_map_lookup` with `MP_MAP_LOOKUP_ADD_IF_NOT_FOUND` returns a non-null
+        //    pointer to a `mp_map_elem_t` value with a lifetime valid for the whole
+        //    lifetime of `&mut self`.
         //  - adding an element is an allocation, so it might raise.
         //  - the original `elem.value` might be an `Obj` that will get GCd when we
         //    replace it.
-        unsafe {
-            let map = self as *mut Self;
-            // EXCEPTION: Will raise if allocation fails.
-            let elem = catch_exception(|| {
-                ffi::mp_map_lookup(
-                    map,
-                    index,
-                    ffi::_mp_map_lookup_kind_t_MP_MAP_LOOKUP_ADD_IF_NOT_FOUND,
-                )
-            })?
-            .as_mut()
-            .unwrap(); // `MP_MAP_LOOKUP_ADD_IF_NOT_FOUND` should always return a non-null pointer.
-            elem.value = value;
-        }
+        // EXCEPTION: Will raise if allocation fails.
+        let elem_ptr = catch_exception!(unsafe { ffi::mp_map_lookup } => { map, index, ffi::_mp_map_lookup_kind_t_MP_MAP_LOOKUP_ADD_IF_NOT_FOUND })?;
+        let elem = unwrap!(unsafe { elem_ptr.as_mut() });
+        elem.value = value;
         Ok(())
     }
 

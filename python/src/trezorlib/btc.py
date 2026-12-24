@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,21 +14,22 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
-import warnings
+from __future__ import annotations
+
+from collections.abc import Sequence
 from copy import copy
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, AnyStr, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, AnyStr
 
 # TypedDict is not available in typing for python < 3.8
 from typing_extensions import Protocol, TypedDict
 
 from . import exceptions, messages
-from .tools import expect, prepare_message_bytes, session
+from .tools import prepare_message_bytes, workflow
 
 if TYPE_CHECKING:
-    from .client import TrezorClient
+    from .client import Session
     from .tools import Address
-    from .protobuf import MessageType
 
     class ScriptSig(TypedDict):
         asm: str
@@ -39,20 +40,20 @@ if TYPE_CHECKING:
         hex: str
         type: str
         reqSigs: int
-        addresses: List[str]
+        addresses: list[str]
 
     class Vin(TypedDict):
         txid: str
         vout: int
         sequence: int
         coinbase: str
-        scriptSig: "ScriptSig"
-        txinwitness: List[str]
+        scriptSig: ScriptSig
+        txinwitness: list[str]
 
     class Vout(TypedDict):
         value: float
         int: int
-        scriptPubKey: "ScriptPubKey"
+        scriptPubKey: ScriptPubKey
 
     class Transaction(TypedDict):
         txid: str
@@ -62,19 +63,17 @@ if TYPE_CHECKING:
         vsize: int
         weight: int
         locktime: int
-        vin: List[Vin]
-        vout: List[Vout]
+        vin: list[Vin]
+        vout: list[Vout]
 
     class TxCacheType(Protocol):
-        def __getitem__(self, __key: bytes) -> messages.TransactionType:
-            ...
+        def __getitem__(self, __key: bytes) -> messages.TransactionType: ...
 
-        def __contains__(self, __key: bytes) -> bool:
-            ...
+        def __contains__(self, __key: bytes) -> bool: ...
 
 
-def from_json(json_dict: "Transaction") -> messages.TransactionType:
-    def make_input(vin: "Vin") -> messages.TxInputType:
+def from_json(json_dict: Transaction) -> messages.TransactionType:
+    def make_input(vin: Vin) -> messages.TxInputType:
         if "coinbase" in vin:
             return messages.TxInputType(
                 prev_hash=b"\0" * 32,
@@ -91,7 +90,7 @@ def from_json(json_dict: "Transaction") -> messages.TransactionType:
                 sequence=vin["sequence"],
             )
 
-    def make_bin_output(vout: "Vout") -> messages.TxOutputBinType:
+    def make_bin_output(vout: Vout) -> messages.TxOutputBinType:
         return messages.TxOutputBinType(
             amount=int(Decimal(vout["value"]) * (10**8)),
             script_pubkey=bytes.fromhex(vout["scriptPubKey"]["hex"]),
@@ -105,17 +104,25 @@ def from_json(json_dict: "Transaction") -> messages.TransactionType:
     )
 
 
-@expect(messages.PublicKey)
+@workflow(capability=messages.Capability.Bitcoin)
 def get_public_node(
-    client: "TrezorClient",
-    n: "Address",
-    ecdsa_curve_name: Optional[str] = None,
+    session: Session,
+    n: Address,
+    ecdsa_curve_name: str | None = None,
     show_display: bool = False,
-    coin_name: Optional[str] = None,
+    coin_name: str | None = None,
     script_type: messages.InputScriptType = messages.InputScriptType.SPENDADDRESS,
     ignore_xpub_magic: bool = False,
-) -> "MessageType":
-    return client.call(
+    unlock_path: list[int] | None = None,
+    unlock_path_mac: bytes | None = None,
+) -> messages.PublicKey:
+    if unlock_path:
+        session.call(
+            messages.UnlockPath(address_n=unlock_path, mac=unlock_path_mac),
+            expect=messages.UnlockedPathRequest,
+        )
+
+    return session.call(
         messages.GetPublicKey(
             address_n=n,
             ecdsa_curve_name=ecdsa_curve_name,
@@ -123,26 +130,35 @@ def get_public_node(
             coin_name=coin_name,
             script_type=script_type,
             ignore_xpub_magic=ignore_xpub_magic,
-        )
+        ),
+        expect=messages.PublicKey,
     )
 
 
-@expect(messages.Address, field="address", ret_type=str)
-def get_address(*args: Any, **kwargs: Any):
-    return get_authenticated_address(*args, **kwargs)
+def get_address(*args: Any, **kwargs: Any) -> str:
+    return get_authenticated_address(*args, **kwargs).address
 
 
-@expect(messages.Address)
+@workflow(capability=messages.Capability.Bitcoin)
 def get_authenticated_address(
-    client: "TrezorClient",
+    session: Session,
     coin_name: str,
-    n: "Address",
+    n: Address,
     show_display: bool = False,
-    multisig: Optional[messages.MultisigRedeemScriptType] = None,
+    multisig: messages.MultisigRedeemScriptType | None = None,
     script_type: messages.InputScriptType = messages.InputScriptType.SPENDADDRESS,
     ignore_xpub_magic: bool = False,
-) -> "MessageType":
-    return client.call(
+    unlock_path: list[int] | None = None,
+    unlock_path_mac: bytes | None = None,
+    chunkify: bool = False,
+) -> messages.Address:
+    if unlock_path:
+        session.call(
+            messages.UnlockPath(address_n=unlock_path, mac=unlock_path_mac),
+            expect=messages.UnlockedPathRequest,
+        )
+
+    return session.call(
         messages.GetAddress(
             address_n=n,
             coin_name=coin_name,
@@ -150,45 +166,47 @@ def get_authenticated_address(
             multisig=multisig,
             script_type=script_type,
             ignore_xpub_magic=ignore_xpub_magic,
-        )
+            chunkify=chunkify,
+        ),
+        expect=messages.Address,
     )
 
 
-@expect(messages.OwnershipId, field="ownership_id", ret_type=bytes)
+@workflow(capability=messages.Capability.Bitcoin)
 def get_ownership_id(
-    client: "TrezorClient",
+    session: Session,
     coin_name: str,
-    n: "Address",
-    multisig: Optional[messages.MultisigRedeemScriptType] = None,
+    n: Address,
+    multisig: messages.MultisigRedeemScriptType | None = None,
     script_type: messages.InputScriptType = messages.InputScriptType.SPENDADDRESS,
-) -> "MessageType":
-    return client.call(
+) -> bytes:
+    return session.call(
         messages.GetOwnershipId(
             address_n=n,
             coin_name=coin_name,
             multisig=multisig,
             script_type=script_type,
-        )
-    )
+        ),
+        expect=messages.OwnershipId,
+    ).ownership_id
 
 
+@workflow(capability=messages.Capability.Bitcoin)
 def get_ownership_proof(
-    client: "TrezorClient",
+    session: Session,
     coin_name: str,
-    n: "Address",
-    multisig: Optional[messages.MultisigRedeemScriptType] = None,
+    n: Address,
+    multisig: messages.MultisigRedeemScriptType | None = None,
     script_type: messages.InputScriptType = messages.InputScriptType.SPENDADDRESS,
     user_confirmation: bool = False,
-    ownership_ids: Optional[List[bytes]] = None,
-    commitment_data: Optional[bytes] = None,
+    ownership_ids: list[bytes] | None = None,
+    commitment_data: bytes | None = None,
     preauthorized: bool = False,
-) -> Tuple[bytes, bytes]:
+) -> tuple[bytes, bytes]:
     if preauthorized:
-        res = client.call(messages.DoPreauthorized())
-        if not isinstance(res, messages.PreauthorizedRequest):
-            raise exceptions.TrezorException("Unexpected message")
+        session.call(messages.DoPreauthorized(), expect=messages.PreauthorizedRequest)
 
-    res = client.call(
+    res = session.call(
         messages.GetOwnershipProof(
             address_n=n,
             coin_name=coin_name,
@@ -197,68 +215,73 @@ def get_ownership_proof(
             user_confirmation=user_confirmation,
             ownership_ids=ownership_ids,
             commitment_data=commitment_data,
-        )
+        ),
+        expect=messages.OwnershipProof,
     )
-
-    if not isinstance(res, messages.OwnershipProof):
-        raise exceptions.TrezorException("Unexpected message")
 
     return res.ownership_proof, res.signature
 
 
-@expect(messages.MessageSignature)
+@workflow(capability=messages.Capability.Bitcoin)
 def sign_message(
-    client: "TrezorClient",
+    session: Session,
     coin_name: str,
-    n: "Address",
+    n: Address,
     message: AnyStr,
     script_type: messages.InputScriptType = messages.InputScriptType.SPENDADDRESS,
     no_script_type: bool = False,
-) -> "MessageType":
-    return client.call(
+    chunkify: bool = False,
+) -> messages.MessageSignature:
+    return session.call(
         messages.SignMessage(
             coin_name=coin_name,
             address_n=n,
             message=prepare_message_bytes(message),
             script_type=script_type,
             no_script_type=no_script_type,
-        )
+            chunkify=chunkify,
+        ),
+        expect=messages.MessageSignature,
     )
 
 
 def verify_message(
-    client: "TrezorClient",
+    session: Session,
     coin_name: str,
     address: str,
     signature: bytes,
     message: AnyStr,
+    chunkify: bool = False,
 ) -> bool:
     try:
-        resp = client.call(
+        session.call(
             messages.VerifyMessage(
                 address=address,
                 signature=signature,
                 message=prepare_message_bytes(message),
                 coin_name=coin_name,
-            )
+                chunkify=chunkify,
+            ),
+            expect=messages.Success,
         )
+        return True
     except exceptions.TrezorFailure:
         return False
-    return isinstance(resp, messages.Success)
 
 
-@session
+@workflow(capability=messages.Capability.Bitcoin)
 def sign_tx(
-    client: "TrezorClient",
+    session: Session,
     coin_name: str,
     inputs: Sequence[messages.TxInputType],
     outputs: Sequence[messages.TxOutputType],
-    details: Optional[messages.SignTx] = None,
-    prev_txes: Optional["TxCacheType"] = None,
-    payment_reqs: Sequence[messages.TxAckPaymentRequest] = (),
+    prev_txes: TxCacheType | None = None,
+    payment_reqs: Sequence[messages.PaymentRequest] = (),
     preauthorized: bool = False,
+    unlock_path: list[int] | None = None,
+    unlock_path_mac: bytes | None = None,
     **kwargs: Any,
-) -> Tuple[Sequence[Optional[bytes]], bytes]:
+) -> tuple[Sequence[bytes | None], bytes]:
     """Sign a Bitcoin-like transaction.
 
     Returns a list of signatures (one for each provided input) and the
@@ -273,36 +296,29 @@ def sign_tx(
     if prev_txes is None:
         prev_txes = {}
 
-    if details is not None:
-        warnings.warn(
-            "'details' argument is deprecated, use kwargs instead",
-            DeprecationWarning,
-            stacklevel=2,
+    signtx = messages.SignTx(
+        coin_name=coin_name,
+        inputs_count=len(inputs),
+        outputs_count=len(outputs),
+    )
+    for name, value in kwargs.items():
+        if messages.SignTx.get_field(name) is not None:
+            setattr(signtx, name, value)
+        else:
+            raise ValueError(f"Unknown attribute for SignTx: {name}")
+
+    if unlock_path:
+        session.call(
+            messages.UnlockPath(address_n=unlock_path, mac=unlock_path_mac),
+            expect=messages.UnlockedPathRequest,
         )
-        signtx = details
-        signtx.coin_name = coin_name
-        signtx.inputs_count = len(inputs)
-        signtx.outputs_count = len(outputs)
+    elif preauthorized:
+        session.call(messages.DoPreauthorized(), expect=messages.PreauthorizedRequest)
 
-    else:
-        signtx = messages.SignTx(
-            coin_name=coin_name,
-            inputs_count=len(inputs),
-            outputs_count=len(outputs),
-        )
-        for name, value in kwargs.items():
-            if hasattr(signtx, name):
-                setattr(signtx, name, value)
-
-    if preauthorized:
-        res = client.call(messages.DoPreauthorized())
-        if not isinstance(res, messages.PreauthorizedRequest):
-            raise exceptions.TrezorException("Unexpected message")
-
-    res = client.call(signtx)
+    res = session.call(signtx, expect=messages.TxRequest)
 
     # Prepare structure for signatures
-    signatures: List[Optional[bytes]] = [None] * len(inputs)
+    signatures: list[bytes | None] = [None] * len(inputs)
     serialized_tx = b""
 
     def copy_tx_meta(tx: messages.TransactionType) -> messages.TransactionType:
@@ -327,7 +343,7 @@ def sign_tx(
     )
 
     R = messages.RequestType
-    while isinstance(res, messages.TxRequest):
+    while True:
         # If there's some part of signed transaction, let's add it
         if res.serialized:
             if res.serialized.serialized_tx:
@@ -358,7 +374,7 @@ def sign_tx(
         if res.request_type == R.TXPAYMENTREQ:
             assert res.details.request_index is not None
             msg = payment_reqs[res.details.request_index]
-            res = client.call(msg)
+            res = session.call(msg, expect=messages.TxRequest)
         else:
             msg = messages.TransactionType()
             if res.request_type == R.TXMETA:
@@ -381,17 +397,15 @@ def sign_tx(
                 assert res.details.extra_data_offset is not None
                 assert res.details.extra_data_len is not None
                 assert current_tx.extra_data is not None
-                o, l = res.details.extra_data_offset, res.details.extra_data_len
-                msg.extra_data = current_tx.extra_data[o : o + l]
+                offset = res.details.extra_data_offset
+                length = res.details.extra_data_len
+                msg.extra_data = current_tx.extra_data[offset : offset + length]
             else:
                 raise exceptions.TrezorException(
                     f"Unknown request type - {res.request_type}."
                 )
 
-            res = client.call(messages.TxAck(tx=msg))
-
-    if not isinstance(res, messages.TxRequest):
-        raise exceptions.TrezorException("Unexpected message")
+            res = session.call(messages.TxAck(tx=msg), expect=messages.TxRequest)
 
     for i, sig in zip(inputs, signatures):
         if i.script_type != messages.InputScriptType.EXTERNAL and sig is None:
@@ -400,18 +414,18 @@ def sign_tx(
     return signatures, serialized_tx
 
 
-@expect(messages.Success, field="message", ret_type=str)
+@workflow(capability=messages.Capability.Bitcoin)
 def authorize_coinjoin(
-    client: "TrezorClient",
+    session: Session,
     coordinator: str,
     max_rounds: int,
     max_coordinator_fee_rate: int,
     max_fee_per_kvbyte: int,
-    n: "Address",
+    n: Address,
     coin_name: str,
     script_type: messages.InputScriptType = messages.InputScriptType.SPENDADDRESS,
-) -> "MessageType":
-    return client.call(
+) -> None:
+    session.call(
         messages.AuthorizeCoinJoin(
             coordinator=coordinator,
             max_rounds=max_rounds,
@@ -420,5 +434,6 @@ def authorize_coinjoin(
             address_n=n,
             coin_name=coin_name,
             script_type=script_type,
-        )
+        ),
+        expect=messages.Success,
     )

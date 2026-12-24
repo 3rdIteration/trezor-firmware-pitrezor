@@ -2,7 +2,7 @@
 
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -19,12 +19,12 @@
 import glob
 import os
 import sys
-from typing import List, TextIO
+from typing import TextIO
 
 LICENSE_NOTICE = """\
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -45,8 +45,12 @@ SHEBANG_HEADER = """\
 
 """
 
-EXCLUDE_FILES = ["src/trezorlib/__init__.py", "src/trezorlib/_ed25519.py"]
-EXCLUDE_DIRS = ["src/trezorlib/messages"]
+EXCLUDE_FILES = [
+    "src/trezorlib/__init__.py",
+    "src/trezorlib/_ed25519.py",
+    "src/trezorlib/messages.py",
+]
+EXCLUDE_DIRS = []
 
 
 def one_file(fp: TextIO) -> None:
@@ -76,7 +80,7 @@ def one_file(fp: TextIO) -> None:
     fp.truncate()
 
 
-def main(paths: List[str]) -> None:
+def main(paths: list[str]) -> None:
     for path in paths:
         for fn in glob.glob(f"{path}/**/*.py", recursive=True):
             if any(exclude in fn for exclude in EXCLUDE_DIRS):

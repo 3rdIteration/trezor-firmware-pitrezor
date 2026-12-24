@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,31 +14,25 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Sequence
 from ipaddress import ip_address
 from itertools import chain
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Dict,
-    Iterable,
-    Iterator,
-    List,
-    Optional,
-    Sequence,
-    Tuple,
-    Type,
-    TypeVar,
-    Union,
-)
+from typing import TYPE_CHECKING, Any, Optional, TypeVar, Union
 
-from . import exceptions, messages, tools
-from .tools import expect
+from . import messages as m
+from . import tools
 
 if TYPE_CHECKING:
-    from .client import TrezorClient
-    from .protobuf import MessageType
+    from .client import Session
 
-PROTOCOL_MAGICS = {"mainnet": 764824073, "testnet": 1097911063}
+PROTOCOL_MAGICS = {
+    "mainnet": 764824073,
+    "testnet_preprod": 1,
+    "testnet_preview": 2,
+    "testnet_legacy": 1097911063,
+}
 NETWORK_IDS = {"mainnet": 1, "testnet": 0}
 
 MAX_CHUNK_SIZE = 1024
@@ -56,90 +50,88 @@ REQUIRED_FIELDS_POOL_PARAMETERS = (
     "owners",
 )
 REQUIRED_FIELDS_TOKEN_GROUP = ("policy_id", "tokens")
-REQUIRED_FIELDS_CATALYST_REGISTRATION = (
-    "voting_public_key",
+REQUIRED_FIELDS_CVOTE_REGISTRATION = (
     "staking_path",
     "nonce",
-    "reward_address_parameters",
 )
+REQUIRED_FIELDS_CVOTE_DELEGATION = ("vote_public_key", "weight")
 
 INCOMPLETE_OUTPUT_ERROR_MESSAGE = "The output is missing some fields"
 
 INVALID_OUTPUT_TOKEN_BUNDLE_ENTRY = "The output's token_bundle entry is invalid"
 INVALID_MINT_TOKEN_BUNDLE_ENTRY = "The mint token_bundle entry is invalid"
 
-InputWithPath = Tuple[messages.CardanoTxInput, List[int]]
-CollateralInputWithPath = Tuple[messages.CardanoTxCollateralInput, List[int]]
-AssetGroupWithTokens = Tuple[messages.CardanoAssetGroup, List[messages.CardanoToken]]
-OutputWithData = Tuple[
-    messages.CardanoTxOutput,
-    List[AssetGroupWithTokens],
-    List[messages.CardanoTxInlineDatumChunk],
-    List[messages.CardanoTxReferenceScriptChunk],
+InputWithPath = tuple[m.CardanoTxInput, list[int]]
+CollateralInputWithPath = tuple[m.CardanoTxCollateralInput, list[int]]
+AssetGroupWithTokens = tuple[m.CardanoAssetGroup, list[m.CardanoToken]]
+OutputWithData = tuple[
+    m.CardanoTxOutput,
+    list[AssetGroupWithTokens],
+    list[m.CardanoTxInlineDatumChunk],
+    list[m.CardanoTxReferenceScriptChunk],
 ]
 OutputItem = Union[
-    messages.CardanoTxOutput,
-    messages.CardanoAssetGroup,
-    messages.CardanoToken,
-    messages.CardanoTxInlineDatumChunk,
-    messages.CardanoTxReferenceScriptChunk,
+    m.CardanoTxOutput,
+    m.CardanoAssetGroup,
+    m.CardanoToken,
+    m.CardanoTxInlineDatumChunk,
+    m.CardanoTxReferenceScriptChunk,
 ]
 CertificateItem = Union[
-    messages.CardanoTxCertificate,
-    messages.CardanoPoolOwner,
-    messages.CardanoPoolRelayParameters,
+    m.CardanoTxCertificate,
+    m.CardanoPoolOwner,
+    m.CardanoPoolRelayParameters,
 ]
-MintItem = Union[
-    messages.CardanoTxMint, messages.CardanoAssetGroup, messages.CardanoToken
+MintItem = Union[m.CardanoTxMint, m.CardanoAssetGroup, m.CardanoToken]
+PoolOwnersAndRelays = tuple[
+    list[m.CardanoPoolOwner], list[m.CardanoPoolRelayParameters]
 ]
-PoolOwnersAndRelays = Tuple[
-    List[messages.CardanoPoolOwner], List[messages.CardanoPoolRelayParameters]
+CertificateWithPoolOwnersAndRelays = tuple[
+    m.CardanoTxCertificate, Optional[PoolOwnersAndRelays]
 ]
-CertificateWithPoolOwnersAndRelays = Tuple[
-    messages.CardanoTxCertificate, Optional[PoolOwnersAndRelays]
-]
-Path = List[int]
-Witness = Tuple[Path, bytes]
-AuxiliaryDataSupplement = Dict[str, Union[int, bytes]]
-SignTxResponse = Dict[str, Union[bytes, List[Witness], AuxiliaryDataSupplement]]
+Path = list[int]
+Witness = tuple[Path, bytes]
+AuxiliaryDataSupplement = dict[str, Union[int, bytes]]
+SignTxResponse = dict[str, Union[bytes, list[Witness], AuxiliaryDataSupplement]]
 Chunk = TypeVar(
     "Chunk",
     bound=Union[
-        messages.CardanoTxInlineDatumChunk, messages.CardanoTxReferenceScriptChunk
+        m.CardanoTxInlineDatumChunk,
+        m.CardanoTxReferenceScriptChunk,
     ],
 )
 
 
-def parse_optional_bytes(value: Optional[str]) -> Optional[bytes]:
+def parse_optional_bytes(value: str | None) -> bytes | None:
     return bytes.fromhex(value) if value is not None else None
 
 
-def parse_optional_int(value: Optional[str]) -> Optional[int]:
+def parse_optional_int(value: str | None) -> int | None:
     return int(value) if value is not None else None
 
 
 def create_address_parameters(
-    address_type: messages.CardanoAddressType,
-    address_n: List[int],
-    address_n_staking: Optional[List[int]] = None,
-    staking_key_hash: Optional[bytes] = None,
-    block_index: Optional[int] = None,
-    tx_index: Optional[int] = None,
-    certificate_index: Optional[int] = None,
-    script_payment_hash: Optional[bytes] = None,
-    script_staking_hash: Optional[bytes] = None,
-) -> messages.CardanoAddressParametersType:
+    address_type: m.CardanoAddressType,
+    address_n: list[int],
+    address_n_staking: list[int] | None = None,
+    staking_key_hash: bytes | None = None,
+    block_index: int | None = None,
+    tx_index: int | None = None,
+    certificate_index: int | None = None,
+    script_payment_hash: bytes | None = None,
+    script_staking_hash: bytes | None = None,
+) -> m.CardanoAddressParametersType:
     certificate_pointer = None
 
     if address_type in (
-        messages.CardanoAddressType.POINTER,
-        messages.CardanoAddressType.POINTER_SCRIPT,
+        m.CardanoAddressType.POINTER,
+        m.CardanoAddressType.POINTER_SCRIPT,
     ):
         certificate_pointer = _create_certificate_pointer(
             block_index, tx_index, certificate_index
         )
 
-    return messages.CardanoAddressParametersType(
+    return m.CardanoAddressParametersType(
         address_type=address_type,
         address_n=address_n,
         address_n_staking=address_n_staking,
@@ -151,14 +143,14 @@ def create_address_parameters(
 
 
 def _create_certificate_pointer(
-    block_index: Optional[int],
-    tx_index: Optional[int],
-    certificate_index: Optional[int],
-) -> messages.CardanoBlockchainPointerType:
+    block_index: int | None,
+    tx_index: int | None,
+    certificate_index: int | None,
+) -> m.CardanoBlockchainPointerType:
     if block_index is None or tx_index is None or certificate_index is None:
         raise ValueError("Invalid pointer parameters")
 
-    return messages.CardanoBlockchainPointerType(
+    return m.CardanoBlockchainPointerType(
         block_index=block_index, tx_index=tx_index, certificate_index=certificate_index
     )
 
@@ -169,7 +161,7 @@ def parse_input(tx_input: dict) -> InputWithPath:
 
     path = tools.parse_path(tx_input.get("path", ""))
     return (
-        messages.CardanoTxInput(
+        m.CardanoTxInput(
             prev_hash=bytes.fromhex(tx_input["prev_hash"]),
             prev_index=tx_input["prev_index"],
         ),
@@ -200,22 +192,22 @@ def parse_output(output: dict) -> OutputWithData:
 
     datum_hash = parse_optional_bytes(output.get("datum_hash"))
 
-    serialization_format = messages.CardanoTxOutputSerializationFormat.ARRAY_LEGACY
+    serialization_format = m.CardanoTxOutputSerializationFormat.ARRAY_LEGACY
     if "format" in output:
         serialization_format = output["format"]
 
     inline_datum_size, inline_datum_chunks = _parse_chunkable_data(
         parse_optional_bytes(output.get("inline_datum")),
-        messages.CardanoTxInlineDatumChunk,
+        m.CardanoTxInlineDatumChunk,
     )
 
     reference_script_size, reference_script_chunks = _parse_chunkable_data(
         parse_optional_bytes(output.get("reference_script")),
-        messages.CardanoTxReferenceScriptChunk,
+        m.CardanoTxReferenceScriptChunk,
     )
 
     return (
-        messages.CardanoTxOutput(
+        m.CardanoTxOutput(
             address=address,
             address_parameters=address_parameters,
             amount=int(output["amount"]),
@@ -233,7 +225,7 @@ def parse_output(output: dict) -> OutputWithData:
 
 def _parse_token_bundle(
     token_bundle: Iterable[dict], is_mint: bool
-) -> List[AssetGroupWithTokens]:
+) -> list[AssetGroupWithTokens]:
     error_message: str
     if is_mint:
         error_message = INVALID_MINT_TOKEN_BUNDLE_ENTRY
@@ -249,7 +241,7 @@ def _parse_token_bundle(
 
         result.append(
             (
-                messages.CardanoAssetGroup(
+                m.CardanoAssetGroup(
                     policy_id=bytes.fromhex(token_group["policy_id"]),
                     tokens_count=len(tokens),
                 ),
@@ -260,7 +252,7 @@ def _parse_token_bundle(
     return result
 
 
-def _parse_tokens(tokens: Iterable[dict], is_mint: bool) -> List[messages.CardanoToken]:
+def _parse_tokens(tokens: Iterable[dict], is_mint: bool) -> list[m.CardanoToken]:
     error_message: str
     if is_mint:
         error_message = INVALID_MINT_TOKEN_BUNDLE_ENTRY
@@ -284,7 +276,7 @@ def _parse_tokens(tokens: Iterable[dict], is_mint: bool) -> List[messages.Cardan
             amount = int(token["amount"])
 
         result.append(
-            messages.CardanoToken(
+            m.CardanoToken(
                 asset_name_bytes=bytes.fromhex(token["asset_name_bytes"]),
                 amount=amount,
                 mint_amount=mint_amount,
@@ -296,7 +288,7 @@ def _parse_tokens(tokens: Iterable[dict], is_mint: bool) -> List[messages.Cardan
 
 def _parse_address_parameters(
     address_parameters: dict, error_message: str
-) -> messages.CardanoAddressParametersType:
+) -> m.CardanoAddressParametersType:
     if "addressType" not in address_parameters:
         raise ValueError(error_message)
 
@@ -313,7 +305,7 @@ def _parse_address_parameters(
     )
 
     return create_address_parameters(
-        messages.CardanoAddressType(address_parameters["addressType"]),
+        m.CardanoAddressType(address_parameters["addressType"]),
         payment_path,
         staking_path,
         staking_key_hash_bytes,
@@ -325,9 +317,25 @@ def _parse_address_parameters(
     )
 
 
+def parse_optional_address_parameters(
+    address_parameters: dict | None,
+) -> m.CardanoAddressParametersType | None:
+    if address_parameters is None:
+        return None
+
+    ADDRESS_PARAMETERS_MISSING_FIELDS_ERROR = (
+        "Address parameters are missing some fields"
+    )
+
+    return _parse_address_parameters(
+        address_parameters,
+        ADDRESS_PARAMETERS_MISSING_FIELDS_ERROR,
+    )
+
+
 def _parse_chunkable_data(
-    data: Optional[bytes], chunk_type: Type[Chunk]
-) -> Tuple[int, List[Chunk]]:
+    data: bytes | None, chunk_type: type[Chunk]
+) -> tuple[int, list[Chunk]]:
     if data is None:
         return 0, []
     data_size = len(data)
@@ -342,7 +350,7 @@ def _create_data_chunks(data: bytes) -> Iterator[bytes]:
         processed_size += MAX_CHUNK_SIZE
 
 
-def parse_native_script(native_script: dict) -> messages.CardanoNativeScript:
+def parse_native_script(native_script: dict) -> m.CardanoNativeScript:
     if "type" not in native_script:
         raise ValueError("Script is missing some fields")
 
@@ -360,7 +368,7 @@ def parse_native_script(native_script: dict) -> messages.CardanoNativeScript:
     invalid_before = parse_optional_int(native_script.get("invalid_before"))
     invalid_hereafter = parse_optional_int(native_script.get("invalid_hereafter"))
 
-    return messages.CardanoNativeScript(
+    return m.CardanoNativeScript(
         type=type,
         scripts=scripts,
         key_hash=key_hash,
@@ -381,7 +389,7 @@ def parse_certificate(certificate: dict) -> CertificateWithPoolOwnersAndRelays:
 
     certificate_type = certificate["type"]
 
-    if certificate_type == messages.CardanoCertificateType.STAKE_DELEGATION:
+    if certificate_type == m.CardanoCertificateType.STAKE_DELEGATION:
         if "pool" not in certificate:
             raise CERTIFICATE_MISSING_FIELDS_ERROR
 
@@ -390,7 +398,7 @@ def parse_certificate(certificate: dict) -> CertificateWithPoolOwnersAndRelays:
         )
 
         return (
-            messages.CardanoTxCertificate(
+            m.CardanoTxCertificate(
                 type=certificate_type,
                 path=path,
                 pool=bytes.fromhex(certificate["pool"]),
@@ -400,15 +408,15 @@ def parse_certificate(certificate: dict) -> CertificateWithPoolOwnersAndRelays:
             None,
         )
     elif certificate_type in (
-        messages.CardanoCertificateType.STAKE_REGISTRATION,
-        messages.CardanoCertificateType.STAKE_DEREGISTRATION,
+        m.CardanoCertificateType.STAKE_REGISTRATION,
+        m.CardanoCertificateType.STAKE_DEREGISTRATION,
     ):
         path, script_hash, key_hash = _parse_credential(
             certificate, CERTIFICATE_MISSING_FIELDS_ERROR
         )
 
         return (
-            messages.CardanoTxCertificate(
+            m.CardanoTxCertificate(
                 type=certificate_type,
                 path=path,
                 script_hash=script_hash,
@@ -416,7 +424,28 @@ def parse_certificate(certificate: dict) -> CertificateWithPoolOwnersAndRelays:
             ),
             None,
         )
-    elif certificate_type == messages.CardanoCertificateType.STAKE_POOL_REGISTRATION:
+    elif certificate_type in (
+        m.CardanoCertificateType.STAKE_REGISTRATION_CONWAY,
+        m.CardanoCertificateType.STAKE_DEREGISTRATION_CONWAY,
+    ):
+        if "deposit" not in certificate:
+            raise CERTIFICATE_MISSING_FIELDS_ERROR
+
+        path, script_hash, key_hash = _parse_credential(
+            certificate, CERTIFICATE_MISSING_FIELDS_ERROR
+        )
+
+        return (
+            m.CardanoTxCertificate(
+                type=certificate_type,
+                path=path,
+                script_hash=script_hash,
+                key_hash=key_hash,
+                deposit=int(certificate["deposit"]),
+            ),
+            None,
+        )
+    elif certificate_type == m.CardanoCertificateType.STAKE_POOL_REGISTRATION:
         pool_parameters = certificate["pool_parameters"]
 
         if any(
@@ -425,9 +454,9 @@ def parse_certificate(certificate: dict) -> CertificateWithPoolOwnersAndRelays:
         ):
             raise CERTIFICATE_MISSING_FIELDS_ERROR
 
-        pool_metadata: Optional[messages.CardanoPoolMetadataType]
+        pool_metadata: m.CardanoPoolMetadataType | None
         if pool_parameters.get("metadata") is not None:
-            pool_metadata = messages.CardanoPoolMetadataType(
+            pool_metadata = m.CardanoPoolMetadataType(
                 url=pool_parameters["metadata"]["url"],
                 hash=bytes.fromhex(pool_parameters["metadata"]["hash"]),
             )
@@ -444,9 +473,9 @@ def parse_certificate(certificate: dict) -> CertificateWithPoolOwnersAndRelays:
         ]
 
         return (
-            messages.CardanoTxCertificate(
+            m.CardanoTxCertificate(
                 type=certificate_type,
-                pool_parameters=messages.CardanoPoolParametersType(
+                pool_parameters=m.CardanoPoolParametersType(
                     pool_id=bytes.fromhex(pool_parameters["pool_id"]),
                     vrf_key_hash=bytes.fromhex(pool_parameters["vrf_key_hash"]),
                     pledge=int(pool_parameters["pledge"]),
@@ -461,13 +490,37 @@ def parse_certificate(certificate: dict) -> CertificateWithPoolOwnersAndRelays:
             ),
             (owners, relays),
         )
+    if certificate_type == m.CardanoCertificateType.VOTE_DELEGATION:
+        if "drep" not in certificate:
+            raise CERTIFICATE_MISSING_FIELDS_ERROR
+
+        path, script_hash, key_hash = _parse_credential(
+            certificate, CERTIFICATE_MISSING_FIELDS_ERROR
+        )
+
+        return (
+            m.CardanoTxCertificate(
+                type=certificate_type,
+                path=path,
+                script_hash=script_hash,
+                key_hash=key_hash,
+                drep=m.CardanoDRep(
+                    type=m.CardanoDRepType(certificate["drep"]["type"]),
+                    key_hash=parse_optional_bytes(certificate["drep"].get("key_hash")),
+                    script_hash=parse_optional_bytes(
+                        certificate["drep"].get("script_hash")
+                    ),
+                ),
+            ),
+            None,
+        )
     else:
         raise ValueError("Unknown certificate type")
 
 
 def _parse_credential(
     obj: dict, error: ValueError
-) -> Tuple[List[int], Optional[bytes], Optional[bytes]]:
+) -> tuple[list[int], bytes | None, bytes | None]:
     if not any(k in obj for k in ("path", "script_hash", "key_hash")):
         raise error
 
@@ -478,21 +531,21 @@ def _parse_credential(
     return path, script_hash, key_hash
 
 
-def _parse_pool_owner(pool_owner: dict) -> messages.CardanoPoolOwner:
+def _parse_pool_owner(pool_owner: dict) -> m.CardanoPoolOwner:
     if "staking_key_path" in pool_owner:
-        return messages.CardanoPoolOwner(
+        return m.CardanoPoolOwner(
             staking_key_path=tools.parse_path(pool_owner["staking_key_path"])
         )
 
-    return messages.CardanoPoolOwner(
+    return m.CardanoPoolOwner(
         staking_key_hash=bytes.fromhex(pool_owner["staking_key_hash"])
     )
 
 
-def _parse_pool_relay(pool_relay: dict) -> messages.CardanoPoolRelayParameters:
-    pool_relay_type = messages.CardanoPoolRelayType(pool_relay["type"])
+def _parse_pool_relay(pool_relay: dict) -> m.CardanoPoolRelayParameters:
+    pool_relay_type = m.CardanoPoolRelayType(pool_relay["type"])
 
-    if pool_relay_type == messages.CardanoPoolRelayType.SINGLE_HOST_IP:
+    if pool_relay_type == m.CardanoPoolRelayType.SINGLE_HOST_IP:
         ipv4_address_packed = (
             ip_address(pool_relay["ipv4_address"]).packed
             if "ipv4_address" in pool_relay
@@ -504,20 +557,20 @@ def _parse_pool_relay(pool_relay: dict) -> messages.CardanoPoolRelayParameters:
             else None
         )
 
-        return messages.CardanoPoolRelayParameters(
+        return m.CardanoPoolRelayParameters(
             type=pool_relay_type,
             port=int(pool_relay["port"]),
             ipv4_address=ipv4_address_packed,
             ipv6_address=ipv6_address_packed,
         )
-    elif pool_relay_type == messages.CardanoPoolRelayType.SINGLE_HOST_NAME:
-        return messages.CardanoPoolRelayParameters(
+    elif pool_relay_type == m.CardanoPoolRelayType.SINGLE_HOST_NAME:
+        return m.CardanoPoolRelayParameters(
             type=pool_relay_type,
             port=int(pool_relay["port"]),
             host_name=pool_relay["host_name"],
         )
-    elif pool_relay_type == messages.CardanoPoolRelayType.MULTIPLE_HOST_NAME:
-        return messages.CardanoPoolRelayParameters(
+    elif pool_relay_type == m.CardanoPoolRelayType.MULTIPLE_HOST_NAME:
+        return m.CardanoPoolRelayParameters(
             type=pool_relay_type,
             host_name=pool_relay["host_name"],
         )
@@ -525,7 +578,7 @@ def _parse_pool_relay(pool_relay: dict) -> messages.CardanoPoolRelayParameters:
     raise ValueError("Unknown pool relay type")
 
 
-def parse_withdrawal(withdrawal: dict) -> messages.CardanoTxWithdrawal:
+def parse_withdrawal(withdrawal: dict) -> m.CardanoTxWithdrawal:
     WITHDRAWAL_MISSING_FIELDS_ERROR = ValueError(
         "The withdrawal is missing some fields"
     )
@@ -537,7 +590,7 @@ def parse_withdrawal(withdrawal: dict) -> messages.CardanoTxWithdrawal:
         withdrawal, WITHDRAWAL_MISSING_FIELDS_ERROR
     )
 
-    return messages.CardanoTxWithdrawal(
+    return m.CardanoTxWithdrawal(
         path=path,
         amount=int(withdrawal["amount"]),
         script_hash=script_hash,
@@ -546,8 +599,8 @@ def parse_withdrawal(withdrawal: dict) -> messages.CardanoTxWithdrawal:
 
 
 def parse_auxiliary_data(
-    auxiliary_data: Optional[dict],
-) -> Optional[messages.CardanoTxAuxiliaryData]:
+    auxiliary_data: dict | None,
+) -> m.CardanoTxAuxiliaryData | None:
     if auxiliary_data is None:
         return None
 
@@ -558,42 +611,63 @@ def parse_auxiliary_data(
     # include all provided fields so we can test validation in FW
     hash = parse_optional_bytes(auxiliary_data.get("hash"))
 
-    catalyst_registration_parameters = None
-    if "catalyst_registration_parameters" in auxiliary_data:
-        catalyst_registration = auxiliary_data["catalyst_registration_parameters"]
-        if not all(
-            k in catalyst_registration for k in REQUIRED_FIELDS_CATALYST_REGISTRATION
-        ):
+    cvote_registration_parameters = None
+    if "cvote_registration_parameters" in auxiliary_data:
+        cvote_registration = auxiliary_data["cvote_registration_parameters"]
+        if not all(k in cvote_registration for k in REQUIRED_FIELDS_CVOTE_REGISTRATION):
             raise AUXILIARY_DATA_MISSING_FIELDS_ERROR
 
-        catalyst_registration_parameters = (
-            messages.CardanoCatalystRegistrationParametersType(
-                voting_public_key=bytes.fromhex(
-                    catalyst_registration["voting_public_key"]
-                ),
-                staking_path=tools.parse_path(catalyst_registration["staking_path"]),
-                nonce=catalyst_registration["nonce"],
-                reward_address_parameters=_parse_address_parameters(
-                    catalyst_registration["reward_address_parameters"],
-                    str(AUXILIARY_DATA_MISSING_FIELDS_ERROR),
-                ),
+        serialization_format = cvote_registration.get("format")
+
+        delegations = []
+        for delegation in cvote_registration.get("delegations", []):
+            if not all(k in delegation for k in REQUIRED_FIELDS_CVOTE_DELEGATION):
+                raise AUXILIARY_DATA_MISSING_FIELDS_ERROR
+            delegations.append(
+                m.CardanoCVoteRegistrationDelegation(
+                    vote_public_key=bytes.fromhex(delegation["vote_public_key"]),
+                    weight=int(delegation["weight"]),
+                )
             )
+
+        voting_purpose = None
+        if serialization_format == m.CardanoCVoteRegistrationFormat.CIP36:
+            voting_purpose = cvote_registration.get("voting_purpose")
+
+        cvote_registration_parameters = m.CardanoCVoteRegistrationParametersType(
+            vote_public_key=parse_optional_bytes(
+                cvote_registration.get("vote_public_key")
+            ),
+            staking_path=tools.parse_path(cvote_registration["staking_path"]),
+            nonce=cvote_registration["nonce"],
+            payment_address=cvote_registration.get("payment_address"),
+            payment_address_parameters=(
+                _parse_address_parameters(
+                    cvote_registration["payment_address_parameters"],
+                    str(AUXILIARY_DATA_MISSING_FIELDS_ERROR),
+                )
+                if "payment_address_parameters" in cvote_registration
+                else None
+            ),
+            format=serialization_format,
+            delegations=delegations,
+            voting_purpose=voting_purpose,
         )
 
-    if hash is None and catalyst_registration_parameters is None:
+    if hash is None and cvote_registration_parameters is None:
         raise AUXILIARY_DATA_MISSING_FIELDS_ERROR
 
-    return messages.CardanoTxAuxiliaryData(
+    return m.CardanoTxAuxiliaryData(
         hash=hash,
-        catalyst_registration_parameters=catalyst_registration_parameters,
+        cvote_registration_parameters=cvote_registration_parameters,
     )
 
 
-def parse_mint(mint: Iterable[dict]) -> List[AssetGroupWithTokens]:
+def parse_mint(mint: Iterable[dict]) -> list[AssetGroupWithTokens]:
     return _parse_token_bundle(mint, is_mint=True)
 
 
-def parse_script_data_hash(script_data_hash: Optional[str]) -> Optional[bytes]:
+def parse_script_data_hash(script_data_hash: str | None) -> bytes | None:
     return parse_optional_bytes(script_data_hash)
 
 
@@ -603,7 +677,7 @@ def parse_collateral_input(collateral_input: dict) -> CollateralInputWithPath:
 
     path = tools.parse_path(collateral_input.get("path", ""))
     return (
-        messages.CardanoTxCollateralInput(
+        m.CardanoTxCollateralInput(
             prev_hash=bytes.fromhex(collateral_input["prev_hash"]),
             prev_index=collateral_input["prev_index"],
         ),
@@ -611,20 +685,20 @@ def parse_collateral_input(collateral_input: dict) -> CollateralInputWithPath:
     )
 
 
-def parse_required_signer(required_signer: dict) -> messages.CardanoTxRequiredSigner:
+def parse_required_signer(required_signer: dict) -> m.CardanoTxRequiredSigner:
     key_hash = parse_optional_bytes(required_signer.get("key_hash"))
     key_path = tools.parse_path(required_signer.get("key_path", ""))
-    return messages.CardanoTxRequiredSigner(
+    return m.CardanoTxRequiredSigner(
         key_hash=key_hash,
         key_path=key_path,
     )
 
 
-def parse_reference_input(reference_input: dict) -> messages.CardanoTxReferenceInput:
+def parse_reference_input(reference_input: dict) -> m.CardanoTxReferenceInput:
     if not all(k in reference_input for k in REQUIRED_FIELDS_INPUT):
         raise ValueError("The reference input is missing some fields")
 
-    return messages.CardanoTxReferenceInput(
+    return m.CardanoTxReferenceInput(
         prev_hash=bytes.fromhex(reference_input["prev_hash"]),
         prev_index=reference_input["prev_index"],
     )
@@ -642,16 +716,16 @@ def parse_additional_witness_request(
 def _get_witness_requests(
     inputs: Sequence[InputWithPath],
     certificates: Sequence[CertificateWithPoolOwnersAndRelays],
-    withdrawals: Sequence[messages.CardanoTxWithdrawal],
+    withdrawals: Sequence[m.CardanoTxWithdrawal],
     collateral_inputs: Sequence[CollateralInputWithPath],
-    required_signers: Sequence[messages.CardanoTxRequiredSigner],
+    required_signers: Sequence[m.CardanoTxRequiredSigner],
     additional_witness_requests: Sequence[Path],
-    signing_mode: messages.CardanoTxSigningMode,
-) -> List[messages.CardanoTxWitnessRequest]:
+    signing_mode: m.CardanoTxSigningMode,
+) -> list[m.CardanoTxWitnessRequest]:
     paths = set()
 
     # don't gather paths from tx elements in MULTISIG_TRANSACTION signing mode
-    if signing_mode != messages.CardanoTxSigningMode.MULTISIG_TRANSACTION:
+    if signing_mode != m.CardanoTxSigningMode.MULTISIG_TRANSACTION:
         for _, path in inputs:
             if path:
                 paths.add(tuple(path))
@@ -659,15 +733,17 @@ def _get_witness_requests(
             if (
                 certificate.type
                 in (
-                    messages.CardanoCertificateType.STAKE_DEREGISTRATION,
-                    messages.CardanoCertificateType.STAKE_DELEGATION,
+                    m.CardanoCertificateType.STAKE_DEREGISTRATION,
+                    m.CardanoCertificateType.STAKE_DELEGATION,
+                    m.CardanoCertificateType.STAKE_REGISTRATION_CONWAY,
+                    m.CardanoCertificateType.STAKE_DEREGISTRATION_CONWAY,
+                    m.CardanoCertificateType.VOTE_DELEGATION,
                 )
                 and certificate.path
             ):
                 paths.add(tuple(certificate.path))
             elif (
-                certificate.type
-                == messages.CardanoCertificateType.STAKE_POOL_REGISTRATION
+                certificate.type == m.CardanoCertificateType.STAKE_POOL_REGISTRATION
                 and pool_owners_and_relays is not None
             ):
                 owners, _ = pool_owners_and_relays
@@ -679,7 +755,7 @@ def _get_witness_requests(
                 paths.add(tuple(withdrawal.path))
 
     # gather Plutus-related paths
-    if signing_mode == messages.CardanoTxSigningMode.PLUTUS_TRANSACTION:
+    if signing_mode == m.CardanoTxSigningMode.PLUTUS_TRANSACTION:
         for _, path in collateral_inputs:
             if path:
                 paths.add(tuple(path))
@@ -692,15 +768,15 @@ def _get_witness_requests(
         paths.add(tuple(additional_witness_request))
 
     sorted_paths = sorted([list(path) for path in paths])
-    return [messages.CardanoTxWitnessRequest(path=path) for path in sorted_paths]
+    return [m.CardanoTxWitnessRequest(path=path) for path in sorted_paths]
 
 
-def _get_inputs_items(inputs: List[InputWithPath]) -> Iterator[messages.CardanoTxInput]:
+def _get_inputs_items(inputs: list[InputWithPath]) -> Iterator[m.CardanoTxInput]:
     for input, _ in inputs:
         yield input
 
 
-def _get_outputs_items(outputs: List[OutputWithData]) -> Iterator[OutputItem]:
+def _get_outputs_items(outputs: list[OutputWithData]) -> Iterator[OutputItem]:
     for output_with_data in outputs:
         yield from _get_output_items(output_with_data)
 
@@ -734,7 +810,7 @@ def _get_certificates_items(
 def _get_mint_items(mint: Sequence[AssetGroupWithTokens]) -> Iterator[MintItem]:
     if not mint:
         return
-    yield messages.CardanoTxMint(asset_groups_count=len(mint))
+    yield m.CardanoTxMint(asset_groups_count=len(mint))
     for asset_group, tokens in mint:
         yield asset_group
         yield from tokens
@@ -742,7 +818,7 @@ def _get_mint_items(mint: Sequence[AssetGroupWithTokens]) -> Iterator[MintItem]:
 
 def _get_collateral_inputs_items(
     collateral_inputs: Sequence[CollateralInputWithPath],
-) -> Iterator[messages.CardanoTxCollateralInput]:
+) -> Iterator[m.CardanoTxCollateralInput]:
     for collateral_input, _ in collateral_inputs:
         yield collateral_input
 
@@ -750,81 +826,95 @@ def _get_collateral_inputs_items(
 # ====== Client functions ====== #
 
 
-@expect(messages.CardanoAddress, field="address", ret_type=str)
-def get_address(
-    client: "TrezorClient",
-    address_parameters: messages.CardanoAddressParametersType,
+def get_address(*args: Any, **kwargs: Any) -> str:
+    return get_authenticated_address(*args, **kwargs).address
+
+
+@tools.workflow(capability=m.Capability.Cardano)
+def get_authenticated_address(
+    session: Session,
+    address_parameters: m.CardanoAddressParametersType,
     protocol_magic: int = PROTOCOL_MAGICS["mainnet"],
     network_id: int = NETWORK_IDS["mainnet"],
     show_display: bool = False,
-    derivation_type: messages.CardanoDerivationType = messages.CardanoDerivationType.ICARUS,
-) -> "MessageType":
-    return client.call(
-        messages.CardanoGetAddress(
+    derivation_type: m.CardanoDerivationType = m.CardanoDerivationType.ICARUS,
+    chunkify: bool = False,
+) -> m.CardanoAddress:
+    return session.call(
+        m.CardanoGetAddress(
             address_parameters=address_parameters,
             protocol_magic=protocol_magic,
             network_id=network_id,
             show_display=show_display,
             derivation_type=derivation_type,
-        )
+            chunkify=chunkify,
+        ),
+        expect=m.CardanoAddress,
     )
 
 
-@expect(messages.CardanoPublicKey)
+@tools.workflow(capability=m.Capability.Cardano)
 def get_public_key(
-    client: "TrezorClient",
-    address_n: List[int],
-    derivation_type: messages.CardanoDerivationType = messages.CardanoDerivationType.ICARUS,
-) -> "MessageType":
-    return client.call(
-        messages.CardanoGetPublicKey(
-            address_n=address_n, derivation_type=derivation_type
-        )
+    session: Session,
+    address_n: list[int],
+    derivation_type: m.CardanoDerivationType = m.CardanoDerivationType.ICARUS,
+    show_display: bool = False,
+) -> m.CardanoPublicKey:
+    return session.call(
+        m.CardanoGetPublicKey(
+            address_n=address_n,
+            derivation_type=derivation_type,
+            show_display=show_display,
+        ),
+        expect=m.CardanoPublicKey,
     )
 
 
-@expect(messages.CardanoNativeScriptHash)
+@tools.workflow(capability=m.Capability.Cardano)
 def get_native_script_hash(
-    client: "TrezorClient",
-    native_script: messages.CardanoNativeScript,
-    display_format: messages.CardanoNativeScriptHashDisplayFormat = messages.CardanoNativeScriptHashDisplayFormat.HIDE,
-    derivation_type: messages.CardanoDerivationType = messages.CardanoDerivationType.ICARUS,
-) -> "MessageType":
-    return client.call(
-        messages.CardanoGetNativeScriptHash(
+    session: Session,
+    native_script: m.CardanoNativeScript,
+    display_format: m.CardanoNativeScriptHashDisplayFormat = m.CardanoNativeScriptHashDisplayFormat.HIDE,
+    derivation_type: m.CardanoDerivationType = m.CardanoDerivationType.ICARUS,
+) -> m.CardanoNativeScriptHash:
+    return session.call(
+        m.CardanoGetNativeScriptHash(
             script=native_script,
             display_format=display_format,
             derivation_type=derivation_type,
-        )
+        ),
+        expect=m.CardanoNativeScriptHash,
     )
 
 
+@tools.workflow(capability=m.Capability.Cardano)
 def sign_tx(
-    client: "TrezorClient",
-    signing_mode: messages.CardanoTxSigningMode,
-    inputs: List[InputWithPath],
-    outputs: List[OutputWithData],
+    session: Session,
+    signing_mode: m.CardanoTxSigningMode,
+    inputs: list[InputWithPath],
+    outputs: list[OutputWithData],
     fee: int,
-    ttl: Optional[int],
-    validity_interval_start: Optional[int],
+    ttl: int | None,
+    validity_interval_start: int | None,
     certificates: Sequence[CertificateWithPoolOwnersAndRelays] = (),
-    withdrawals: Sequence[messages.CardanoTxWithdrawal] = (),
+    withdrawals: Sequence[m.CardanoTxWithdrawal] = (),
     protocol_magic: int = PROTOCOL_MAGICS["mainnet"],
     network_id: int = NETWORK_IDS["mainnet"],
-    auxiliary_data: Optional[messages.CardanoTxAuxiliaryData] = None,
+    auxiliary_data: m.CardanoTxAuxiliaryData | None = None,
     mint: Sequence[AssetGroupWithTokens] = (),
-    script_data_hash: Optional[bytes] = None,
+    script_data_hash: bytes | None = None,
     collateral_inputs: Sequence[CollateralInputWithPath] = (),
-    required_signers: Sequence[messages.CardanoTxRequiredSigner] = (),
-    collateral_return: Optional[OutputWithData] = None,
-    total_collateral: Optional[int] = None,
-    reference_inputs: Sequence[messages.CardanoTxReferenceInput] = (),
+    required_signers: Sequence[m.CardanoTxRequiredSigner] = (),
+    collateral_return: OutputWithData | None = None,
+    total_collateral: int | None = None,
+    reference_inputs: Sequence[m.CardanoTxReferenceInput] = (),
     additional_witness_requests: Sequence[Path] = (),
-    derivation_type: messages.CardanoDerivationType = messages.CardanoDerivationType.ICARUS,
+    derivation_type: m.CardanoDerivationType = m.CardanoDerivationType.ICARUS,
     include_network_id: bool = False,
-) -> Dict[str, Any]:
-    UNEXPECTED_RESPONSE_ERROR = exceptions.TrezorException("Unexpected response")
-
+    chunkify: bool = False,
+    tag_cbor_sets: bool = False,
+    payment_req: m.PaymentRequest | None = None,
+) -> dict[str, Any]:
     witness_requests = _get_witness_requests(
         inputs,
         certificates,
@@ -835,8 +925,8 @@ def sign_tx(
         signing_mode,
     )
 
-    response = client.call(
-        messages.CardanoSignTxInit(
+    response = session.call(
+        m.CardanoSignTxInit(
             signing_mode=signing_mode,
             inputs_count=len(inputs),
             outputs_count=len(outputs),
@@ -858,10 +948,12 @@ def sign_tx(
             witness_requests_count=len(witness_requests),
             derivation_type=derivation_type,
             include_network_id=include_network_id,
-        )
+            chunkify=chunkify,
+            tag_cbor_sets=tag_cbor_sets,
+            payment_req=payment_req,
+        ),
+        expect=m.CardanoTxItemAck,
     )
-    if not isinstance(response, messages.CardanoTxItemAck):
-        raise UNEXPECTED_RESPONSE_ERROR
 
     for tx_item in chain(
         _get_inputs_items(inputs),
@@ -869,55 +961,41 @@ def sign_tx(
         _get_certificates_items(certificates),
         withdrawals,
     ):
-        response = client.call(tx_item)
-        if not isinstance(response, messages.CardanoTxItemAck):
-            raise UNEXPECTED_RESPONSE_ERROR
+        response = session.call(tx_item, expect=m.CardanoTxItemAck)
 
-    sign_tx_response: Dict[str, Any] = {}
+    sign_tx_response: dict[str, Any] = {}
 
     if auxiliary_data is not None:
-        auxiliary_data_supplement = client.call(auxiliary_data)
-        if not isinstance(
-            auxiliary_data_supplement, messages.CardanoTxAuxiliaryDataSupplement
-        ):
-            raise UNEXPECTED_RESPONSE_ERROR
+        auxiliary_data_supplement = session.call(
+            auxiliary_data, expect=m.CardanoTxAuxiliaryDataSupplement
+        )
         if (
             auxiliary_data_supplement.type
-            != messages.CardanoTxAuxiliaryDataSupplementType.NONE
+            != m.CardanoTxAuxiliaryDataSupplementType.NONE
         ):
-            sign_tx_response[
-                "auxiliary_data_supplement"
-            ] = auxiliary_data_supplement.__dict__
+            sign_tx_response["auxiliary_data_supplement"] = (
+                auxiliary_data_supplement.__dict__
+            )
 
-        response = client.call(messages.CardanoTxHostAck())
-        if not isinstance(response, messages.CardanoTxItemAck):
-            raise UNEXPECTED_RESPONSE_ERROR
+        response = session.call(m.CardanoTxHostAck(), expect=m.CardanoTxItemAck)
 
     for tx_item in chain(
         _get_mint_items(mint),
         _get_collateral_inputs_items(collateral_inputs),
         required_signers,
     ):
-        response = client.call(tx_item)
-        if not isinstance(response, messages.CardanoTxItemAck):
-            raise UNEXPECTED_RESPONSE_ERROR
+        response = session.call(tx_item, expect=m.CardanoTxItemAck)
 
     if collateral_return is not None:
         for tx_item in _get_output_items(collateral_return):
-            response = client.call(tx_item)
-            if not isinstance(response, messages.CardanoTxItemAck):
-                raise UNEXPECTED_RESPONSE_ERROR
+            response = session.call(tx_item, expect=m.CardanoTxItemAck)
 
     for reference_input in reference_inputs:
-        response = client.call(reference_input)
-        if not isinstance(response, messages.CardanoTxItemAck):
-            raise UNEXPECTED_RESPONSE_ERROR
+        response = session.call(reference_input, expect=m.CardanoTxItemAck)
 
     sign_tx_response["witnesses"] = []
     for witness_request in witness_requests:
-        response = client.call(witness_request)
-        if not isinstance(response, messages.CardanoTxWitnessResponse):
-            raise UNEXPECTED_RESPONSE_ERROR
+        response = session.call(witness_request, expect=m.CardanoTxWitnessResponse)
         sign_tx_response["witnesses"].append(
             {
                 "type": response.type,
@@ -927,13 +1005,48 @@ def sign_tx(
             }
         )
 
-    response = client.call(messages.CardanoTxHostAck())
-    if not isinstance(response, messages.CardanoTxBodyHash):
-        raise UNEXPECTED_RESPONSE_ERROR
+    response = session.call(m.CardanoTxHostAck(), expect=m.CardanoTxBodyHash)
     sign_tx_response["tx_hash"] = response.tx_hash
 
-    response = client.call(messages.CardanoTxHostAck())
-    if not isinstance(response, messages.CardanoSignTxFinished):
-        raise UNEXPECTED_RESPONSE_ERROR
+    response = session.call(m.CardanoTxHostAck(), expect=m.CardanoSignTxFinished)
 
     return sign_tx_response
+
+
+@tools.workflow(capability=m.Capability.Cardano)
+def sign_message(
+    session: Session,
+    signing_path: Path,
+    payload: bytes,
+    prefer_hex_display: bool,
+    address_parameters: m.CardanoAddressParametersType | None = None,
+    derivation_type: m.CardanoDerivationType = m.CardanoDerivationType.ICARUS,
+    protocol_magic: int | None = None,
+    network_id: int | None = None,
+) -> m.CardanoMessageSignature:
+    response = session.call(
+        m.CardanoSignMessageInit(
+            signing_path=signing_path,
+            payload_size=len(payload),
+            address_parameters=address_parameters,
+            prefer_hex_display=prefer_hex_display,
+            protocol_magic=protocol_magic,
+            network_id=network_id,
+            derivation_type=derivation_type,
+        ),
+    )
+
+    while isinstance(response, m.CardanoMessageDataRequest):
+        offset = response.offset
+        requested_size = response.length
+
+        if offset + requested_size > len(payload):
+            raise ValueError("Device requested data beyond payload bounds")
+
+        chunk_data = payload[offset : offset + requested_size]
+        response = session.call(m.CardanoMessageDataResponse(data=chunk_data))
+
+    if not isinstance(response, m.CardanoMessageSignature):
+        raise ValueError("Unexpected response")
+
+    return response

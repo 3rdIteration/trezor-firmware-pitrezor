@@ -1,6 +1,6 @@
 # This file is part of the Trezor project.
 #
-# Copyright (C) 2012-2022 SatoshiLabs and contributors
+# Copyright (C) SatoshiLabs and contributors
 #
 # This library is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Lesser General Public License version 3
@@ -14,42 +14,55 @@
 # You should have received a copy of the License along with this library.
 # If not, see <https://www.gnu.org/licenses/lgpl-3.0.html>.
 
+from __future__ import annotations
+
 import os
 import sys
-from typing import TYPE_CHECKING, Any, BinaryIO, Dict, Iterable, List, Optional, Tuple
+import time
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any, BinaryIO
 from urllib.parse import urlparse
 
 import click
 import requests
 
-from .. import exceptions, firmware
-from . import with_client
+from .. import device, exceptions, firmware, messages, models
+from ..firmware import models as fw_models
+from ..models import TrezorModel
+from . import ChoiceType, with_session
 
 if TYPE_CHECKING:
-    import construct as c
-    from ..client import TrezorClient
+    from ..client import Session, TrezorClient
+    from ..mapping import ProtobufMapping
+    from ..transport import Transport
     from . import TrezorConnection
 
-ALLOWED_FIRMWARE_FORMATS = {
-    1: (firmware.FirmwareFormat.TREZOR_ONE, firmware.FirmwareFormat.TREZOR_ONE_V2),
-    2: (firmware.FirmwareFormat.TREZOR_T,),
-}
+# Built from the single-source model registry: every model is selectable by its
+# internal name, plus any aliases it declares. Adding a model (or alias) in
+# trezorlib._modeldata makes it available here automatically.
+MODEL_CHOICE = ChoiceType(
+    {
+        **{model.internal_name: model for model in models.ALL_MODELS},
+        **{alias: model for model in models.ALL_MODELS for alias in model.aliases},
+    },
+    case_sensitive=False,
+)
 
 
-def _print_version(version: dict) -> None:
-    vstr = "Firmware version {major}.{minor}.{patch} build {build}".format(**version)
-    click.echo(vstr)
+def _print_version(version: tuple[int, int, int, int]) -> None:
+    major, minor, patch, build = version
+    click.echo(f"Firmware version {major}.{minor}.{patch} build {build}")
 
 
-def _is_bootloader_onev2(client: "TrezorClient") -> bool:
+def _is_bootloader_onev2(client: TrezorClient) -> bool:
     """Check if bootloader is capable of installing the Trezor One v2 firmware directly.
 
     This is the case from bootloader version 1.8.0, and also holds for firmware version
     1.8.0 because that installs the appropriate bootloader.
     """
-    f = client.features
-    version = (f.major_version, f.minor_version, f.patch_version)
-    bootloader_onev2 = f.major_version == 1 and version >= (1, 8, 0)
+    features = client.features
+    version = client.version
+    bootloader_onev2 = features.major_version == 1 and version >= (1, 8, 0)
     return bootloader_onev2
 
 
@@ -59,31 +72,44 @@ def _get_file_name_from_url(url: str) -> str:
     return os.path.basename(full_path)
 
 
-def print_firmware_version(
-    version: firmware.FirmwareFormat,
-    fw: "c.Container",
-) -> None:
+def _print_firmware_model(hw_model: bytes | fw_models.Model) -> None:
+    try:
+        model_name = fw_models.Model.from_hw_model(hw_model).name
+        click.echo(f"{model_name} firmware image.")
+        return
+    except ValueError:
+        pass
+
+    assert isinstance(hw_model, bytes)
+    if hw_model.isascii():
+        model_name = hw_model.decode("ascii")
+        click.echo(f"Unrecognized hardware model: {model_name}")
+        return
+
+    click.echo(f"Suspicious hardware model code: {hw_model.hex()} ({hw_model!r})")
+
+
+def print_firmware_version(fw: firmware.FirmwareType) -> None:
     """Print out the firmware version and details."""
-    if version == firmware.FirmwareFormat.TREZOR_ONE:
-        if fw.embedded_onev2:
+    if isinstance(fw, firmware.LegacyFirmware):
+        if fw.embedded_v2:
             click.echo("Trezor One firmware with embedded v2 image (1.8.0 or later)")
-            _print_version(fw.embedded_onev2.header.version)
+            _print_version(fw.embedded_v2.header.version)
         else:
             click.echo("Trezor One firmware image.")
-    elif version == firmware.FirmwareFormat.TREZOR_ONE_V2:
+    elif isinstance(fw, firmware.LegacyV2Firmware):
         click.echo("Trezor One v2 firmware (1.8.0 or later)")
         _print_version(fw.header.version)
-    elif version == firmware.FirmwareFormat.TREZOR_T:
-        click.echo("Trezor T firmware image.")
+    elif isinstance(fw, firmware.VendorFirmware):
+        _print_firmware_model(fw.vendor_header.hw_model)
         vendor = fw.vendor_header.text
-        vendor_version = "{major}.{minor}".format(**fw.vendor_header.version)
+        vendor_version = "{}.{}".format(*fw.vendor_header.version)
         click.echo(f"Vendor header from {vendor}, version {vendor_version}")
-        _print_version(fw.image.header.version)
+        _print_version(fw.firmware.header.version)
 
 
 def validate_signatures(
-    version: firmware.FirmwareFormat,
-    fw: "c.Container",
+    fw: firmware.FirmwareType, prompt_unsigned: bool = True
 ) -> None:
     """Check the signatures on the firmware.
 
@@ -92,40 +118,52 @@ def validate_signatures(
     Exits if the validation fails.
     """
     try:
-        firmware.validate(version, fw, allow_unsigned=False)
-        click.echo("Signatures are valid.")
+        fw.verify()
     except firmware.Unsigned:
+        if not prompt_unsigned or not isinstance(
+            fw, (firmware.LegacyFirmware, firmware.LegacyV2Firmware)
+        ):
+            click.echo("Firmware is not signed, aborting.")
+            sys.exit(4)
+
+        # allow legacy firmware without signatures
         if not click.confirm("No signatures found. Continue?", default=False):
             sys.exit(1)
+
+        if firmware.is_onev2(fw):
+            try:
+                assert fw.embedded_v2 is not None
+                fw.embedded_v2.verify_unsigned()
+            except firmware.FirmwareIntegrityError as e:
+                click.echo(e)
+                click.echo("Firmware validation failed, aborting.")
+                sys.exit(4)
+        click.echo("Unsigned firmware looking OK.")
+
+    except firmware.FirmwareIntegrityError as e:
         try:
-            firmware.validate(version, fw, allow_unsigned=True)
-            click.echo("Unsigned firmware looking OK.")
-        except firmware.FirmwareIntegrityError as e:
+            fw.verify(dev_keys=True)
+            click.echo("WARNING: Firmware for development kit only.")
+        except firmware.FirmwareIntegrityError:
             click.echo(e)
             click.echo("Firmware validation failed, aborting.")
             sys.exit(4)
-    except firmware.FirmwareIntegrityError as e:
-        click.echo(e)
-        click.echo("Firmware validation failed, aborting.")
-        sys.exit(4)
 
 
 def validate_fingerprint(
-    version: firmware.FirmwareFormat,
-    fw: "c.Container",
-    expected_fingerprint: Optional[str] = None,
+    fw: firmware.FirmwareType,
+    expected_fingerprint: str | None = None,
 ) -> None:
     """Determine and validate the firmware fingerprint.
 
     Prints the fingerprint.
     Exits if the validation fails.
     """
-    fingerprint = firmware.digest(version, fw).hex()
+    fingerprint = fw.digest().hex()
     click.echo(f"Firmware fingerprint: {fingerprint}")
-    if version == firmware.FirmwareFormat.TREZOR_ONE and fw.embedded_onev2:
-        fingerprint_onev2 = firmware.digest(
-            firmware.FirmwareFormat.TREZOR_ONE_V2, fw.embedded_onev2
-        ).hex()
+    if firmware.is_onev2(fw):
+        assert fw.embedded_v2 is not None
+        fingerprint_onev2 = fw.embedded_v2.digest().hex()
         click.echo(f"Embedded v2 image fingerprint: {fingerprint_onev2}")
     if expected_fingerprint and fingerprint != expected_fingerprint:
         click.echo(f"Expected fingerprint: {expected_fingerprint}")
@@ -134,55 +172,41 @@ def validate_fingerprint(
 
 
 def check_device_match(
-    version: firmware.FirmwareFormat,
-    fw: "c.Container",
-    bootloader_onev2: bool,
-    trezor_major_version: int,
+    fw: firmware.FirmwareType, model: TrezorModel, bootloader_onev2: bool
 ) -> None:
     """Validate if the device and firmware are compatible.
 
     Prints error message and exits if the validation fails.
     """
+    if (model is not models.T1B1) != isinstance(fw, firmware.VendorFirmware):
+        click.echo("Firmware does not match your device, aborting.")
+        sys.exit(3)
+
     if (
         bootloader_onev2
-        and version == firmware.FirmwareFormat.TREZOR_ONE
-        and not fw.embedded_onev2
+        and isinstance(fw, firmware.LegacyFirmware)
+        and not fw.embedded_v2
     ):
         click.echo("Firmware is too old for your device. Aborting.")
         sys.exit(3)
-    elif not bootloader_onev2 and version == firmware.FirmwareFormat.TREZOR_ONE_V2:
+    elif not bootloader_onev2 and isinstance(fw, firmware.LegacyV2Firmware):
         click.echo("You need to upgrade to bootloader 1.8.0 first.")
-        sys.exit(3)
-
-    if trezor_major_version not in ALLOWED_FIRMWARE_FORMATS:
-        click.echo("trezorctl doesn't know your device version. Aborting.")
-        sys.exit(3)
-    elif version not in ALLOWED_FIRMWARE_FORMATS[trezor_major_version]:
-        click.echo("Firmware does not match your device, aborting.")
         sys.exit(3)
 
 
 def get_all_firmware_releases(
-    bitcoin_only: bool, beta: bool, major_version: int
-) -> List[Dict[str, Any]]:
+    model: TrezorModel, bitcoin_only: bool
+) -> list[dict[str, Any]]:
     """Get sorted list of all releases suitable for inputted parameters"""
-    url = f"https://data.trezor.io/firmware/{major_version}/releases.json"
-    releases = requests.get(url).json()
+    url = f"https://data.trezor.io/firmware/{model.internal_name.lower()}/releases.json"
+    req = requests.get(url)
+    req.raise_for_status()
+    releases = req.json()
     if not releases:
         raise click.ClickException("Failed to get list of releases")
 
     if bitcoin_only:
         releases = [r for r in releases if "url_bitcoinonly" in r]
-
-    # filter releases according to channel field
-    releases_stable = [
-        r for r in releases if "channel" not in r or r["channel"] == "stable"
-    ]
-    releases_beta = [r for r in releases if "channel" in r and r["channel"] == "beta"]
-    if beta:
-        releases = releases_stable + releases_beta
-    else:
-        releases = releases_stable
 
     releases.sort(key=lambda r: r["version"], reverse=True)
 
@@ -192,7 +216,7 @@ def get_all_firmware_releases(
 def get_url_and_fingerprint_from_release(
     release: dict,
     bitcoin_only: bool,
-) -> Tuple[str, str]:
+) -> tuple[str, str]:
     """Get appropriate url and fingerprint from release dictionary."""
     if bitcoin_only:
         url = release["url_bitcoinonly"]
@@ -211,30 +235,43 @@ def get_url_and_fingerprint_from_release(
 
 
 def find_specified_firmware_version(
+    model: TrezorModel,
     version: str,
-    beta: bool,
     bitcoin_only: bool,
-) -> Tuple[str, str]:
+) -> tuple[str, str]:
     """Get the url from which to download the firmware and its expected fingerprint.
 
     If the specified version is not found, exits with a failure.
     """
     want_version = [int(x) for x in version.split(".")]
-    releases = get_all_firmware_releases(bitcoin_only, beta, want_version[0])
+    releases = get_all_firmware_releases(model, bitcoin_only)
     for release in releases:
         if release["version"] == want_version:
             return get_url_and_fingerprint_from_release(release, bitcoin_only)
 
-    click.echo(f"Version {version} could not be found.")
+    click.echo(f"Version {version} for {model.internal_name} could not be found.")
     sys.exit(1)
 
 
+def _should_use_bitcoin_only(features: messages.Features) -> bool:
+    # in bootloader, decide by unit indicator
+    # TODO determine by fw vendor if installed?
+    if features.bootloader_mode:
+        return bool(features.unit_btconly)
+
+    # in firmware, check whether current firmware is bitcoin-only
+    if messages.Capability.Bitcoin_like not in features.capabilities:
+        return True
+
+    # universal firmware by default
+    return False
+
+
 def find_best_firmware_version(
-    client: "TrezorClient",
-    version: Optional[str],
-    beta: bool,
-    bitcoin_only: bool,
-) -> Tuple[str, str]:
+    client: TrezorClient,
+    version: str | None,
+    bitcoin_only: bool | None,
+) -> tuple[str, str]:
     """Get the url from which to download the firmware and its expected fingerprint.
 
     When the version (X.Y.Z) is specified, checks for that specific release.
@@ -243,24 +280,26 @@ def find_best_firmware_version(
     If the specified version is not found, prints the closest available version
     (higher than the specified one, if existing).
     """
+    features = client.features
+    model = client.model
+
+    if bitcoin_only is None:
+        bitcoin_only = _should_use_bitcoin_only(features)
 
     def version_str(version: Iterable[int]) -> str:
         return ".".join(map(str, version))
 
-    f = client.features
-
-    releases = get_all_firmware_releases(bitcoin_only, beta, f.major_version)
+    releases = get_all_firmware_releases(model, bitcoin_only)
     highest_version = releases[0]["version"]
 
     if version:
         want_version = [int(x) for x in version.split(".")]
         if len(want_version) != 3:
             click.echo("Please use the 'X.Y.Z' version format.")
-        if want_version[0] != f.major_version:
-            model = f.model or "1"
+        if want_version[0] != features.major_version:
             click.echo(
-                f"Warning: Trezor {model} firmware version should be "
-                f"{f.major_version}.X.Y (requested: {version})"
+                f"Warning: Trezor {model.name} firmware version should be "
+                f"{features.major_version}.X.Y (requested: {version})"
             )
     else:
         want_version = highest_version
@@ -287,16 +326,14 @@ def find_best_firmware_version(
                 raise click.ClickException("No versions were found!")
             # if there was no break, the newest is used
             click.echo(f"Closest available version: {version_str(closest_version)}")
-            if not beta and want_version > highest_version:
-                click.echo("Hint: specify --beta to look for a beta release.")
             sys.exit(1)
 
         # It can be impossible to update from a very old version directly
         #   to the newer one, in that case update to the minimal
         #   compatible version first
         # Choosing the version key to compare based on (not) being in BL mode
-        client_version = [f.major_version, f.minor_version, f.patch_version]
-        if f.bootloader_mode:
+        client_version = list(client.version)
+        if features.bootloader_mode:
             key_to_compare = "min_bootloader_version"
         else:
             key_to_compare = "min_firmware_version"
@@ -337,9 +374,10 @@ def download_firmware_data(url: str) -> bytes:
 
 def validate_firmware(
     firmware_data: bytes,
-    fingerprint: Optional[str] = None,
-    bootloader_onev2: Optional[bool] = None,
-    trezor_major_version: Optional[int] = None,
+    fingerprint: str | None = None,
+    model: TrezorModel | None = None,
+    bootloader_onev2: bool | None = None,
+    verify_only: bool = False,
 ) -> None:
     """Validate the firmware through multiple tests.
 
@@ -348,22 +386,23 @@ def validate_firmware(
     - being compatible with the device (when chosen)
     """
     try:
-        version, fw = firmware.parse(firmware_data)
+        fw = firmware.parse(firmware_data)
     except Exception as e:
         click.echo(e)
         sys.exit(2)
 
-    print_firmware_version(version, fw)
-    validate_signatures(version, fw)
-    validate_fingerprint(version, fw, fingerprint)
+    print_firmware_version(fw)
+    if not fw.model():
+        click.echo("Cannot validate firmware for unrecognized model.")
+        if not verify_only:
+            click.echo("(Hint: use --skip-check to skip validation.)")
+        sys.exit(3)
 
-    if bootloader_onev2 is not None and trezor_major_version is not None:
-        check_device_match(
-            version=version,
-            fw=fw,
-            bootloader_onev2=bootloader_onev2,
-            trezor_major_version=trezor_major_version,
-        )
+    validate_fingerprint(fw, fingerprint)
+    validate_signatures(fw, prompt_unsigned=not verify_only)
+
+    if model is not None and bootloader_onev2 is not None:
+        check_device_match(fw, model, bootloader_onev2)
         click.echo("Firmware is appropriate for your device.")
 
 
@@ -372,7 +411,7 @@ def extract_embedded_fw(
     bootloader_onev2: bool,
 ) -> bytes:
     """Modify the firmware data for sending into Trezor, if necessary."""
-    # special handling for embedded-OneV2 format:
+    # special handling for embedded_v2-OneV2 format:
     # for bootloader < 1.8, keep the embedding
     # for bootloader 1.8.0 and up, strip the old OneV1 header
     if (
@@ -380,18 +419,18 @@ def extract_embedded_fw(
         and firmware_data[:4] == b"TRZR"
         and firmware_data[256 : 256 + 4] == b"TRZF"
     ):
-        click.echo("Extracting embedded firmware image.")
+        click.echo("Extracting embedded_v2 firmware image.")
         return firmware_data[256:]
 
     return firmware_data
 
 
 def upload_firmware_into_device(
-    client: "TrezorClient",
+    session: Session,
     firmware_data: bytes,
 ) -> None:
     """Perform the final act of loading the firmware into Trezor."""
-    f = client.features
+    f = session.features
     try:
         if f.major_version == 1 and f.firmware_present is not False:
             # Trezor One does not send ButtonRequest
@@ -401,7 +440,7 @@ def upload_firmware_into_device(
         with click.progressbar(
             label="Uploading", length=len(firmware_data), show_eta=False
         ) as bar:
-            firmware.update(client, firmware_data, bar.update)
+            firmware.update(session, firmware_data, bar.update)
     except exceptions.Cancelled:
         click.echo("Update aborted on device.")
     except exceptions.TrezorException as e:
@@ -409,23 +448,126 @@ def upload_firmware_into_device(
         sys.exit(3)
 
 
+_REBOOT_DEPART_TIMEOUT = 5.0
+_PROBE_TIMEOUT = 1.0
+
+
+def _answers(transport: Transport, mapping: ProtobufMapping, reconnect: bool) -> bool:
+    """Whether the device answers a message right now. A Busy failure does not
+    count: the nRF sends it on its own while the main MCU is not accepting
+    messages, e.g. during a reboot. Without `reconnect`, a closed link counts
+    as not answering."""
+    from .. import protocol_v1
+
+    try:
+        if not transport.is_open():
+            if not reconnect:
+                return False
+            transport.open()
+        protocol_v1.write(transport, *mapping.encode(messages.Cancel()))
+        resp = mapping.decode(
+            *protocol_v1.read(transport, timeout=_PROBE_TIMEOUT, _ignore_bad_magic=True)
+        )
+    except exceptions.TrezorException:
+        return False
+    return not (
+        isinstance(resp, messages.Failure) and resp.code == messages.FailureType.Busy
+    )
+
+
+def _wait_for_device(
+    obj: TrezorConnection, mapping: ProtobufMapping, message: str
+) -> None:
+    """Close the connection and wait for the device to leave and come back: the
+    device still answers for a moment before it reboots, so a reconnect could
+    reach it instead of the rebooted one. Features cannot tell them apart when
+    the device reboots from the bootloader into the bootloader again.
+
+    Over BLE the link can outlive the reboot (the nRF keeps running), so the
+    device is watched to stop and resume answering instead of enumerating."""
+    from ..transport.ble import BleTransport
+
+    transport = obj.transport
+    ble = isinstance(transport, BleTransport)
+    obj.close()
+    click.echo(message)
+    deadline = time.monotonic() + _REBOOT_DEPART_TIMEOUT
+    while time.monotonic() < deadline:
+        # a dropped BLE link already means it left; reconnecting here could
+        # also outlast the deadline
+        if not (
+            _answers(transport, mapping, reconnect=False) if ble else obj.is_present()
+        ):
+            break
+        time.sleep(0.1)
+    if ble:
+        while not _answers(transport, mapping, reconnect=True):
+            time.sleep(0.5)
+    while True:
+        time.sleep(0.5)
+        try:
+            obj.open()
+            break
+        except Exception:
+            # Broad on purpose: a device that is still rebooting fails to open
+            # in transport-specific ways, e.g. a raw usb1.USBError from WebUSB.
+            pass
+
+
+def _is_strict_update(client: TrezorClient, firmware_data: bytes) -> bool:
+    """Check if the firmware is from the same vendor and the
+    firmware is newer than the currently installed firmware.
+    """
+    try:
+        fw = firmware.parse(firmware_data)
+    except Exception as e:
+        click.echo(e)
+        sys.exit(2)
+
+    if not isinstance(fw, firmware.VendorFirmware):
+        return False
+
+    f = client.features
+    cur_version = (f.major_version, f.minor_version, f.patch_version, 0)
+
+    return (
+        fw.vendor_header.text == f.fw_vendor
+        and fw.firmware.header.version > cur_version
+        and fw.vendor_header.trust.is_full_trust()
+    )
+
+
+def _get_firmware_header_size(firmware_data: bytes) -> int:
+    """Returns size of vendor and image headers"""
+    try:
+        fw = firmware.parse(firmware_data)
+    except Exception as e:
+        click.echo(e)
+        sys.exit(2)
+
+    if isinstance(fw, firmware.VendorFirmware):
+        return fw.firmware.header.header_len + fw.vendor_header.header_len
+
+    return 0
+
+
 @click.group(name="firmware")
 def cli() -> None:
     """Firmware commands."""
 
 
-@cli.command()
 # fmt: off
+@cli.command()
 @click.argument("filename", type=click.File("rb"))
 @click.option("-c", "--check-device", is_flag=True, help="Validate device compatibility")
 @click.option("--fingerprint", help="Expected firmware fingerprint in hex")
 @click.pass_obj
 # fmt: on
 def verify(
-    obj: "TrezorConnection",
+    obj: TrezorConnection,
     filename: BinaryIO,
     check_device: bool,
-    fingerprint: Optional[str],
+    fingerprint: str | None,
 ) -> None:
     """Verify the integrity of the firmware data stored in a file.
 
@@ -435,43 +577,44 @@ def verify(
     In case of validation failure exits with the appropriate exit code.
     """
     # Deciding if to take the device into account
-    bootloader_onev2: Optional[bool]
-    trezor_major_version: Optional[int]
+    bootloader_onev2: bool | None
+    model: TrezorModel | None
     if check_device:
         with obj.client_context() as client:
             bootloader_onev2 = _is_bootloader_onev2(client)
-            trezor_major_version = client.features.major_version
+            model = client.model
     else:
         bootloader_onev2 = None
-        trezor_major_version = None
+        model = None
 
     firmware_data = filename.read()
     validate_firmware(
         firmware_data=firmware_data,
         fingerprint=fingerprint,
         bootloader_onev2=bootloader_onev2,
-        trezor_major_version=trezor_major_version,
+        model=model,
+        verify_only=True,
     )
 
 
-@cli.command()
 # fmt: off
+@cli.command()
 @click.option("-o", "--output", type=click.File("wb"), help="Output file to save firmware data to")
 @click.option("-v", "--version", help="Which version to download")
+@click.option("-m", "--model", type=MODEL_CHOICE, help="Which model to download firmware for")
 @click.option("-s", "--skip-check", is_flag=True, help="Do not validate firmware integrity")
-@click.option("--beta", is_flag=True, help="Use firmware from BETA channel")
-@click.option("--bitcoin-only", is_flag=True, help="Use bitcoin-only firmware (if possible)")
+@click.option("--bitcoin-only/--universal", is_flag=True, default=None, help="Download bitcoin-only or universal firmware (defaults to universal)")
 @click.option("--fingerprint", help="Expected firmware fingerprint in hex")
 @click.pass_obj
 # fmt: on
 def download(
-    obj: "TrezorConnection",
-    output: Optional[BinaryIO],
-    version: Optional[str],
+    obj: TrezorConnection,
+    output: BinaryIO | None,
+    model: TrezorModel | None,
+    version: str | None,
     skip_check: bool,
-    fingerprint: Optional[str],
-    beta: bool,
-    bitcoin_only: bool,
+    fingerprint: str | None,
+    bitcoin_only: bool | None,
 ) -> None:
     """Download and save the firmware image.
 
@@ -480,19 +623,18 @@ def download(
     """
     # When a version is specified, we do not even need the client connection
     #   (and we will not be checking device when validating)
-    if version:
-        url, fp = find_specified_firmware_version(
-            version=version, beta=beta, bitcoin_only=bitcoin_only
-        )
+    if model and version:
+        url, fp = find_specified_firmware_version(model, version, bool(bitcoin_only))
         bootloader_onev2 = None
-        trezor_major_version = None
     else:
         with obj.client_context() as client:
             url, fp = find_best_firmware_version(
-                client=client, version=version, beta=beta, bitcoin_only=bitcoin_only
+                client=client, version=version, bitcoin_only=bitcoin_only
             )
             bootloader_onev2 = _is_bootloader_onev2(client)
-            trezor_major_version = client.features.major_version
+            if model is not None and model != client.model:
+                click.echo("Warning: ignoring --model option.")
+            model = client.model
 
     firmware_data = download_firmware_data(url)
 
@@ -504,7 +646,7 @@ def download(
             firmware_data=firmware_data,
             fingerprint=fingerprint,
             bootloader_onev2=bootloader_onev2,
-            trezor_major_version=trezor_major_version,
+            model=model,
         )
 
     if not output:
@@ -514,34 +656,30 @@ def download(
     click.echo(f"Firmware saved under {output.name}.")
 
 
-@cli.command()
 # fmt: off
+@cli.command()
 @click.option("-f", "--filename", type=click.File("rb"), help="File containing firmware data")
 @click.option("-u", "--url", help="Where to get the firmware from - full link")
 @click.option("-v", "--version", help="Which version to download")
 @click.option("-s", "--skip-check", is_flag=True, help="Do not validate firmware integrity")
 @click.option("-n", "--dry-run", is_flag=True, help="Perform all steps but do not actually upload the firmware")
-@click.option("--beta", is_flag=True, help="Use firmware from BETA channel")
-@click.option("--bitcoin-only", is_flag=True, help="Use bitcoin-only firmware (if possible)")
+@click.option("--bitcoin-only/--universal", is_flag=True, default=None, help="Download bitcoin-only or universal firmware (defaults to universal)")
 @click.option("--raw", is_flag=True, help="Push raw firmware data to Trezor")
 @click.option("--fingerprint", help="Expected firmware fingerprint in hex")
 # fmt: on
-@with_client
+@click.pass_obj
 def update(
-    client: "TrezorClient",
-    filename: Optional[BinaryIO],
-    url: Optional[str],
-    version: Optional[str],
+    obj: TrezorConnection,
+    filename: BinaryIO | None,
+    url: str | None,
+    version: str | None,
     skip_check: bool,
-    fingerprint: Optional[str],
+    fingerprint: str | None,
     raw: bool,
     dry_run: bool,
-    beta: bool,
-    bitcoin_only: bool,
+    bitcoin_only: bool | None,
 ) -> None:
     """Upload new firmware to device.
-
-    Device must be in bootloader mode.
 
     You can specify a filename or URL from which the firmware can be downloaded.
     You can also explicitly specify a firmware version that you want.
@@ -552,50 +690,69 @@ def update(
     against downloaded firmware fingerprint. Otherwise fingerprint is checked
     against data.trezor.io information, if available.
     """
-    if sum(bool(x) for x in (filename, url, version)) > 1:
-        click.echo("You can use only one of: filename, url, version.")
-        sys.exit(1)
+    with obj.client_context() as client:
+        seedless_session = client.get_session(passphrase=None)
+        if sum(bool(x) for x in (filename, url, version)) > 1:
+            click.echo("You can use only one of: filename, url, version.")
+            sys.exit(1)
 
-    if not dry_run and not client.features.bootloader_mode:
-        click.echo("Please switch your device to bootloader mode.")
-        sys.exit(1)
+        if filename:
+            firmware_data = filename.read()
+        else:
+            if not url:
+                url, fp = find_best_firmware_version(
+                    client=client, version=version, bitcoin_only=bitcoin_only
+                )
+                if not fingerprint:
+                    fingerprint = fp
 
-    if filename:
-        firmware_data = filename.read()
-    else:
-        if not url:
-            url, fp = find_best_firmware_version(
-                client=client, version=version, beta=beta, bitcoin_only=bitcoin_only
+            firmware_data = download_firmware_data(url)
+
+        if not raw and not skip_check:
+            validate_firmware(
+                firmware_data=firmware_data,
+                fingerprint=fingerprint,
+                bootloader_onev2=_is_bootloader_onev2(client),
+                model=client.model,
             )
-            if not fingerprint:
-                fingerprint = fp
 
-        firmware_data = download_firmware_data(url)
+            if not raw:
+                firmware_data = extract_embedded_fw(
+                    firmware_data=firmware_data,
+                    bootloader_onev2=_is_bootloader_onev2(client),
+                )
 
-    if not raw and not skip_check:
-        validate_firmware(
-            firmware_data=firmware_data,
-            fingerprint=fingerprint,
-            bootloader_onev2=_is_bootloader_onev2(client),
-            trezor_major_version=client.features.major_version,
+        if dry_run:
+            click.echo("Dry run. Not uploading firmware to device.")
+            return
+
+        if not client.features.bootloader_mode:
+            if _is_strict_update(client, firmware_data):
+                header_size = _get_firmware_header_size(firmware_data)
+                device.reboot_to_bootloader(
+                    seedless_session,
+                    boot_command=messages.BootCommand.INSTALL_UPGRADE,
+                    firmware_header=firmware_data[:header_size],
+                )
+            else:
+                device.reboot_to_bootloader(seedless_session)
+
+            _wait_for_device(obj, client.mapping, "Waiting for bootloader...")
+
+    with obj.client_context() as client:
+        if not client.features.bootloader_mode:
+            click.echo("Please switch your device to bootloader mode.")
+            sys.exit(1)
+
+        upload_firmware_into_device(
+            session=client.get_session(passphrase=None), firmware_data=firmware_data
         )
-
-    if not raw:
-        firmware_data = extract_embedded_fw(
-            firmware_data=firmware_data,
-            bootloader_onev2=_is_bootloader_onev2(client),
-        )
-
-    if dry_run:
-        click.echo("Dry run. Not uploading firmware to device.")
-    else:
-        upload_firmware_into_device(client=client, firmware_data=firmware_data)
 
 
 @cli.command()
 @click.argument("hex_challenge", required=False)
-@with_client
-def get_hash(client: "TrezorClient", hex_challenge: Optional[str]) -> str:
+@with_session(seedless=True)
+def get_hash(session: Session, hex_challenge: str | None) -> str:
     """Get a hash of the installed firmware combined with the optional challenge."""
     challenge = bytes.fromhex(hex_challenge) if hex_challenge else None
-    return firmware.get_hash(client, challenge).hex()
+    return firmware.get_hash(session, challenge).hex()

@@ -92,8 +92,12 @@ bool stellar_signingInit(const StellarSignTx *msg) {
   memcpy(&(stellar_activeTx.address_n), &(msg->address_n),
          sizeof(stellar_activeTx.address_n));
 
-  // Hash: public key
-  stellar_hashupdate_address(node->public_key + 1);
+  uint8_t source_bytes[STELLAR_KEY_SIZE] = {0};
+  if (!stellar_getAddressBytes(msg->source_account, source_bytes)) {
+    return false;
+  }
+  // Hash: source account
+  stellar_hashupdate_address(source_bytes);
 
   // Hash: fee
   stellar_hashupdate_uint32(msg->fee);
@@ -557,12 +561,11 @@ bool stellar_confirmManageBuyOfferOp(const StellarManageBuyOfferOp *msg) {
                        sizeof(str_price));
 
   /*
-   For 0.675952 Per
+   Each for 0.675952
    USD (G12345678)
    */
-  strlcpy(str_selling, _("For "), sizeof(str_selling));
+  strlcpy(str_selling, _("Each for "), sizeof(str_selling));
   strlcat(str_selling, str_price, sizeof(str_selling));
-  strlcat(str_selling, _(" Per"), sizeof(str_selling));
 
   stellar_layoutTransactionDialog(str_offer, str_buying, str_buying_asset,
                                   str_selling, str_selling_asset);
@@ -643,12 +646,11 @@ bool stellar_confirmManageSellOfferOp(const StellarManageSellOfferOp *msg) {
                        sizeof(str_price));
 
   /*
-   For 0.675952 Per
+   Each for 0.675952
    USD (G12345678)
    */
-  strlcpy(str_buying, _("For "), sizeof(str_buying));
+  strlcpy(str_buying, _("Each for "), sizeof(str_buying));
   strlcat(str_buying, str_price, sizeof(str_buying));
-  strlcat(str_buying, _(" Per"), sizeof(str_buying));
 
   stellar_layoutTransactionDialog(str_offer, str_selling, str_selling_asset,
                                   str_buying, str_buying_asset);
@@ -721,12 +723,11 @@ bool stellar_confirmCreatePassiveSellOfferOp(
                        sizeof(str_price));
 
   /*
-   For 0.675952 Per
+   Each for 0.675952
    USD (G12345678)
    */
-  strlcpy(str_buying, _("For "), sizeof(str_buying));
+  strlcpy(str_buying, _("Each for "), sizeof(str_buying));
   strlcat(str_buying, str_price, sizeof(str_buying));
-  strlcat(str_buying, _(" Per"), sizeof(str_buying));
 
   stellar_layoutTransactionDialog(str_offer, str_selling, str_selling_asset,
                                   str_buying, str_buying_asset);
@@ -1345,7 +1346,7 @@ void stellar_fillSignedTx(StellarSignedTx *resp) {
   resp->signature.size = sizeof(signature);
 }
 
-bool stellar_allOperationsConfirmed() {
+bool stellar_allOperationsConfirmed(void) {
   return stellar_activeTx.confirmed_operations ==
          stellar_activeTx.num_operations;
 }
@@ -1813,8 +1814,32 @@ void stellar_layoutTransactionSummary(const StellarSignTx *msg) {
     return;
   }
 
-  // Reset lines for displaying memo
+  // Reset lines for displaying memo (or source account)
   memzero(str_lines, sizeof(str_lines));
+
+  uint8_t source_bytes[STELLAR_KEY_SIZE] = {0};
+  if (!stellar_getAddressBytes(msg->source_account, source_bytes)) {
+    stellar_signingFail(_("Invalid source account address"));
+    return;
+  }
+
+  // When the signing_pubkey is different from the source account, display the
+  // source account.
+  if (memcmp(source_bytes, stellar_activeTx.signing_pubkey, STELLAR_KEY_SIZE) !=
+      0) {
+    const char **str_source_rows = stellar_lineBreakAddress(source_bytes);
+
+    stellar_layoutTransactionDialog(_("Tx source account OK?"), NULL,
+                                    str_source_rows[0], str_source_rows[1],
+                                    str_source_rows[2]);
+    if (!protectButton(ButtonRequestType_ButtonRequest_ProtectCall, false)) {
+      stellar_signingFail(_("User canceled"));
+      return;
+    }
+
+    // Reset lines for displaying memo
+    memzero(str_lines, sizeof(str_lines));
+  }
 
   switch (msg->memo_type) {
     case StellarMemoType_NONE:

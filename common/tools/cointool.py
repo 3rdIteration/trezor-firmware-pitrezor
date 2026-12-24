@@ -1,21 +1,38 @@
 #!/usr/bin/env python3
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportGeneralTypeIssues=false
 from __future__ import annotations
 
+import datetime
 import fnmatch
-import glob
 import json
 import logging
 import os
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Callable, Iterator
 from hashlib import sha256
-from typing import Any, Callable, Iterator, TextIO, cast
+from pathlib import Path
+from typing import Any, TextIO, cast
 
 import click
 
 import coin_info
 from coin_info import Coin, CoinBuckets, Coins, CoinsInfo, FidoApps, SupportInfo
+
+DEFINITIONS_TIMESTAMP_PATH = (
+    coin_info.DEFS_DIR / "ethereum" / "released-definitions-timestamp.json"
+)
+# Definitions format versions, kept in sync with ACTIVE_VERSIONS in
+# trezor/definitions. When a version is retired there, prune it here too,
+# otherwise MIN_DATA_VERSION for that version would freeze at its stale
+# timestamp.
+DEFINITIONS_FORMAT_VERSIONS: tuple[int, ...] = (1, 2)
+DEFINITIONS_METADATA_URL_TEMPLATE = "https://raw.githubusercontent.com/trezor/definitions/signed/definitions-latest-metadata-v{version}.json"
+DEFINITIONS_LATEST_URL = "https://raw.githubusercontent.com/trezor/definitions/signed/definitions-latest.json"
+
+HERE = Path(__file__).parent.resolve()
+ROOT = HERE.parent.parent
 
 try:
     import termcolor
@@ -108,6 +125,10 @@ def ascii_filter(s: str) -> str:
     return re.sub("[^ -\x7e]", "_", s)
 
 
+def utf8_str_filter(s: str) -> str:
+    return '"' + repr(s)[1:-1] + '"'
+
+
 def make_support_filter(
     support_info: SupportInfo,
 ) -> Callable[[str, Coins], Iterator[Coin]]:
@@ -118,27 +139,68 @@ def make_support_filter(
 
 
 MAKO_FILTERS = {
+    "utf8_str": utf8_str_filter,
     "c_str": c_str_filter,
     "ascii": ascii_filter,
     "black_repr": black_repr_filter,
 }
 
+ALTCOIN_PREFIXES = (
+    "cardano",
+    "ethereum",
+    "fido",
+    "monero",
+    "nostr",
+    "ripple",
+    "solana",
+    "stellar",
+    "tron",
+    "u2f",
+)
+
+DEBUG_PREFIXES = ("debug",)
+
+
+def load_definitions_timestamps() -> dict[int, int]:
+    """Read per-version definitions timestamps, in unix seconds, keyed by version.
+
+    The timestamp file is a JSON object mapping format version (as string) to
+    an ISO 8601 datetime, written by the `new-definitions` command.
+    """
+    datetimes = json.loads(DEFINITIONS_TIMESTAMP_PATH.read_text())
+    return {
+        int(version): int(datetime.datetime.fromisoformat(dt).timestamp())
+        for version, dt in datetimes.items()
+    }
+
 
 def render_file(
-    src: str, dst: TextIO, coins: CoinsInfo, support_info: SupportInfo
+    src: Path, dst: Path, coins: CoinsInfo, support_info: SupportInfo, models: list[str]
 ) -> None:
-    """Renders `src` template into `dst`.
-
-    `src` is a filename, `dst` is an open file object.
-    """
-    template = mako.template.Template(filename=src)
+    """Renders `src` template into `dst`."""
+    template = mako.template.Template(filename=str(src.resolve()))
+    defs_timestamps = load_definitions_timestamps()
+    this_file = Path(src)
     result = template.render(
         support_info=support_info,
         supported_on=make_support_filter(support_info),
+        defs_timestamps=defs_timestamps,
+        THIS_FILE=this_file,
+        ROOT=ROOT,
+        ALTCOIN_PREFIXES=ALTCOIN_PREFIXES,
+        DEBUG_PREFIXES=DEBUG_PREFIXES,
         **coins,
         **MAKO_FILTERS,
+        ALL_MODELS=models,
     )
-    dst.write(result)
+
+    try:
+        orig_content = dst.read_text()
+    except FileNotFoundError:
+        orig_content = None
+
+    if orig_content != str(result):
+        dst.write_text(str(result))
 
 
 # ====== validation functions ======
@@ -203,7 +265,7 @@ def check_btc(coins: Coins) -> bool:
         for coin in bucket:
             name = coin["name"]
             prefix = ""
-            if name.endswith("Testnet") or name.endswith("Regtest"):
+            if coin["is_testnet"]:
                 color = "green"
             elif name == "Bitcoin":
                 color = "red"
@@ -231,12 +293,7 @@ def check_btc(coins: Coins) -> bool:
         """
         failed = False
         for key, bucket in buckets.items():
-            mainnets = [
-                c
-                for c in bucket
-                if not c["name"].endswith("Testnet")
-                and not c["name"].endswith("Regtest")
-            ]
+            mainnets = [c for c in bucket if not c["is_testnet"]]
 
             have_bitcoin = any(coin["name"] == "Bitcoin" for coin in mainnets)
             supported_mainnets = [c for c in mainnets if not c["unsupported"]]
@@ -283,10 +340,8 @@ def check_btc(coins: Coins) -> bool:
     return check_passed
 
 
-def check_dups(buckets: CoinBuckets, print_at_level: int = logging.WARNING) -> bool:
+def check_dups(buckets: CoinBuckets) -> bool:
     """Analyze and pretty-print results of `coin_info.mark_duplicate_shortcuts`.
-
-    `print_at_level` can be one of logging levels.
 
     The results are buckets of colliding symbols.
     If the collision is only between ERC20 tokens, it's DEBUG.
@@ -295,15 +350,11 @@ def check_dups(buckets: CoinBuckets, print_at_level: int = logging.WARNING) -> b
     """
 
     def coin_str(coin: Coin) -> str:
-        """Colorize coins. Tokens are cyan, nontokens are red. Coins that are NOT
-        marked duplicate get a green asterisk.
-        """
+        """Colorize coins according to support / override status."""
         prefix = ""
         if coin["unsupported"]:
             color = "grey"
             prefix = crayon("blue", "(X)", bold=True)
-        elif coin_info.is_token(coin):
-            color = "cyan"
         else:
             color = "red"
 
@@ -320,39 +371,23 @@ def check_dups(buckets: CoinBuckets, print_at_level: int = logging.WARNING) -> b
         if not bucket:
             continue
 
+        # supported coins from the bucket
         supported = [coin for coin in bucket if not coin["unsupported"]]
-        nontokens = [
-            coin
-            for coin in bucket
-            if not coin["unsupported"]
-            and coin.get("duplicate")
-            and not coin_info.is_token(coin)
-        ]  # we do not count override-marked coins as duplicates here
-        cleared = not any(coin.get("duplicate") for coin in bucket)
 
         # string generation
         dup_str = ", ".join(coin_str(coin) for coin in bucket)
-        if len(nontokens) > 1:
-            # Two or more colliding nontokens. This is always fatal.
-            # XXX consider allowing two nontokens as long as only one is supported?
+
+        if any(coin.get("duplicate") for coin in supported):
+            # At least one supported coin is marked as duplicate.
             level = logging.ERROR
             check_passed = False
         elif len(supported) > 1:
-            # more than one supported coin in bucket
-            if cleared:
-                # some previous step has explicitly marked them as non-duplicate
-                level = logging.INFO
-            else:
-                # at most 1 non-token - we tentatively allow token collisions
-                # when explicitly marked as supported
-                level = logging.WARNING
+            # More than one supported coin in bucket, but no marked duplicates
+            # --> all must have been cleared by an override.
+            level = logging.INFO
         else:
-            # At most 1 supported coin, at most 1 non-token. This is informational only.
+            # At most 1 supported coin in bucket. This is OK.
             level = logging.DEBUG
-
-        # deciding whether to print
-        if level < print_at_level:
-            continue
 
         if symbol == "_override":
             print_log(level, "force-set duplicates:", dup_str)
@@ -407,7 +442,7 @@ def check_icons(coins: Coins) -> bool:
     return check_passed
 
 
-IGNORE_NONUNIFORM_KEYS = frozenset(("unsupported", "duplicate"))
+IGNORE_NONUNIFORM_KEYS = frozenset(("unsupported", "duplicate", "coingecko_id"))
 
 
 def check_key_uniformity(coins: Coins) -> bool:
@@ -481,6 +516,7 @@ FIDO_KNOWN_KEYS = frozenset(
         "name",
         "use_sign_count",
         "use_self_attestation",
+        "use_compact",
         "no_icon",
         "icon",
     )
@@ -595,30 +631,21 @@ def cli(colors: bool) -> None:
     USE_COLORS = colors
 
 
-@cli.command()
 # fmt: off
+@cli.command()
 @click.option("--backend/--no-backend", "-b", default=False, help="Check blockbook/bitcore responses")
 @click.option("--icons/--no-icons", default=True, help="Check icon files")
-@click.option("-d", "--show-duplicates", type=click.Choice(("all", "nontoken", "errors")), default="errors", help="How much information about duplicate shortcuts should be shown.")
 # fmt: on
-def check(backend: bool, icons: bool, show_duplicates: str) -> None:
+def check(backend: bool, icons: bool) -> None:
     """Validate coin definitions.
 
     Checks that every btc-like coin is properly filled out, reports duplicate symbols,
     missing or invalid icons, backend responses, and uniform key information --
     i.e., that all coins of the same type have the same fields in their JSON data.
 
-    Uniformity check ignores NEM mosaics and ERC20 tokens, where non-uniformity is
-    expected.
+    Uniformity check ignores ERC20 tokens, where non-uniformity is expected.
 
-    The `--show-duplicates` option can be set to:
-
-    - all: all shortcut collisions are shown, including colliding ERC20 tokens
-
-    - nontoken: only collisions that affect non-ERC20 coins are shown
-
-    - errors: only collisions between non-ERC20 tokens are shown. This is the default,
-    as a collision between two or more non-ERC20 tokens is an error.
+    All shortcut collisions are shown, including colliding ERC20 tokens.
 
     In the output, duplicate ERC tokens will be shown in cyan; duplicate non-tokens
     in red. An asterisk (*) next to symbol name means that even though it was detected
@@ -653,14 +680,7 @@ def check(backend: bool, icons: bool, show_duplicates: str) -> None:
     if not check_eth(defs.eth):
         all_checks_passed = False
 
-    if show_duplicates == "all":
-        dup_level = logging.DEBUG
-    elif show_duplicates == "nontoken":
-        dup_level = logging.INFO
-    else:
-        dup_level = logging.WARNING
-    print("Checking unexpected duplicates...")
-    if not check_dups(buckets, dup_level):
+    if not check_dups(buckets):
         all_checks_passed = False
 
     nontoken_dups = [coin for coin in defs.as_list() if "dup_key_nontoken" in coin]
@@ -687,7 +707,7 @@ def check(backend: bool, icons: bool, show_duplicates: str) -> None:
 
     print("Checking key uniformity...")
     for cointype, coinlist in defs.items():
-        if cointype in ("erc20", "nem"):
+        if cointype == "erc20":
             continue
         if not check_key_uniformity(coinlist):
             all_checks_passed = False
@@ -703,31 +723,29 @@ def check(backend: bool, icons: bool, show_duplicates: str) -> None:
         print("Everything is OK.")
 
 
-type_choice = click.Choice(["bitcoin", "eth", "erc20", "nem", "misc"])
-device_choice = click.Choice(["connect", "suite", "trezor1", "trezor2"])
+type_choice = click.Choice(["bitcoin", "eth", "erc20", "misc"])
+device_choice = click.Choice(["connect", "suite", "T1B1", "T2T1", "T2B1"])
 
 
-@cli.command()
 # fmt: off
+@cli.command()
 @click.option("-o", "--outfile", type=click.File(mode="w"), default="-")
 @click.option("-s/-S", "--support/--no-support", default=True, help="Include support data for each coin")
-@click.option("-w/-W", "--wallet/--no-wallet", default=True, help="Include wallet data for each coin")
 @click.option("-p", "--pretty", is_flag=True, help="Generate nicely formatted JSON")
 @click.option("-l", "--list", "flat_list", is_flag=True, help="Output a flat list of coins")
 @click.option("-i", "--include", metavar="FIELD", multiple=True, help="Include only these fields (-i shortcut -i name)")
 @click.option("-e", "--exclude", metavar="FIELD", multiple=True, help="Exclude these fields (-e blockchain_link)")
 @click.option("-I", "--include-type", metavar="TYPE", multiple=True, type=type_choice, help="Include only these categories (-I bitcoin -I erc20)")
-@click.option("-E", "--exclude-type", metavar="TYPE", multiple=True, type=type_choice, help="Exclude these categories (-E nem -E misc)")
+@click.option("-E", "--exclude-type", metavar="TYPE", multiple=True, type=type_choice, help="Exclude these categories (-E erc20 -E misc)")
 @click.option("-f", "--filter", metavar="FIELD=FILTER", multiple=True, help="Include only coins that match a filter (-f taproot=true -f maintainer='*stick*')")
 @click.option("-F", "--filter-exclude", metavar="FIELD=FILTER", multiple=True, help="Exclude coins that match a filter (-F 'blockbook=[]' -F 'slip44=*')")
 @click.option("-t", "--exclude-tokens", is_flag=True, help="Exclude ERC20 tokens. Equivalent to '-E erc20'")
-@click.option("-d", "--device-include", metavar="NAME", multiple=True, type=device_choice, help="Only include coins supported on these given devices (-d connect -d trezor1)")
-@click.option("-D", "--device-exclude", metavar="NAME", multiple=True, type=device_choice, help="Only include coins not supported on these given devices (-D suite -D trezor2)")
+@click.option("-d", "--device-include", metavar="NAME", multiple=True, type=device_choice, help="Only include coins supported on these given devices (-d connect -d T1B1)")
+@click.option("-D", "--device-exclude", metavar="NAME", multiple=True, type=device_choice, help="Only include coins not supported on these given devices (-D suite -D T2T1)")
 # fmt: on
 def dump(
     outfile: TextIO,
     support: bool,
-    wallet: bool,
     pretty: bool,
     flat_list: bool,
     include: tuple[str, ...],
@@ -745,7 +763,7 @@ def dump(
     By default prints to stdout, specify an output file with '-o file.json'.
 
     This file is structured the same as the internal data. That is, top-level object
-    is a dict with keys: 'bitcoin', 'eth', 'erc20', 'nem' and 'misc'. Value for each
+    is a dict with keys: 'bitcoin', 'eth', 'erc20' and 'misc'. Value for each
     key is a list of dicts, each describing a known coin.
 
     If '--list' is specified, the top-level object is instead a flat list of coins.
@@ -771,10 +789,7 @@ def dump(
 
     Also devices can be used as filters. For example to find out which coins are
     supported in Suite and connect but not on Trezor 1, it is possible to say
-    '-d suite -d connect -D trezor1'.
-
-    Includes even the wallet data, unless turned off by '-W'.
-    These can be filtered by using '-f', for example `-f 'wallet=*exodus*'` (* are necessary)
+    '-d suite -d connect -D T1B1'.
     """
     if exclude_tokens:
         exclude_type += ("erc20",)
@@ -791,19 +806,12 @@ def dump(
     # getting initial info
     coins = coin_info.coin_info()
     support_info = coin_info.support_info(coins.as_list())
-    wallet_info = coin_info.wallet_info(coins)
 
     # optionally adding support info
     if support:
         for category in coins.values():
             for coin in category:
                 coin["support"] = support_info[coin["key"]]
-
-    # optionally adding wallet info
-    if wallet:
-        for category in coins.values():
-            for coin in category:
-                coin["wallet"] = wallet_info[coin["key"]]
 
     # filter types
     if include_type:
@@ -867,15 +875,20 @@ def dump(
         outfile.write("\n")
 
 
-@cli.command()
 # fmt: off
-@click.argument("paths", metavar="[path]...", nargs=-1)
-@click.option("-o", "--outfile", type=click.File("w"), help="Alternate output file")
+@cli.command()
+@click.argument("paths", type=click.Path(path_type=Path), metavar="[path]...", nargs=-1)
+@click.option("-o", "--outfile", type=click.Path(dir_okay=False, writable=True, path_type=Path), help="Alternate output file")
 @click.option("-v", "--verbose", is_flag=True, help="Print rendered file names")
 @click.option("-b", "--bitcoin-only", is_flag=True, help="Accept only Bitcoin coins")
+@click.option("-M", "--model-exclude", metavar="NAME", multiple=True, type=device_choice, help="Skip generation for this models (-M T1B1)")
 # fmt: on
 def render(
-    paths: tuple[str, ...], outfile: TextIO, verbose: bool, bitcoin_only: bool
+    paths: tuple[Path, ...],
+    outfile: Path | None,
+    verbose: bool,
+    bitcoin_only: bool,
+    model_exclude: tuple[str, ...],
 ) -> None:
     """Generate source code from Mako templates.
 
@@ -902,7 +915,7 @@ def render(
         defs["bitcoin"] = [
             x
             for x in defs["bitcoin"]
-            if x["coin_name"] in ("Bitcoin", "Testnet", "Regtest")
+            if x["coin_name"] in ("Bitcoin", "Testnet", "Regtest", "Signet")
         ]
 
     # munch dicts - make them attribute-accessible
@@ -911,10 +924,13 @@ def render(
     for key, value in support_info.items():
         support_info[key] = Munch(value)
 
-    def do_render(src: str, dst: TextIO) -> None:
+    def do_render(src: Path, dst: Path) -> None:
+        models = coin_info.get_models()
+        models = [m for m in models if m not in model_exclude]
+
         if verbose:
             click.echo(f"Rendering {src} => {dst.name}")
-        render_file(src, dst, defs, support_info)
+        render_file(src, dst, defs, support_info, models)
 
     # single in-out case
     if outfile:
@@ -923,25 +939,92 @@ def render(
 
     # find files in directories
     if not paths:
-        paths = (".",)
+        paths = (Path(),)
 
-    files: list[str] = []
+    files: list[Path] = []
     for path in paths:
-        if not os.path.exists(path):
+        if not path.exists():
             click.echo(f"Path {path} does not exist")
-        elif os.path.isdir(path):
-            files += glob.glob(os.path.join(path, "*.mako"))
+        elif path.is_dir():
+            files.extend(path.glob("*.mako"))
         else:
             files.append(path)
 
     # render each file
     for file in files:
-        if not file.endswith(".mako"):
+        if not file.suffix == ".mako":
             click.echo(f"File {file} does not end with .mako")
         else:
-            target = file[: -len(".mako")]
-            with open(target, "w") as dst:
-                do_render(file, dst)
+            do_render(file, file.parent / file.stem)
+
+
+def _fetch_json(url: str) -> Any:
+    assert requests is not None
+    response = requests.get(url)
+    response.raise_for_status()
+    return response.json()
+
+
+def _fetch_definitions_metadata() -> dict[int, Any]:
+    """Fetch per-version definitions metadata from the `signed` branch.
+
+    Returns a dict of metadata objects keyed by definitions format version.
+    """
+    assert requests is not None
+    metadata: dict[int, Any] = {}
+    missing: list[int] = []
+    for version in DEFINITIONS_FORMAT_VERSIONS:
+        url = DEFINITIONS_METADATA_URL_TEMPLATE.format(version=version)
+        response = requests.get(url)
+        if response.status_code == 404:
+            missing.append(version)
+            continue
+        response.raise_for_status()
+        metadata[version] = response.json()
+
+    if not missing:
+        return metadata
+
+    if metadata:
+        raise click.ClickException(
+            "Some per-version metadata files are missing from the `signed` branch "
+            f"(versions: {', '.join(map(str, missing))}). "
+            "This is an inconsistent state -- check the trezor/definitions repo."
+        )
+
+    # MIGRATION FALLBACK: the `signed` branch does not carry per-version
+    # metadata yet (definitions-latest-metadata-v*.json were introduced in
+    # trezor/definitions PR #113). The upcoming release is the last one
+    # reading the old all-in-one definitions-latest.json; once it is cut and
+    # the `signed` branch is re-signed, remove this fallback.
+    print_log(
+        logging.WARNING,
+        "Per-version definitions metadata not found on the `signed` branch, "
+        f"falling back to legacy {DEFINITIONS_LATEST_URL}",
+    )
+    legacy_metadata = _fetch_json(DEFINITIONS_LATEST_URL)["metadata"]
+    return {version: legacy_metadata for version in DEFINITIONS_FORMAT_VERSIONS}
+
+
+# fmt: off
+@cli.command()
+@click.option("-v", "--verbose", is_flag=True, help="Print timestamp and merkle root")
+# fmt: on
+def new_definitions(verbose: bool) -> None:
+    """Update timestamp of external coin definitions."""
+    metadata = _fetch_definitions_metadata()
+    datetimes = {}
+    for version in DEFINITIONS_FORMAT_VERSIONS:
+        eth_defs_date = metadata[version]["datetime"]
+        if verbose:
+            click.echo(
+                f"Latest definitions v{version} from {eth_defs_date}: "
+                f"{metadata[version]['merkle_root']}"
+            )
+        # normalize to whole seconds
+        parsed_date = datetime.datetime.fromisoformat(eth_defs_date)
+        datetimes[str(version)] = parsed_date.isoformat(timespec="seconds")
+    DEFINITIONS_TIMESTAMP_PATH.write_text(json.dumps(datetimes) + "\n")
 
 
 if __name__ == "__main__":
